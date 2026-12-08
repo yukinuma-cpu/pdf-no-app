@@ -10,6 +10,7 @@ description = "PDFのアプリ: 共通コア（セッション・保存・ジョ
 workspace = true
 
 [dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
 thiserror = "2"
 
 [dev-dependencies]

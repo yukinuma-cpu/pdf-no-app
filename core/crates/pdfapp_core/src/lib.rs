@@ -3,5 +3,6 @@
 //! エンジン（PDFium / hayro / lopdf 等）に依存しない部分を置く。エンジン固有コードは
 //! `engine_*` クレート（アダプター）に分離する（docs/ARCHITECTURE.md §2）。
 
+pub mod history;
 pub mod session;
 pub mod storage;
