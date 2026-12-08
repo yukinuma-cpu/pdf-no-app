@@ -1,0 +1,46 @@
+# AGENTS.md — AI 開発者向けルール
+
+このファイルは本リポジトリで作業するすべての AI（Claude / Codex / Gemini / Copilot / ChatGPT 等）向けの共通ルール。人間のコントリビューターは [CONTRIBUTING.md](CONTRIBUTING.md) も参照。
+
+## 0. 最初に読むもの（この順）
+1. [docs/PROGRESS.md](docs/PROGRESS.md) — 現在のフェーズ・次の作業・最新コミット
+2. [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — 確定事項と未決定事項
+3. [docs/DECISIONS.md](docs/DECISIONS.md) と `docs/adr/` — 決まったこと
+4. 自分の担当に関係する [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) / [docs/POC_PLAN.md](docs/POC_PLAN.md) / [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md)
+
+## 1. 役割
+- **主担当・進行管理: Claude**（設計・統合・最終レビュー・ドキュメント更新）。
+- **Codex**: 実装、OSSソースコード調査、テスト、セカンドレビュー。
+- **Gemini (agy)**: 技術調査の下処理、代替案探索、文章量産、セカンドオピニオン。
+- **GitHub Copilot**: コードレビュー、バグ検出、小さな修正。
+- **ChatGPT**: 設計レビュー、仕様整理、技術判断の検証（直接操作できないため指示文を `docs/reviews/requests/` に置く）。
+- 原則として**実装担当とは別の AI がレビュー**する。
+
+## 2. 作業の受け方・終え方
+- 委譲タスクには「対象ファイル / 完成条件 / 禁止事項」が書かれる。**範囲外のファイルに触らない**。
+- worktree 内で呼ばれたら、その worktree の中だけで作業する。
+- 終了時に「変更点 / 実行したテストと結果 / 未解決事項 / 未検証事項」を簡潔に報告する。
+- 実行していないテスト・ビルドを成功扱いにしない。推測は推測と書く。
+
+## 3. 絶対禁止
+- 秘密鍵・APIキー・署名証明書・`google-services.json`・個人情報・**利用者の実PDF**のコミット。
+- LICENSE ファイルの作成・変更（プロジェクトライセンスは未決定。オーナー判断）。
+- GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
+- 外部ソースのコピーで出典・ライセンス記録を省くこと。
+- PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。
+- `git config` の変更、force push、main への直接 push（Claude の統合作業を除く）。
+- PDFium を 2 つ以上の経路から呼ぶ設計（[ARCHITECTURE.md](docs/ARCHITECTURE.md) §2）。
+
+## 4. コード規約
+- Rust: `cargo fmt`、`cargo clippy -- -D warnings`、`cargo test` を通す。`unsafe` は adapter / bridge の crate のみ。各 `unsafe` に `// SAFETY:` コメント。
+- Dart: `dart format`、`flutter analyze` 警告 0、`flutter test`。
+- エラーで panic しない（ライブラリコードで `unwrap()` 禁止、テストは可）。
+- 外部ライブラリは adapter 層の後ろに置き、アプリ固有の trait/interface 経由で使う。
+- 依存を追加したら [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md) の台帳と `deny.toml` を更新する。
+
+## 5. 進捗記録
+- 作業の区切りごとに [docs/PROGRESS.md](docs/PROGRESS.md) の「完了」「次の作業」「問題」を更新し、コミットする。
+- 重要な判断は ADR、レビュー結果は `docs/reviews/YYYY-MM-DD-<対象>-<レビュアー>.md`。
+
+## 6. 作業割当（並行作業の衝突防止）
+並行作業中のタスクは `docs/PROGRESS.md` の「進行中タスク」表に、ブランチ・担当・触るディレクトリを書く。表にあるディレクトリを別タスクが同時に変更しない。
