@@ -24,5 +24,5 @@
 | [0001](adr/0001-record-architecture-decisions.md) | ADR で判断を記録する | 承認 |
 | [0002](adr/0002-branching-and-ai-workflow.md) | ブランチ運用と AI 分担 | 承認 |
 | [0003](adr/0003-render-engine.md) | PDF描画エンジン: PDFium、pdfrx が所有（A案） | 承認（暫定） |
-| 0004 | PDF構造編集ライブラリ（P02） | P02 実施中 |
+| [0004](adr/0004-structure-editing-library.md) | PDF構造編集: lopdf | 承認 |
 | [0005](adr/0005-flutter-rust-bridge.md) | Flutter↔Rust 連携: flutter_rust_bridge 2.13.0 | 承認 |
