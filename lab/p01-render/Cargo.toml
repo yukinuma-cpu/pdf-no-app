@@ -1,0 +1,18 @@
+[workspace]
+members = ["gen-corpus"]
+default-members = [".", "gen-corpus"]
+resolver = "3"
+
+[package]
+name = "p01bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+csv = "1"
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["png"] }
+pdfium-render = { git = "https://github.com/ajrcarey/pdfium-render", rev = "96a0c474791952cfcdef922936e49da8ef4119e9", default-features = false, features = ["pdfium_8125", "thread_safe", "image_025"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
