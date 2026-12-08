@@ -1,0 +1,9 @@
+[package]
+name = "gencorpus"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+lopdf = { version = "0.48", default-features = false }
+krilla = { version = "0.8", default-features = false, features = ["simple-text"] }

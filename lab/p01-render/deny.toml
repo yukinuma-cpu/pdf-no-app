@@ -1,0 +1,12 @@
+# License allowlist from docs/LICENSE_POLICY.md, restricted to enabled features.
+[licenses]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+allow = [
+  "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "BSL-1.0",
+  "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "Unlicense",
+]
+
+[licenses.private]
+ignore = true
