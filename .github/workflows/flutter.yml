@@ -28,7 +28,7 @@ jobs:
           workspaces: app/rust
       - run: flutter --version
       - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed lib/ui lib/workspace lib/main.dart test integration_test
+      - run: dart format --output=none --set-exit-if-changed lib/ui lib/workspace lib/home lib/main.dart test integration_test
       - run: flutter analyze
       - run: flutter test
   android:
