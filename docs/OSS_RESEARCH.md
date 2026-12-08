@@ -35,8 +35,51 @@
 
 （★・日付は 2026-12-09 時点の API 値。HEAD は shallow clone 時点。）
 
-## 2. ソース調査（進行中）
-Codex によるソースコード調査（描画系／構造編集・生成・OCR 系の 2 本）を実施中。結果は Claude がレビューのうえ本節と `docs/reviews/` に反映する。
+## 2. ソース調査の要約（2026-12-09 第1回）
+
+詳細: [research/2026-12-09-render-and-bridge.md](research/2026-12-09-render-and-bridge.md)、[research/2026-12-09-edit-generate-ocr.md](research/2026-12-09-edit-generate-ocr.md)（Codex 調査、Claude レビュー・一部スポット確認）。**ビルド・実行による検証はまだ行っていない**（P01/P02/P03 で実施）。
+
+### 2.1 描画（P01 関連）
+| 候補 | 要点（ソースで確認） | 懸念 |
+|---|---|---|
+| pdfrx 3.5.0 (MIT) | PDFium chromium/8125 を固定取得。Android/Windows は native-assets hook で `.so`/`.dll`、iOS/macOS は `PDFium.xcframework`（動的 framework）。部分描画・テキスト・検索・リンク・協調キャンセル（`FPDF_RenderPage_Continue`）・Isolate ワーカー・`assemble()`/`encodePdf()` によるページ組み替え保存あり | 注釈作成・フォーム入力保存の公開APIは未確認。Rust から同じ PDFium を触るには pdfrx の C ゲート（既定無効）への参加が必要 → **Rust から PDFium を直接呼ばない**のが前提 |
+| pdfium-render 0.9.8 (MIT OR Apache-2.0、LICENSE.md 原文で確認) | PDFium は同梱しない。動的ロード（libloading）または `static` feature で静的リンク（iOS 向け `PDFIUM_STATIC_LIB_PATH_<target>`）。`thread_safe` はグローバル Mutex で直列化。注釈作成・テキストフォーム値・テキストオブジェクト変更・保存 API あり | iOS/Android の ABI ごとのバイナリ管理、タイル・検索・選択 UI を自前実装 |
+| hayro 0.10.0 (MIT OR Apache-2.0) | 純 Rust（vello_cpu）。Type3・CID・シェーディング・ブレンド・JBIG2・JPX・暗号(R2-6)対応。`hayro` 本体は `forbid(unsafe_code)`。MSRV 1.92 | isolated/knockout 透過グループに既知の制限。テキスト選択・検索の完成 API なし。互換性は実測が必要 |
+| pdfium-binaries (MIT のビルドスクリプト) | 各OS向け PDFium バイナリ。`steps/08-licenses.sh` が third_party ライセンス収集 | 配布物に PDFium・FreeType(FTL)・libjpeg-turbo・OpenJPEG・lcms・ICU・zlib・Abseil の通知を同梱する工程が必要 |
+
+### 2.2 Flutter↔Rust（P03 関連）
+- flutter_rust_bridge: HEAD は 2.14.0-beta.2（安定版の選定は P03）。codegen、Stream、opaque handle。`Vec<u8>` のコピー回数は codec 依存で要実測。
+- rinf 8.11.0: **保守モード告知（2026-11-22）**。新規採用の第一候補から外す。
+- Ferrous（MIT）: FRB 2.11.1 + pdfium-render 0.8.37 で B 案を Android 実装した参考例。
+
+### 2.3 構造編集・生成・OCR（P02/P07/P08 関連）
+| 候補 | 要点 | 位置づけ（暫定） |
+|---|---|---|
+| lopdf 0.48.0 (MIT) | 純 Rust。xref/ページツリー再構築、追記保存、object/xref stream、RC4/AES 読み書き。C 依存なし。線形化出力は未実装（原文で確認） | **構造編集の第一候補** |
+| qpdf 12.4.3 (Apache-2.0) | C++。復旧・線形化出力・fuzz/OSS-Fuzz。モバイルは静的ビルドが必要 | 破損修復・線形化のフォールバック（feature-gated） |
+| pdf_oxide 0.3.78 (MIT OR Apache-2.0) | フォーム fill、破壊的墨消し API、CJK サブセット。依存多い・unsafe 多め・CLA | フォーム/墨消しの比較候補 |
+| harumi 1.28.0 (MIT OR Apache-2.0) | lopdf ベース。日本語のレイアウト保持置換、不可視テキスト追加 | 既存文字編集（P07）・OCR レイヤーの候補 |
+| krilla 0.8.2 (MIT OR Apache-2.0) | 生成（画像・shaping・サブセット）。純 Rust | 白紙PDF・画像→PDF の第一候補 |
+| printpdf 0.13.1 (MIT AND BSD-3-Clause) | 不可視テキスト（`3 Tr`）あり | OCR テキストレイヤーの候補 |
+| ocrs / ocrs-cjk | コードは MIT/Apache。**ocrs の既定モデルは CC-BY-SA-4.0 表示**、ocrs-cjk の PaddleOCR 変換モデルの来歴は未確認 | OCR は OS 標準（Vision / ML Kit）を先に評価 |
+| pdfcraft 0.23.1 (MIT OR Apache-2.0) | vendored lopdf + hayro/vello 系。真の墨消し（redact + 保存後検証）、注釈・フォーム外観、テキスト読み順・検索の実装 | **参照実装**（ブランド資産は除外） |
+| civilian7/rustpdf 0.5.0 (MIT) | 追記保存、暗号書き出し、墨消し、AcroForm | 参照 |
+| oxidizePdf 5.7.0 (MIT) / pdf-rs 0.10.0 (MIT) | 構造保持の結合/分割、CMap 資源 / 型付き読み取り、fuzz あり | 参照・比較用 |
+
+### 2.4 暫定の設計方針（P01〜P03 で検証して ADR 化）
+- 初期リリースは **A案（pdfrx が PDFium を所有）＋ Rust は PDFium を使わない構造編集（lopdf）** が有力。Rust の編集結果は新しい revision として pdfrx 側で開き直す。
+- 注釈・フォーム編集で Rust の一元管理が必要と判明したら B 案へ移行できるよう、Rust 側は `PdfEditor` trait の背後に置く。
+- hayro は P01 で互換性を実測し、補助エンジン（サムネイル・検証・デスクトップ）候補として評価する。
 
 ## 3. 再利用台帳
-（ソース確認後に記入。項目: リポジトリURL / バージョン・SHA / 対象ファイル / クレート・モジュール・関数 / 再利用方法 / 依存関係 / ライセンス / モバイル対応 / 採用理由 / 検証結果）
+
+| # | リポジトリ / SHA | 対象 | 再利用方法 | ライセンス | モバイル | 採用理由 | 検証結果 |
+|---|---|---|---|---|---|---|---|
+| R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 未検証（P01/P03） |
+| R2 | lopdf b3acd07 | `Document::load_mem/save_to`, `IncrementalDocument`, ページツリー操作 | 通常依存（`default-features=false`） | MIT | 純 Rust | 構造編集 | 未検証（P02） |
+| R3 | hayro bcb55ec | `hayro::render`, `hayro-write::extract_pages_to_pdf` | 比較評価用依存（lab） | MIT OR Apache-2.0 | 純 Rust | C 案評価 | 未検証（P01） |
+| R4 | pdfium-render 96a0c47 | `Pdfium::bind_to_library`, 描画・注釈 API | 比較評価用依存（lab） | MIT OR Apache-2.0 | 要バイナリ | B 案評価 | 未検証（P01） |
+| R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 未検証（P03） |
+| R6 | pdfcraft 479fb61 | `crates/redact`, `crates/render/src/text/{order,search}.rs` | 参照のみ | MIT OR Apache-2.0 | — | 墨消し・読み順の設計参照 | — |
+| R7 | Ferrous 4f35b71 | `rust/src/api/pdf.rs::render_pdf_page`, `PdfGpuImageCache` | 参照（必要時 MIT 表示付きで部分コピー） | MIT | Android | キャッシュ・世代管理の参照 | — |
+| R8 | pdfium-binaries af6beb5 | `steps/08-licenses.sh` | 参照（ライセンス収集手順） | MIT | — | NOTICE 生成 | — |
