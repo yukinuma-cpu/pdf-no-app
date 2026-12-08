@@ -138,7 +138,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
           Expanded(
             child: g.active == null
                 ? const Center(child: Text('タブがありません'))
-                : _DocumentView(key: ValueKey(g.active!.id), view: g.active!),
+                : _DocumentView(
+                    key: ValueKey(g.active!.id),
+                    view: g.active!,
+                    onPageChanged: (page) => _set(
+                      _w.updateView(
+                        g.active!.id,
+                        (v) => v.copyWith(page: page),
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
@@ -233,11 +242,28 @@ class _TabChip extends StatelessWidget {
 /// 1 ビュー分の PDF 表示。同じ documentKey の PdfDocumentRef は pdfrx 側で共有される
 /// （PdfDocumentRefKey が同一のため）。ページ・倍率はビューごとに独立。
 class _DocumentView extends StatelessWidget {
-  const _DocumentView({super.key, required this.view});
+  const _DocumentView({
+    super.key,
+    required this.view,
+    required this.onPageChanged,
+  });
   final ViewState view;
+
+  /// 0 始まりのページ番号を通知する（ビューごとの状態として保存）。
+  final ValueChanged<int> onPageChanged;
 
   @override
   Widget build(BuildContext context) {
-    return PdfViewer.file(view.documentKey, initialPageNumber: view.page + 1);
+    return PdfViewer.file(
+      view.documentKey,
+      initialPageNumber: view.page + 1,
+      params: PdfViewerParams(
+        onPageChanged: (pageNumber) {
+          if (pageNumber != null && pageNumber - 1 != view.page) {
+            onPageChanged(pageNumber - 1);
+          }
+        },
+      ),
+    );
   }
 }
