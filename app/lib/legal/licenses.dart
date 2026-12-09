@@ -15,7 +15,9 @@ void registerAppLicenses({AssetBundle? bundle}) {
     ], await assets.loadString('assets/licenses/NOTICE.txt'));
     for (final file in const ['rust.txt', 'pdfium.txt']) {
       final text = await assets.loadString('assets/licenses/$file');
-      yield* splitLicenseBundle(text);
+      for (final entry in splitLicenseBundle(text)) {
+        yield entry;
+      }
     }
   });
 }

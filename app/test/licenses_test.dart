@@ -4,7 +4,7 @@ import 'package:pdf_no_app/legal/licenses.dart';
 
 void main() {
   test('splits generated bundles into one entry per package', () {
-    const text =
+    final text =
         'alpha 1.0\nLicense: MIT\n\nbody a\n'
         '\n${'=' * 78}\n'
         'beta 2.0\nLicense: Apache-2.0\n\nbody b\n';
