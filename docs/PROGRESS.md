@@ -35,8 +35,10 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - [x] **M2 ページ編集 Rust 層**: `PdfEditor` trait（pdfapp_core）と `engine_lopdf`（lopdf 0.48.0）。回転・削除・並べ替え・白紙挿入・抽出・結合・原子的保存。削除等で Catalog/Info/AcroForm/しおり/注釈を保持し削除ページへの参照を除去。rust-core CI 緑（3 OS・deny・cross-mobile）
 - [x] **M2 ページ整理 UI**（選択・回転・削除・並べ替え・白紙挿入・抽出・Undo/Redo、原本変更検知つき上書き、別名保存、書き出し、PDF 結合）。FRB コード生成はクラウド（`.github/workflows/frb-codegen.yml`、作業ブランチで app/rust/src/api を変えて push すると生成物をコミット）。CI 緑
 
+- [x] **C6 ライブラリのファイル操作と画面**: アプリ専用領域でフォルダ整理、PDF のコピー、確認付き削除を実装。ホーム本体への接続は変更範囲確認待ち。
+
 ## 未検証（完了扱いにしない）
-- 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）
+- 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）。C6 は RD-16。
 - ファイルアクセスのピッカー経由操作・再起動後の再オープン・書き戻し（統合テストは file:// 経路のみ）
 - モバイルでの描画速度・メモリ（P01 はデスクトップ代理値）
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
