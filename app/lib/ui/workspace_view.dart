@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
 import '../platform/file_access.dart';
+import '../print/pdf_printer.dart';
 import '../home/settings_store.dart';
 import '../workspace/workspace.dart';
 import 'reader_toolbar.dart';
@@ -308,8 +309,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
             child: Column(
               children: [
                 if (_fileAction) const LinearProgressIndicator(),
-                if (!_fullScreen && reader != null)
-                  ReaderToolbar(key: ValueKey(focused!.id), reader: reader),
+                if (!_fullScreen && focused != null && reader != null)
+                  ReaderToolbar(
+                    key: ValueKey(focused.id),
+                    reader: reader,
+                    printDocument: PrintDocumentSource.fromFileAccess(
+                      fileAccess: widget.documents.services.fileAccess,
+                      documentKey: focused.documentKey,
+                      name: widget.documents.title(focused.documentKey),
+                    ),
+                  ),
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, box) => Stack(
