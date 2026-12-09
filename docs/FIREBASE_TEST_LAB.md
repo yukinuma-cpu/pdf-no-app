@@ -32,6 +32,15 @@ Android の実機・仮想端末テストを Firebase Test Lab で行う。通�
   - スマホ: `yogi`（API 37、実機、ja_JP 縦）
   - タブレット: `tangorpro`（Pixel Tablet、API 36、実機、ja_JP 縦）
 
+- 2026-12-10 iOS（run 48364812243, `testlab/ios-first`）: iPhone SE 3（iOS 26.3、実機）で XCTest（`integration_test/simple_test.dart`: FFI 往復・8MB 転送・安全保存）が Passed。
+  - 経緯: 署名なし（`CODE_SIGNING_ALLOWED=NO`）では Test Lab が "Failed to sign the iOS application or test bundle" で失敗。Apple の証明書を使わないアドホック署名（`CODE_SIGN_IDENTITY=-`）で通った。**Apple Developer Program は Test Lab の iOS 実機テストには不要**。
+  - `app/ios/RunnerTests/RunnerTests.swift` が `FLTIntegrationTestRunner` で Dart の integration_test を XCTest として実行する。
+
+## iOS の制約
+
+- Test Lab の iOS 端末は 2026-12 時点で iPhone 16 Pro（iOS 18.3）と iPhone SE 3（iOS 18.4 / 26.3）のみ。**iPad はない**ため、iPad の実機確認は BrowserStack で行う。
+- ストア配布用の署名は別途オーナーの Apple Developer Program 登録が必要（R1 で判断）。
+
 ## 注意
 
 - gcloud の出力によると Firebase Test Lab は非推奨で、**2027-09-30 に完全終了**する。後継は Google Cloud の Developer Device Platform。ストア公開（M6）までは Test Lab を使い、移行は終了前に別タスクで行う（移行先の無料枠は未確認）。
