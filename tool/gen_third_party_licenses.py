@@ -21,6 +21,10 @@ PDFIUM_SRC = ROOT / "third_party/pdfium-licenses"
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 SEP = "\n" + "=" * 78 + "\n"
 # 原文ファイルを同梱しないクレートの著作権者（上流リポジトリの LICENSE で確認、2026-12-09）
+# 原文ファイルを同梱しないが、同じリポジトリの姉妹クレートが同じライセンス原文を同梱している場合
+LICENSE_FROM_SIBLING = {
+    "alloc-stdlib": "alloc-no-stdlib",  # dropbox/rust-alloc-no-stdlib（BSD-3-Clause）
+}
 COPYRIGHT_OVERRIDES = {
     "flutter_rust_bridge": "2021 fzyzcjy",
     "flutter_rust_bridge_macros": "2021 fzyzcjy",
@@ -65,6 +69,10 @@ def rust_text() -> str:
         if p.get("source") is None:  # 自作クレート（Apache-2.0 本体に含まれる）
             continue
         files = license_files(Path(p["manifest_path"]).parent)
+        sibling = LICENSE_FROM_SIBLING.get(p["name"])
+        if not files and sibling:
+            files = next((license_files(Path(q["manifest_path"]).parent)
+                          for q in pkgs.values() if q["name"] == sibling), [])
         head = f"{p['name']} {p['version']}\nLicense: {p.get('license') or p.get('license_file') or 'UNKNOWN'}\n"
         if p.get("repository"):
             head += f"Repository: {p['repository']}\n"

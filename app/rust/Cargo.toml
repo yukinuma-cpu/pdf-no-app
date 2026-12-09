@@ -9,6 +9,7 @@ publish = false
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
+engine_lopdf = { path = "../../core/crates/engine_lopdf" }
 flutter_rust_bridge = "=2.13.0"
 pdfapp_core = { path = "../../core/crates/pdfapp_core" }
 
