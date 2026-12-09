@@ -190,6 +190,102 @@ void main() {
       );
       expect(access.openHandles, isEmpty);
     });
+
+    test(
+      'reads known-size file into a single buffer above unknown-size cap',
+      () async {
+        final directory = await Directory.systemTemp.createTemp('print-known-');
+        addTearDown(() => directory.delete(recursive: true));
+        // 200 KiB exceeds both the 64 KiB read chunk size and maxUnknownSizeBytes.
+        final payload = Uint8List.fromList(
+          List<int>.generate(200 * 1024, (i) => i & 0xff),
+        );
+        final file = File('${directory.path}/large.pdf');
+        await file.writeAsBytes(payload);
+
+        final access = FakeFileAccess()..files[file.path] = payload;
+        final loaded = await readDocumentBytes(
+          access,
+          file.uri.toString(),
+          maxUnknownSizeBytes: 1024,
+        );
+        expect(loaded, payload);
+        expect(loaded.lengthInBytes, payload.lengthInBytes);
+        expect(access.openHandles, isEmpty);
+      },
+    );
+
+    test('reads empty regular file as empty Uint8List', () async {
+      final directory = await Directory.systemTemp.createTemp('print-empty-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/empty.pdf');
+      await file.writeAsBytes(const []);
+
+      final access = FakeFileAccess()..files[file.path] = Uint8List(0);
+      final loaded = await readDocumentBytes(access, file.uri.toString());
+      expect(loaded, isEmpty);
+      expect(access.openHandles, isEmpty);
+    });
+
+    test('enforces maxBytes on unknown-size stream and stops early', () async {
+      final exact = await readBoundedStreamBytes(
+        Stream<List<int>>.fromIterable([
+          const <int>[1, 2, 3],
+          const <int>[],
+          const <int>[4, 5],
+        ]),
+        maxBytes: 5,
+      );
+      expect(exact, Uint8List.fromList(const [1, 2, 3, 4, 5]));
+
+      var yieldedChunks = 0;
+      Stream<List<int>> oversizedStream() async* {
+        yieldedChunks++;
+        yield const <int>[1, 2, 3];
+        yieldedChunks++;
+        yield const <int>[4, 5, 6];
+        yieldedChunks++;
+        yield const <int>[7, 8, 9];
+      }
+
+      await expectLater(
+        readBoundedStreamBytes(oversizedStream(), maxBytes: 5),
+        throwsA(
+          isA<PdfPrintException>().having(
+            (e) => e.reason,
+            'reason',
+            PdfPrintFailureReason.fileTooLarge,
+          ),
+        ),
+      );
+      expect(yieldedChunks, 2);
+    });
+
+    test(
+      'rejects unknown-size special file exceeding limit and closes handle',
+      () async {
+        final devZero = File('/dev/zero');
+        if (!await devZero.exists()) return;
+
+        final access = FakeFileAccess()..files[devZero.path] = Uint8List(0);
+        await expectLater(
+          readDocumentBytes(
+            access,
+            devZero.uri.toString(),
+            maxUnknownSizeBytes: 1024,
+          ),
+          throwsA(
+            isA<PdfPrintException>().having(
+              (e) => e.reason,
+              'reason',
+              PdfPrintFailureReason.fileTooLarge,
+            ),
+          ),
+        );
+        expect(access.openHandles, isEmpty);
+      },
+      skip: Platform.isWindows,
+    );
   });
 
   group('PdfPrintService', () {
@@ -256,6 +352,33 @@ void main() {
             ),
           ),
         );
+
+        final tooLargeAdapter = _StubAdapter((_, _) async => true);
+        final tooLarge = PdfPrintService(adapter: tooLargeAdapter);
+        await expectLater(
+          tooLarge.printDocument(
+            PrintDocumentSource(
+              name: 'huge.pdf',
+              loadBytes: () async => throw const PdfPrintException(
+                PdfPrintFailureReason.fileTooLarge,
+              ),
+            ),
+          ),
+          throwsA(
+            isA<PdfPrintException>()
+                .having(
+                  (e) => e.reason,
+                  'reason',
+                  PdfPrintFailureReason.fileTooLarge,
+                )
+                .having(
+                  (e) => e.userMessage,
+                  'userMessage',
+                  'PDFのサイズが大きすぎるため印刷できません。',
+                ),
+          ),
+        );
+        expect(tooLargeAdapter.calls, 0);
 
         final unavailable = PdfPrintService(
           adapter: _StubAdapter((_, _) async => throw MissingPluginException()),

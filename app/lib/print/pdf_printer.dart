@@ -11,6 +11,11 @@ import 'pdf_print_validator.dart';
 /// OS 印刷ダイアログの結果。
 enum PdfPrintStatus { printed, cancelled }
 
+/// ファイルサイズを取得できない入力（パイプや仮想ストリーム等）を印刷用に読み込む際の上限（64 MiB）。
+/// チャンク蓄積と結合による一時的な 2 倍のメモリ消費で OOM になるのを防ぐ。
+const int defaultMaxUnknownSizePrintBytes = 64 * 1024 * 1024;
+const int _unknownSizeReadChunkBytes = 64 * 1024;
+
 /// 印刷できない理由の分類。
 enum PdfPrintFailureReason {
   empty,
@@ -19,6 +24,7 @@ enum PdfPrintFailureReason {
   fileAccessDenied,
   fileNotFound,
   fileReadFailed,
+  fileTooLarge,
   unavailable,
   failed,
 }
@@ -38,6 +44,7 @@ class PdfPrintException implements Exception {
       'ファイルへのアクセス権限がないため印刷できません。PDFを選び直してください。',
     PdfPrintFailureReason.fileNotFound => 'PDFファイルが見つからないため印刷できません。',
     PdfPrintFailureReason.fileReadFailed => 'PDFファイルを読み込めないため印刷できません。',
+    PdfPrintFailureReason.fileTooLarge => 'PDFのサイズが大きすぎるため印刷できません。',
     PdfPrintFailureReason.unavailable => 'この端末では印刷機能を利用できません。',
     PdfPrintFailureReason.failed => 'PDFを印刷できませんでした。',
   };
@@ -55,10 +62,15 @@ class PrintDocumentSource {
     required FileAccessApi fileAccess,
     required String documentKey,
     required String name,
+    int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
   }) {
     return PrintDocumentSource(
       name: name,
-      loadBytes: () => readDocumentBytes(fileAccess, documentKey),
+      loadBytes: () => readDocumentBytes(
+        fileAccess,
+        documentKey,
+        maxUnknownSizeBytes: maxUnknownSizeBytes,
+      ),
     );
   }
 
@@ -67,24 +79,162 @@ class PrintDocumentSource {
 }
 
 /// [FileAccessApi] 経由で PDF ファイルを全バイト読み込む。
-/// Android SAF の `/proc/self/fd/N` でも安全に読めるようストリーム読み取りを使う。
+///
+/// 通常ファイルでサイズを取得できる場合は、その大きさの単一バッファへ直接読み込み、
+/// チャンク保持＋結合による約 2 倍のメモリ使用を避ける。
+/// Android SAF のパイプ等、サイズを取得できない入力では [maxUnknownSizeBytes]
+/// を上限としてストリーム読み取りし、超過時は [PdfPrintFailureReason.fileTooLarge] を送出する。
 Future<Uint8List> readDocumentBytes(
   FileAccessApi fileAccess,
-  String documentKey,
-) async {
+  String documentKey, {
+  int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+}) async {
   final opened = await fileAccess.openForRead(documentKey);
   try {
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in File(opened.path).openRead()) {
-      builder.add(chunk);
-    }
-    return builder.takeBytes();
+    return await readFileBytesForPrint(
+      File(opened.path),
+      maxUnknownSizeBytes: maxUnknownSizeBytes,
+    );
   } finally {
     try {
       await fileAccess.close(opened.handleId);
     } catch (error) {
       debugPrint('印刷用ファイルハンドルの解放: $error');
     }
+  }
+}
+
+/// [file] から印刷用 PDF バイト列を読み込む。
+///
+/// サイズを取得できる通常ファイルは単一 [Uint8List] へ直接読み込み、
+/// サイズを取得できない入力（パイプ・デバイス・サイズ 0 の仮想ファイル等）は
+/// [maxUnknownSizeBytes] を上限として読み込む。
+Future<Uint8List> readFileBytesForPrint(
+  File file, {
+  int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+}) async {
+  RangeError.checkNotNegative(maxUnknownSizeBytes, 'maxUnknownSizeBytes');
+  final stat = await file.stat();
+  if (stat.type == FileSystemEntityType.file && stat.size > 0) {
+    return _readKnownSizeFile(file, maxUnknownSizeBytes: maxUnknownSizeBytes);
+  }
+  return readBoundedStreamBytes(file.openRead(), maxBytes: maxUnknownSizeBytes);
+}
+
+/// サイズ不明の入力ストリームを [maxBytes] を上限として読み込む。
+/// 上限を超えるチャンクを検出した時点で読み込みを打ち切り、[PdfPrintFailureReason.fileTooLarge] を送出する。
+Future<Uint8List> readBoundedStreamBytes(
+  Stream<List<int>> stream, {
+  int maxBytes = defaultMaxUnknownSizePrintBytes,
+}) async {
+  RangeError.checkNotNegative(maxBytes, 'maxBytes');
+  final builder = BytesBuilder(copy: false);
+  var totalBytes = 0;
+  await for (final chunk in stream) {
+    if (chunk.isEmpty) continue;
+    if (chunk.length > maxBytes - totalBytes) {
+      throw PdfPrintException(
+        PdfPrintFailureReason.fileTooLarge,
+        'Input stream exceeded print size limit ($maxBytes bytes)',
+      );
+    }
+    builder.add(chunk);
+    totalBytes += chunk.length;
+  }
+  return builder.takeBytes();
+}
+
+Future<Uint8List> _readKnownSizeFile(
+  File file, {
+  required int maxUnknownSizeBytes,
+}) async {
+  final raf = await file.open();
+  try {
+    final int length;
+    try {
+      length = await raf.length();
+    } on FileSystemException {
+      return await _readRandomAccessFileBounded(
+        raf,
+        maxBytes: maxUnknownSizeBytes,
+      );
+    }
+    if (length <= 0) {
+      return await _readRandomAccessFileBounded(
+        raf,
+        maxBytes: maxUnknownSizeBytes,
+      );
+    }
+
+    final buffer = Uint8List(length);
+    var offset = 0;
+    while (offset < length) {
+      final read = await raf.readInto(buffer, offset, length);
+      if (read == 0) {
+        return Uint8List.sublistView(buffer, 0, offset);
+      }
+      offset += read;
+    }
+
+    // 読み込み中にファイルが伸長していないか確認する。
+    final extraByte = await raf.readByte();
+    if (extraByte == -1) {
+      return buffer;
+    }
+    if (length >= maxUnknownSizeBytes) {
+      throw PdfPrintException(
+        PdfPrintFailureReason.fileTooLarge,
+        'PDF file grew beyond known size ($length bytes) while reading',
+      );
+    }
+    final builder = BytesBuilder(copy: false)
+      ..add(buffer)
+      ..addByte(extraByte);
+    return await _appendRandomAccessFileBounded(
+      raf,
+      builder,
+      initialBytes: length + 1,
+      maxBytes: maxUnknownSizeBytes,
+    );
+  } finally {
+    await raf.close();
+  }
+}
+
+Future<Uint8List> _readRandomAccessFileBounded(
+  RandomAccessFile raf, {
+  required int maxBytes,
+}) => _appendRandomAccessFileBounded(
+  raf,
+  BytesBuilder(copy: false),
+  initialBytes: 0,
+  maxBytes: maxBytes,
+);
+
+Future<Uint8List> _appendRandomAccessFileBounded(
+  RandomAccessFile raf,
+  BytesBuilder builder, {
+  required int initialBytes,
+  required int maxBytes,
+}) async {
+  var totalBytes = initialBytes;
+  while (true) {
+    final remaining = maxBytes - totalBytes;
+    final toRead = remaining < _unknownSizeReadChunkBytes
+        ? remaining + 1
+        : _unknownSizeReadChunkBytes;
+    final chunk = await raf.read(toRead);
+    if (chunk.isEmpty) {
+      return builder.takeBytes();
+    }
+    if (chunk.length > remaining) {
+      throw PdfPrintException(
+        PdfPrintFailureReason.fileTooLarge,
+        'Input exceeded print size limit ($maxBytes bytes)',
+      );
+    }
+    builder.add(chunk);
+    totalBytes += chunk.length;
   }
 }
 

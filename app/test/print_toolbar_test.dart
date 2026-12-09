@@ -350,6 +350,33 @@ void main() {
     );
   });
 
+  testWidgets(
+    'shows SnackBar reason when unknown-size document exceeds read limit',
+    (tester) async {
+      var channelCalled = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        _printingChannel,
+        (call) async {
+          channelCalled = true;
+          return null;
+        },
+      );
+
+      await pumpToolbar(
+        tester,
+        printDocument: PrintDocumentSource(
+          name: 'oversized_stream.pdf',
+          loadBytes: () async =>
+              throw const PdfPrintException(PdfPrintFailureReason.fileTooLarge),
+        ),
+      );
+
+      await tapPrintMenu(tester);
+      expect(channelCalled, isFalse);
+      expect(find.text('PDFのサイズが大きすぎるため印刷できません。'), findsOneWidget);
+    },
+  );
+
   testWidgets('disables menu while a print request is in progress', (
     tester,
   ) async {
