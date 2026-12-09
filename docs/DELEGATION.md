@@ -38,6 +38,7 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 | C4 | Claude | Firebase Test Lab（`.github/workflows/firebase-test-lab.yml`、`app/ios/RunnerTests/`） | PR #4。Android 実機 2 台 Passed、iOS 実機は検証中 |
 | C5 | Codex Cloud | しおり `feat/bookmarks`（`core/crates/pdfapp_core` の履歴ストア、`app/rust/src/api/history_api.rs`、`app/lib/bookmarks/`、ホーム/履歴からの導線） | 実装中（2026-12-10 依頼） |
 | C6 | Codex Cloud | フォルダ管理 `feat/library-folders`（`app/lib/library/`、ホームからの導線） | 実装中（2026-12-10 依頼） |
+| A3 | Antigravity | M3 注釈の Rust コア `feat/annotations-core`（新クレート `core/crates/annotations`、`docs/research/p05-annotations.md`） | 実装中（2026-12-10 依頼） |
 
 ## テスト環境の方針（オーナー指示 2026-12-10）
 
