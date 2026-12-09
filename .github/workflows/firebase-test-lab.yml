@@ -195,7 +195,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        form_factor: [PHONE, TABLET]
+        # Test Lab の iOS 端末は 2026-12 時点で iPhone 2 機種のみ（iPad なし）。iPad は BrowserStack で確認する。
+        form_factor: [PHONE]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -247,6 +248,19 @@ jobs:
             jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
+      - name: Fetch raw results (logs, xcresult)
+        if: always()
+        run: |
+          url=$(grep -oE 'storage/browser/[^]]+' run.log | head -1 | sed 's#storage/browser/##')
+          if [ -n "$url" ]; then
+            mkdir -p raw
+            gcloud storage cp -r "gs://${url%/}" raw/ --no-user-output-enabled || true
+            find raw -name '*.mp4' -delete || true
+            find raw -type f | head -100
+            for f in $(find raw -type f \( -name '*.txt' -o -name '*.log' \) | head -20); do
+              echo "===== $f"; tail -60 "$f"
+            done
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -255,4 +269,5 @@ jobs:
             run.log
             result.json
             ios-models.json
+            raw/
           retention-days: 14
