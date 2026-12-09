@@ -10,6 +10,15 @@ on:
         type: choice
         options: [robo]
         default: robo
+      platform:
+        description: "対象プラットフォーム"
+        type: choice
+        options: [both, android, ios]
+        default: both
+      ios_entry:
+        description: "iOS で実行する integration_test のエントリ"
+        type: string
+        default: integration_test/simple_test.dart
       form:
         description: "PHYSICAL（実機）か VIRTUAL（仮想端末）"
         type: choice
@@ -32,6 +41,8 @@ env:
   WIF_SERVICE_ACCOUNT: github-test-lab@pdf-app-testing.iam.gserviceaccount.com
 jobs:
   build-apk:
+    # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
+    if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -131,4 +142,117 @@ jobs:
             run.log
             result.json
             models.json
+          retention-days: 14
+
+  build-ios-tests:
+    if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      ENTRY: ${{ inputs.ios_entry || 'integration_test/simple_test.dart' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      # 実機向け XCTest パッケージ。署名なしで作り、Test Lab が受け付けるかを確認する。
+      - run: flutter build ios --config-only --release --no-codesign "$ENTRY"
+      - name: xcodebuild build-for-testing (iphoneos, unsigned)
+        working-directory: app/ios
+        run: |
+          xcodebuild build-for-testing \
+            -workspace Runner.xcworkspace -scheme Runner \
+            -xcconfig Flutter/Release.xcconfig -configuration Release \
+            -derivedDataPath ../build/ios_integ -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tail -40
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Package
+        working-directory: app/build/ios_integ/Build/Products
+        run: |
+          ls
+          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" Release-iphoneos ./*.xctestrun
+          ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testlab-ios-tests
+          path: ios_tests.zip
+          retention-days: 7
+
+  test-lab-ios:
+    needs: build-ios-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        form_factor: [PHONE, TABLET]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: testlab-ios-tests
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+      - name: Pick a device
+        id: device
+        env:
+          FACTOR: ${{ matrix.form_factor }}
+        run: |
+          gcloud firebase test ios models list --format=json > ios-models.json
+          # iOS の formFactor は PHONE / TABLET。対応 OS の最新を持つ端末を選ぶ。
+          pick=$(jq -r --arg factor "$FACTOR" '
+            [ .[] | select(.formFactor == $factor)
+              | {id, v: (.supportedVersionIds | map(split(".") | map(tonumber)) | max | map(tostring) | join("."))} ]
+            | sort_by(.v | split(".") | map(tonumber)) | reverse | .[0] | "\(.id) \(.v)"' ios-models.json)
+          if [ -z "$pick" ] || [ "$pick" = "null null" ]; then
+            echo "::error::iOS $FACTOR の端末が見つかりません"; exit 1
+          fi
+          read -r model version <<< "$pick"
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "端末: iOS $FACTOR $model $version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run XCTest
+        env:
+          MODEL: ${{ steps.device.outputs.model }}
+          VERSION: ${{ steps.device.outputs.version }}
+        run: |
+          set +e
+          gcloud firebase test ios run \
+            --test ios_tests.zip \
+            --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
+            --timeout 10m \
+            --format=json > result.json 2> run.log
+          code=$?
+          cat run.log
+          cat result.json
+          {
+            echo "### XCTest ($MODEL iOS $VERSION)"
+            echo '```'
+            grep -E "More details are available|Passed|Failed|Inconclusive|Quota|quota|billing|sign|PERMISSION|ERROR" run.log || true
+            echo '```'
+            jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testlab-ios-${{ matrix.form_factor }}-log
+          path: |
+            run.log
+            result.json
+            ios-models.json
           retention-days: 14
