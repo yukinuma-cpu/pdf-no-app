@@ -83,3 +83,4 @@
 | R6 | pdfcraft 479fb61 | `crates/redact`, `crates/render/src/text/{order,search}.rs` | 参照のみ | MIT OR Apache-2.0 | — | 墨消し・読み順の設計参照 | — |
 | R7 | Ferrous 4f35b71 | `rust/src/api/pdf.rs::render_pdf_page`, `PdfGpuImageCache` | 参照（必要時 MIT 表示付きで部分コピー） | MIT | Android | キャッシュ・世代管理の参照 | — |
 | R8 | pdfium-binaries af6beb5 | `steps/08-licenses.sh` | 参照（ライセンス収集手順） | MIT | — | NOTICE 生成 | — |
+| R9 | [path_provider 2.1.6](https://pub.dev/packages/path_provider/versions/2.1.6) | `getApplicationSupportDirectory` | 通常依存（既存の推移依存を同じバージョンで直接指定） | BSD-3-Clause | Android/iOS | 履歴 DB とホーム設定の保存先 | 実機での起動を CI で確認予定 |

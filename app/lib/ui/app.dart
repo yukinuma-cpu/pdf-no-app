@@ -1,12 +1,22 @@
-import 'package:file_picker/file_picker.dart';
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../src/rust/api/core_api.dart' as core;
+import '../app_services.dart';
+import '../documents/workspace_documents.dart';
+import '../history/history_page.dart';
+import '../history/history_repository.dart';
+import '../home/home_customize_page.dart';
+import '../home/home_layout.dart';
+import '../platform/file_access.dart';
 import '../workspace/workspace.dart';
 import 'workspace_view.dart';
 
 class PdfNoApp extends StatelessWidget {
-  const PdfNoApp({super.key});
+  const PdfNoApp({super.key, required this.services});
+
+  final AppServices services;
 
   @override
   Widget build(BuildContext context) {
@@ -21,15 +31,15 @@ class PdfNoApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      home: const HomePage(),
+      home: HomePage(services: services),
     );
   }
 }
 
-/// ホーム画面（初期状態はシンプル。項目のカスタマイズは M1 で実装）。
-/// 広告はホーム画面のバナーのみ（R1 で実装。閲覧・編集画面には出さない）。
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, required this.services});
+
+  final AppServices services;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -38,65 +48,335 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final IdGen _ids = counterIdGen('id');
   late Workspace _workspace = Workspace.empty(_ids);
+  late final _documents = WorkspaceDocuments(widget.services);
+  late Future<HomeLayout> _layout;
+  late Future<List<RecentDocument>> _recent;
+  bool _opening = false;
 
-  Future<void> _openFiles() async {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf'],
+  HistoryRepository get _history => widget.services.history;
+
+  @override
+  void initState() {
+    super.initState();
+    _layout = widget.services.settings.loadHomeLayout();
+    _recent = _history.recentDocuments(limit: 8);
+  }
+
+  @override
+  void dispose() {
+    final keys = <String>{};
+    for (final view in _workspace.allViews.toList().reversed) {
+      final cleanup = _documents.remove(view, last: keys.add(view.documentKey));
+      unawaited(cleanup().catchError((Object _) {}));
+    }
+    super.dispose();
+  }
+
+  void _refreshRecent() {
+    if (!mounted) return;
+    setState(() {
+      _recent = _history.recentDocuments(limit: 8);
+    });
+  }
+
+  Future<void> _pick({bool multiple = true, bool restore = false}) => _open(
+    () => widget.services.fileAccess.pickPdfs(multiple: multiple),
+    restore: restore,
+  );
+
+  Future<void> _reopen(PickedDocument document) =>
+      _open(() async => [document], restore: true);
+
+  Future<void> _open(
+    Future<List<PickedDocument>> Function() selection, {
+    required bool restore,
+  }) async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      var opened = false;
+      for (final document in await selection()) {
+        if (!mounted) return;
+        try {
+          final next = await _documents.open(
+            _workspace,
+            document,
+            _ids,
+            restore: restore,
+          );
+          if (!mounted) {
+            final added = next.allViews.firstWhere(
+              (view) => !_workspace.allViews.any(
+                (existing) => existing.id == view.id,
+              ),
+            );
+            await _documents.remove(
+              added,
+              last: !_workspace.openDocumentKeys.contains(added.documentKey),
+            )();
+            return;
+          }
+          _workspace = next;
+          opened = true;
+        } on PlatformException catch (error) {
+          _fileError(error);
+        } catch (_) {
+          _notice('PDFを開けませんでした。');
+        }
+      }
+      if (opened && mounted) await _showWorkspace();
+    } on PlatformException catch (error) {
+      _fileError(error);
+    } catch (_) {
+      _notice('PDFを開けませんでした。');
+    } finally {
+      if (mounted) {
+        setState(() => _opening = false);
+        _refreshRecent();
+      }
+    }
+  }
+
+  void _fileError(PlatformException error) {
+    switch (error.code) {
+      case 'cancelled':
+        return;
+      case 'permission_lost':
+      case 'not_found':
+        _notice('ファイルにアクセスできません。PDFを選び直してください。', retry: true);
+      default:
+        _notice('PDFを開けませんでした。');
+    }
+  }
+
+  void _notice(String text, {bool retry = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        action: retry
+            ? SnackBarAction(
+                label: '選び直す',
+                onPressed: () => _pick(multiple: false, restore: true),
+              )
+            : null,
+      ),
     );
-    final paths = result.map((f) => f.path).whereType<String>().toList();
-    if (paths.isEmpty || !mounted) return;
-    setState(() => _workspace = _workspace.openDocuments(paths, _ids));
+  }
+
+  Future<void> _showWorkspace() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => WorkspacePage(
           initial: _workspace,
           ids: _ids,
-          onChanged: (w) => _workspace = w,
+          documents: _documents,
+          onChanged: (workspace) => _workspace = workspace,
         ),
       ),
     );
-    setState(() {});
+    _refreshRecent();
   }
+
+  Future<void> _showHistory({int tab = 0, bool favorites = false}) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => HistoryPage(
+          services: widget.services,
+          initialTab: tab,
+          initialFavoritesOnly: favorites,
+          onOpen: _reopen,
+        ),
+      ),
+    );
+    _refreshRecent();
+  }
+
+  Future<void> _customize() async {
+    try {
+      final layout = await _layout;
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => HomeCustomizePage(
+            initial: layout,
+            settings: widget.services.settings,
+          ),
+        ),
+      );
+    } catch (_) {
+      _notice('ホームの設定を読み込めませんでした。');
+    }
+    if (mounted) {
+      setState(() {
+        _layout = widget.services.settings.loadHomeLayout();
+      });
+    }
+  }
+
+  Future<void> _favorite(RecentDocument document) async {
+    try {
+      await _history.setFavorite(
+        docKey: document.docKey,
+        favorite: !document.favorite,
+      );
+      _refreshRecent();
+    } catch (_) {
+      _notice('お気に入りを更新できませんでした。');
+    }
+  }
+
+  String _relativeDate(int ms) {
+    final now = widget.services.clock().toLocal();
+    final date = DateTime.fromMillisecondsSinceEpoch(ms);
+    final days = DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+    return switch (days) {
+      0 => '今日',
+      1 => '昨日',
+      >= 2 && < 7 => '$days日前',
+      _ => '${date.year}年${date.month}月${date.day}日',
+    };
+  }
+
+  Widget _recentFiles() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('最近のファイル', style: Theme.of(context).textTheme.titleLarge),
+        FutureBuilder(
+          future: _recent,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return TextButton(
+                onPressed: _refreshRecent,
+                child: const Text('最近のファイルを再読み込み'),
+              );
+            }
+            if (!snapshot.hasData) return const LinearProgressIndicator();
+            final documents = snapshot.data!;
+            if (documents.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('最近開いたPDFはありません'),
+              );
+            }
+            return Column(
+              children: [
+                for (final document in documents)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.picture_as_pdf_outlined),
+                    title: Text(document.displayName),
+                    subtitle: Text(_relativeDate(document.lastOpenedMs)),
+                    onTap: _opening
+                        ? null
+                        : () => _reopen(
+                            PickedDocument(
+                              documentKey: document.docKey,
+                              displayName: document.displayName,
+                            ),
+                          ),
+                    trailing: IconButton(
+                      tooltip: document.favorite ? 'お気に入りを解除' : 'お気に入りに追加',
+                      onPressed: () => _favorite(document),
+                      icon: Icon(
+                        document.favorite ? Icons.star : Icons.star_border,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _item(HomeItemType item) => switch (item) {
+    HomeItemType.openFiles => FilledButton.icon(
+      key: const Key('open-files'),
+      onPressed: _opening ? null : _pick,
+      icon: const Icon(Icons.folder_open),
+      label: const Text('PDFを開く（複数選択可）'),
+    ),
+    HomeItemType.recentFiles => _recentFiles(),
+    HomeItemType.favorites => OutlinedButton.icon(
+      onPressed: () => _showHistory(favorites: true),
+      icon: const Icon(Icons.star_border),
+      label: const Text('お気に入り'),
+    ),
+    HomeItemType.historyTimeline => OutlinedButton(
+      onPressed: _showHistory,
+      child: const Text('履歴のタイムライン'),
+    ),
+    HomeItemType.historyCalendar => OutlinedButton(
+      onPressed: () => _showHistory(tab: 1),
+      child: const Text('履歴のカレンダー'),
+    ),
+    _ => const SizedBox.shrink(),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final openCount = _workspace.allViews.length;
+    final count = _workspace.allViews.length;
     return Scaffold(
-      appBar: AppBar(title: const Text('PDFのアプリ')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          FilledButton.icon(
-            key: const Key('open-files'),
-            onPressed: _openFiles,
-            icon: const Icon(Icons.folder_open),
-            label: const Text('PDFを開く（複数選択可）'),
+      appBar: AppBar(
+        title: const Text('PDFのアプリ'),
+        actions: [
+          IconButton(
+            tooltip: '履歴',
+            onPressed: _showHistory,
+            icon: const Icon(Icons.history),
           ),
-          if (openCount > 0) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => WorkspacePage(
-                    initial: _workspace,
-                    ids: _ids,
-                    onChanged: (w) => _workspace = w,
-                  ),
-                ),
-              ),
-              icon: const Icon(Icons.tab),
-              label: Text('ワークスペースに戻る（$openCount タブ）'),
-            ),
-          ],
-          const SizedBox(height: 24),
-          Text(
-            core.coreInfo(),
-            key: const Key('core-info'),
-            style: Theme.of(context).textTheme.bodySmall,
+          IconButton(
+            tooltip: 'ホームをカスタマイズ',
+            onPressed: _customize,
+            icon: const Icon(Icons.tune),
           ),
         ],
       ),
+      bottomNavigationBar: const HomeAdSlot(),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: FutureBuilder<HomeLayout>(
+              future: _layout,
+              builder: (context, snapshot) => ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (count > 0)
+                    OutlinedButton.icon(
+                      onPressed: _opening ? null : _showWorkspace,
+                      icon: const Icon(Icons.tab),
+                      label: Text('ワークスペースに戻る（$count タブ）'),
+                    ),
+                  for (final item
+                      in (snapshot.data ?? HomeLayout.defaults).items.where(
+                        homeItemLabels.containsKey,
+                      ))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _item(item),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
+}
+
+/// R1 のホーム専用広告枠。実装時もホーム項目の並べ替えから独立させる。
+class HomeAdSlot extends StatelessWidget {
+  const HomeAdSlot({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

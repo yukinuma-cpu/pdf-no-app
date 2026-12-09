@@ -199,10 +199,19 @@ impl HistoryStore {
         entry: &HistoryEntry,
         limit: u32,
     ) -> Result<Vec<HistoryEntry>, HistoryError> {
+        self.timeline_after_key(entry.opened_ms, entry.open_id, limit)
+    }
+
+    pub fn timeline_after_key(
+        &self,
+        opened_ms: i64,
+        open_id: OpenId,
+        limit: u32,
+    ) -> Result<Vec<HistoryEntry>, HistoryError> {
         self.entries(
             "WHERE (o.opened_ms, o.id) < (?1, ?2)",
             "LIMIT ?3",
-            params![entry.opened_ms, entry.open_id, limit],
+            params![opened_ms, open_id, limit],
         )
     }
 
@@ -362,6 +371,10 @@ impl HistoryStore {
                 Ok(())
             }
         }
+    }
+
+    pub fn retention_days(&self) -> Result<Option<u32>, HistoryError> {
+        Ok(read_setting(&self.conn, "retention_days")?)
     }
 
     pub fn apply_retention(&mut self, now_ms: i64) -> Result<usize, HistoryError> {
@@ -556,6 +569,7 @@ mod tests {
         assert_eq!([first[0].open_id, first[1].open_id], [newest, tied]);
         let second = store.timeline_after(&first[1], 2).unwrap();
         assert_eq!([second[0].open_id, second[1].open_id], [older, oldest]);
+        assert_eq!(store.timeline_after_key(10, tied, 2).unwrap(), second);
         assert!(store.timeline_after(&second[1], 2).unwrap().is_empty());
         assert_eq!(store.timeline(Some(10), 50).unwrap()[0].open_id, oldest);
         assert!(store.timeline(None, 0).unwrap().is_empty());

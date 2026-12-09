@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'home_layout.dart';
+import 'settings_store.dart';
+
+const homeItemLabels = {
+  HomeItemType.openFiles: 'PDFを開く',
+  HomeItemType.recentFiles: '最近のファイル',
+  HomeItemType.favorites: 'お気に入り',
+  HomeItemType.historyTimeline: '履歴のタイムライン',
+  HomeItemType.historyCalendar: '履歴のカレンダー',
+};
+
+class HomeCustomizePage extends StatefulWidget {
+  const HomeCustomizePage({
+    super.key,
+    required this.initial,
+    required this.settings,
+  });
+
+  final HomeLayout initial;
+  final SettingsStore settings;
+
+  @override
+  State<HomeCustomizePage> createState() => _HomeCustomizePageState();
+}
+
+class _HomeCustomizePageState extends State<HomeCustomizePage> {
+  late HomeLayout _layout = widget.initial;
+  bool _saving = false;
+
+  Future<void> _update(HomeLayout next) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.settings.saveHomeLayout(next);
+      if (mounted) setState(() => _layout = next);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('ホームの設定を保存できませんでした。')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _layout.items.where(homeItemLabels.containsKey).toList();
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('ホームをカスタマイズ')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: ReorderableListView(
+                buildDefaultDragHandles: false,
+                onReorderItem: (oldIndex, newIndex) {
+                  if (oldIndex == newIndex) return;
+                  final old = _layout.items.indexOf(items[oldIndex]);
+                  final target =
+                      _layout.items.indexOf(items[newIndex]) +
+                      (newIndex > oldIndex ? 1 : 0);
+                  _update(_layout.move(old, target));
+                },
+                footer: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('追加できる項目'),
+                    ),
+                    for (final item in _layout.available.where(
+                      homeItemLabels.containsKey,
+                    ))
+                      ListTile(
+                        enabled: !_saving,
+                        title: Text(homeItemLabels[item]!),
+                        leading: const Icon(Icons.add),
+                        onTap: () => _update(_layout.add(item)),
+                      ),
+                  ],
+                ),
+                children: [
+                  for (final (index, item) in items.indexed)
+                    ListTile(
+                      key: ValueKey(item),
+                      title: Text(homeItemLabels[item]!),
+                      leading: ReorderableDragStartListener(
+                        key: ValueKey('drag-${item.name}'),
+                        index: index,
+                        enabled: !_saving,
+                        child: const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Icon(Icons.drag_handle),
+                        ),
+                      ),
+                      trailing: item == HomeItemType.openFiles
+                          ? null
+                          : IconButton(
+                              tooltip: '${homeItemLabels[item]}を削除',
+                              onPressed: _saving
+                                  ? null
+                                  : () => _update(_layout.remove(item)),
+                              icon: const Icon(Icons.remove_circle_outline),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

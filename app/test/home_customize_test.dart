@@ -1,0 +1,41 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/home/home_customize_page.dart';
+import 'package:pdf_no_app/home/home_layout.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
+
+void main() {
+  testWidgets('reordering and adding or removing items persist', (
+    tester,
+  ) async {
+    final settings = InMemorySettingsStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeCustomizePage(
+          initial: HomeLayout.defaults,
+          settings: settings,
+        ),
+      ),
+    );
+    // ドラッグ操作のジェスチャ再現はプラットフォーム差で不安定なため、
+    // リストの並べ替えコールバックを直接呼んで保存までを検証する。
+    expect(find.byKey(const ValueKey('drag-recentFiles')), findsOneWidget);
+    tester
+        .widget<ReorderableListView>(find.byType(ReorderableListView))
+        .onReorderItem!(1, 0);
+    await tester.pumpAndSettle();
+    expect((await settings.loadHomeLayout()).items, [
+      HomeItemType.recentFiles,
+      HomeItemType.openFiles,
+    ]);
+
+    await tester.tap(find.byTooltip('最近のファイルを削除'));
+    await tester.pumpAndSettle();
+    expect((await settings.loadHomeLayout()).items, [HomeItemType.openFiles]);
+    expect(find.byTooltip('PDFを開くを削除'), findsNothing);
+
+    await tester.tap(find.text('最近のファイル'));
+    await tester.pumpAndSettle();
+    expect((await settings.loadHomeLayout()).items, HomeLayout.defaults.items);
+  });
+}
