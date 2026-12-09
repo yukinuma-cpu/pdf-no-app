@@ -1,0 +1,295 @@
+# Firebase Test Lab（Spark プラン・課金なし）で Android の実機/仮想端末テストを行う。
+# 通常の変更は flutter.yml のエミュレータで確認し、ここは主要機能の完成時と受入時に使う。
+# 認証は Workload Identity Federation（鍵ファイルなし）。手順と制約は docs/FIREBASE_TEST_LAB.md。
+name: firebase-test-lab
+on:
+  workflow_dispatch:
+    inputs:
+      test_type:
+        description: "robo（APK だけで自動探索）"
+        type: choice
+        options: [robo]
+        default: robo
+      platform:
+        description: "対象プラットフォーム"
+        type: choice
+        options: [both, android, ios]
+        default: both
+      ios_entry:
+        description: "iOS で実行する integration_test のエントリ"
+        type: string
+        default: integration_test/simple_test.dart
+      form:
+        description: "PHYSICAL（実機）か VIRTUAL（仮想端末）"
+        type: choice
+        options: [PHYSICAL, VIRTUAL]
+        default: PHYSICAL
+  # workflow_dispatch は既定ブランチ(main)にこのファイルが入るまで使えないため、
+  # testlab/** への push でも起動できるようにしておく。
+  push:
+    branches: ["testlab/**"]
+concurrency:
+  group: firebase-test-lab
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+env:
+  FLUTTER_CHANNEL: stable
+  GCP_PROJECT: pdf-app-testing
+  WIF_PROVIDER: projects/273459635638/locations/global/workloadIdentityPools/github-actions/providers/github
+  WIF_SERVICE_ACCOUNT: github-test-lab@pdf-app-testing.iam.gserviceaccount.com
+jobs:
+  build-apk:
+    # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
+    if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testlab-app-debug-apk
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7
+
+  test-lab:
+    needs: build-apk
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        form_factor: [PHONE, TABLET]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: testlab-app-debug-apk
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+      - name: Pick a device
+        id: device
+        env:
+          FORM: ${{ inputs.form || 'PHYSICAL' }}
+          FACTOR: ${{ matrix.form_factor }}
+        run: |
+          gcloud firebase test android models list --format=json > models.json
+          # 指定の形態・種別で、API 30 以上をサポートする端末のうち最新 API を選ぶ。
+          pick=$(jq -r --arg form "$FORM" --arg factor "$FACTOR" '
+            [ .[] | select(.form == $form and .formFactor == $factor)
+              | {id, v: ([.supportedVersionIds[] | tonumber] | max)}
+              | select(.v >= 30) ]
+            | sort_by(.v) | reverse | .[0] | "\(.id) \(.v)"' models.json)
+          if [ -z "$pick" ] || [ "$pick" = "null null" ]; then
+            echo "::error::$FORM $FACTOR の端末が見つかりません"; exit 1
+          fi
+          read -r model version <<< "$pick"
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "端末: $FORM $FACTOR $model API $version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Robo test
+        id: run
+        env:
+          MODEL: ${{ steps.device.outputs.model }}
+          VERSION: ${{ steps.device.outputs.version }}
+        run: |
+          set +e
+          gcloud firebase test android run \
+            --type robo \
+            --app app-debug.apk \
+            --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
+            --timeout 3m \
+            --format=json > result.json 2> run.log
+          code=$?
+          cat run.log
+          cat result.json
+          {
+            echo "### Robo test ($MODEL API $VERSION)"
+            echo '```'
+            grep -E "Test results will be streamed|More details are available|Instrumentation|Robo|Passed|Failed|Inconclusive|Quota|quota|billing|PERMISSION" run.log || true
+            echo '```'
+            jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testlab-${{ matrix.form_factor }}-log
+          path: |
+            run.log
+            result.json
+            models.json
+          retention-days: 14
+
+  build-ios-tests:
+    if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    env:
+      ENTRY: ${{ inputs.ios_entry || 'integration_test/simple_test.dart' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
+      # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
+      # アドホック署名（-）で作る。
+      - run: flutter build ios --config-only --release --no-codesign "$ENTRY"
+      - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
+        working-directory: app/ios
+        run: |
+          xcodebuild build-for-testing \
+            -workspace Runner.xcworkspace -scheme Runner \
+            -xcconfig Flutter/Release.xcconfig -configuration Release \
+            -derivedDataPath ../build/ios_integ -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            | tail -40
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Package
+        working-directory: app/build/ios_integ/Build/Products
+        run: |
+          ls
+          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" Release-iphoneos ./*.xctestrun
+          ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testlab-ios-tests
+          path: ios_tests.zip
+          retention-days: 7
+
+  test-lab-ios:
+    needs: build-ios-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Test Lab の iOS 端末は 2026-12 時点で iPhone 2 機種のみ（iPad なし）。iPad は BrowserStack で確認する。
+        form_factor: [PHONE]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: testlab-ios-tests
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT }}
+      - name: Pick a device
+        id: device
+        env:
+          FACTOR: ${{ matrix.form_factor }}
+        run: |
+          gcloud firebase test ios models list --format=json > ios-models.json
+          # iOS の formFactor は PHONE / TABLET。対応 OS の最新を持つ端末を選ぶ。
+          pick=$(jq -r --arg factor "$FACTOR" '
+            [ .[] | select(.formFactor == $factor)
+              | {id, v: (.supportedVersionIds | map(split(".") | map(tonumber)) | max | map(tostring) | join("."))} ]
+            | sort_by(.v | split(".") | map(tonumber)) | reverse | .[0] | "\(.id) \(.v)"' ios-models.json)
+          if [ -z "$pick" ] || [ "$pick" = "null null" ]; then
+            echo "::error::iOS $FACTOR の端末が見つかりません"; exit 1
+          fi
+          read -r model version <<< "$pick"
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "端末: iOS $FACTOR $model $version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run XCTest
+        env:
+          MODEL: ${{ steps.device.outputs.model }}
+          VERSION: ${{ steps.device.outputs.version }}
+        run: |
+          set +e
+          gcloud firebase test ios run \
+            --test ios_tests.zip \
+            --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
+            --timeout 10m \
+            --format=json > result.json 2> run.log
+          code=$?
+          cat run.log
+          cat result.json
+          {
+            echo "### XCTest ($MODEL iOS $VERSION)"
+            echo '```'
+            grep -E "More details are available|Passed|Failed|Inconclusive|Quota|quota|billing|sign|PERMISSION|ERROR" run.log || true
+            echo '```'
+            jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+      - name: Fetch raw results (logs, xcresult)
+        if: always()
+        run: |
+          url=$(grep -oE 'storage/browser/[^]]+' run.log | head -1 | sed 's#storage/browser/##')
+          if [ -n "$url" ]; then
+            mkdir -p raw
+            gcloud storage cp -r "gs://${url%/}" raw/ --no-user-output-enabled || true
+            find raw -name '*.mp4' -delete || true
+            find raw -name 'ios_tests.zip' -delete || true
+            # アーティファクトはパスにコロンを含められないため置き換える。
+            find raw -depth -name '*:*' -execdir bash -c 'mv "$1" "${1//:/-}"' _ {} \;
+            find raw -type f | head -100
+            for f in $(find raw -type f \( -name '*.txt' -o -name '*.log' \) | head -20); do
+              echo "===== $f"; tail -60 "$f"
+            done
+          fi
+      - name: Matrix diagnostics (Testing API / Tool Results)
+        if: always()
+        run: |
+          token=$(gcloud auth print-access-token)
+          matrix=$(grep -oE 'matrix-[a-z0-9]+' run.log | head -1)
+          echo "matrix=$matrix"
+          [ -n "$matrix" ] || exit 0
+          curl -sf -H "Authorization: Bearer $token"             "https://testing.googleapis.com/v1/projects/$GCP_PROJECT/testMatrices/$matrix" > matrix.json || true
+          jq '{state, invalidMatrixDetails, outcomeSummary, executions: [.testExecutions[]? | {state, testDetails, toolResultsStep}]}' matrix.json || true
+          jq -r '.testExecutions[]?.toolResultsStep | "\(.historyId) \(.executionId) \(.stepId)"' matrix.json | while read -r h e st; do
+            curl -sf -H "Authorization: Bearer $token"               "https://toolresults.googleapis.com/toolresults/v1beta3/projects/$GCP_PROJECT/histories/$h/executions/$e/steps/$st" > step.json || true
+            jq '{outcome, testIssues: .testExecutionStep.testIssues, toolLogs: .testExecutionStep.toolExecution.toolLogs}' step.json || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: testlab-ios-${{ matrix.form_factor }}-log
+          path: |
+            run.log
+            result.json
+            ios-models.json
+            matrix.json
+            step.json
+            raw/
+          retention-days: 14

@@ -3,13 +3,15 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
 import 'package:pdf_no_app/src/rust/api/core_api.dart' as core;
-import 'package:pdf_no_app/src/rust/frb_generated.dart';
+
+import 'acceptance_support.dart';
 
 /// P03: 実機/エミュレータ上での FFI 往復確認。
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async => await RustLib.init());
+  setUpAll(initRust);
 
   testWidgets('core_info is callable over FFI', (tester) async {
     expect(core.coreInfo(), startsWith('pdfapp_core'));
