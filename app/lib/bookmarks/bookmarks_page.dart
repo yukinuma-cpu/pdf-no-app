@@ -87,7 +87,10 @@ class _BookmarksPageState extends State<BookmarksPage> {
         if (confirmed != true) return;
         await repository.delete(id: bookmark.id);
     }
-    if (mounted) setState(() => _rows = _list());
+    if (mounted)
+      setState(() {
+        _rows = _list();
+      });
   }, 'しおりを更新できませんでした。');
 
   @override
@@ -105,7 +108,9 @@ class _BookmarksPageState extends State<BookmarksPage> {
           if (snapshot.hasError) {
             return Center(
               child: TextButton(
-                onPressed: () => setState(() => _rows = _list()),
+                onPressed: () => setState(() {
+                  _rows = _list();
+                }),
                 child: const Text('しおりを再読み込み'),
               ),
             );
