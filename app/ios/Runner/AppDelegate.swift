@@ -37,6 +37,11 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     }
   }
 
+  private struct Fingerprint: Equatable {
+    let size: UInt64
+    let digest: SHA256.Digest
+  }
+
   private struct Access {
     let url: URL
     let scoped: Bool
@@ -332,14 +337,16 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return ["path": access.url.path, "handleId": handle]
   }
 
-  private func fingerprint(_ url: URL) throws -> SHA256.Digest {
+  private func fingerprint(_ url: URL) throws -> Fingerprint {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
+    var size: UInt64 = 0
     var digest = SHA256()
     while let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty {
       digest.update(data: data)
+      size += UInt64(data.count)
     }
-    return digest.finalize()
+    return Fingerprint(size: size, digest: digest.finalize())
   }
 
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
@@ -348,17 +355,11 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try checkFile(source)
     let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
     let expected = try base.map { try fingerprint($0) }
-    func verifyOriginal(_ url: URL) throws {
-      if let expected = expected, try fingerprint(url) != expected {
-        throw AccessError("original_changed", "The original PDF changed during editing")
-      }
-    }
+    let candidate = try fingerprint(source)
     let access = try acquire(key)
     defer { access.close() }
     if !access.scoped {
-      try checkFile(access.url)
-      try verifyOriginal(access.url)
-      try replace(access.url, with: source, coordinated: false)
+      try save(access.url, source: source, expected: expected, candidate: candidate, coordinated: false)
       return
     }
     var coordinationError: NSError?
@@ -366,9 +367,7 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     NSFileCoordinator().coordinate(writingItemAt: access.url, options: .forReplacing,
                                    error: &coordinationError) { url in
       do {
-        try self.checkFile(url)
-        try verifyOriginal(url)
-        try self.replace(url, with: source, coordinated: true)
+        try self.save(url, source: source, expected: expected, candidate: candidate, coordinated: true)
       } catch {
         replaceError = error
       }
@@ -376,7 +375,79 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     if let error = replaceError ?? coordinationError { throw error }
   }
 
-  private func replace(_ original: URL, with source: URL, coordinated: Bool) throws {
+  private func save(
+    _ original: URL, source: URL, expected: Fingerprint?, candidate: Fingerprint,
+    coordinated: Bool
+  ) throws {
+    try checkFile(original)
+    let before = try fingerprint(original)
+    if let expected = expected, before != expected {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+
+    let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                appropriateFor: nil, create: true)
+    var backupDirectory = support.appendingPathComponent("writeback-" + UUID().uuidString,
+                                                         isDirectory: true)
+    try files.createDirectory(at: backupDirectory, withIntermediateDirectories: false)
+    let backup = backupDirectory.appendingPathComponent("original.pdf")
+    var keepBackup = false
+    defer {
+      if !keepBackup { try? files.removeItem(at: backupDirectory) }
+    }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try backupDirectory.setResourceValues(values)
+    try files.copyItem(at: original, to: backup)
+    try synchronize(backup)
+    guard try fingerprint(backup) == before else {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+
+    var replacementStarted = false
+    var destination = original
+    do {
+      destination = try replace(original, with: source, expected: candidate, coordinated: coordinated) {
+        guard try self.fingerprint(original) == before else {
+          throw AccessError("original_changed", "The original PDF changed during editing")
+        }
+        replacementStarted = true
+      }
+      try verifySaved(destination, expected: candidate)
+    } catch {
+      let writeError = error
+      if replacementStarted && (try? fingerprint(destination)) != before {
+        do {
+          let restored = try replace(destination, with: backup, expected: before, coordinated: coordinated,
+                                     restoring: true) {}
+          try verifySaved(restored, expected: before)
+        } catch {
+          keepBackup = true
+          let code = (writeError as? AccessError)?.code ?? "io_error"
+          throw AccessError(code, "Write-back and rollback failed. Backup kept in " +
+                            backupDirectory.lastPathComponent)
+        }
+      }
+      throw writeError
+    }
+  }
+
+  private func synchronize(_ url: URL) throws {
+    let handle = try FileHandle(forWritingTo: url)
+    defer { try? handle.close() }
+    try handle.synchronize()
+  }
+
+  private func verifySaved(_ url: URL, expected: Fingerprint) throws {
+    guard (try? fingerprint(url)) == expected else {
+      throw AccessError("verify_failed", "Saved bytes did not match the source")
+    }
+  }
+
+  private func replace(
+    _ original: URL, with source: URL, expected: Fingerprint, coordinated: Bool,
+    restoring: Bool = false, beforeReplace: () throws -> Void
+  ) throws -> URL {
     let directory = original.deletingLastPathComponent()
     let name = ".writeback-" + UUID().uuidString + ".tmp"
     var temporary = directory.appendingPathComponent(name)
@@ -399,16 +470,19 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       temporary = staging.appendingPathComponent(name)
       try files.copyItem(at: source, to: temporary)
     }
-    let handle = try FileHandle(forWritingTo: temporary)
-    defer { try? handle.close() }
-    try handle.synchronize()
-    if try fingerprint(temporary) != fingerprint(source) {
-      throw AccessError("verify_failed", "Saved bytes did not match the source")
-    }
+    try synchronize(temporary)
+    try verifySaved(temporary, expected: expected)
+    try beforeReplace()
     if coordinated {
-      _ = try files.replaceItemAt(original, withItemAt: temporary)
-    } else if rename(temporary.path, original.path) != 0 {
+      if restoring && !files.fileExists(atPath: original.path) {
+        try files.moveItem(at: temporary, to: original)
+        return original
+      }
+      return try files.replaceItemAt(original, withItemAt: temporary) ?? original
+    }
+    if rename(temporary.path, original.path) != 0 {
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
+    return original
   }
 }

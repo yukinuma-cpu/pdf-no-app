@@ -19,6 +19,14 @@ class OpenedDocument {
   final String handleId;
 }
 
+enum WriteBackRecoveryResult {
+  /// The document needs no further recovery.
+  resolved,
+
+  /// The current content and saved backup require manual review.
+  needsReview,
+}
+
 abstract class FileAccessApi {
   Future<List<PickedDocument>> pickPdfs({bool multiple = true});
 
@@ -37,8 +45,8 @@ abstract class FileAccessApi {
   Future<bool> canWrite(String documentKey);
   Future<void> exportPdf(String sourcePath);
 
-  /// Restore an interrupted Android SAF write if a backup is present.
-  Future<void> recoverWriteBack(String documentKey);
+  /// Check and, when safe, recover an interrupted Android SAF write.
+  Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey);
   Future<List<String>> persistedDocumentKeys();
   Future<void> forget(String documentKey);
 }
@@ -104,8 +112,16 @@ class FileAccess implements FileAccessApi {
   });
 
   @override
-  Future<void> recoverWriteBack(String documentKey) => _channel
-      .invokeMethod<void>('recoverWriteBack', {'documentKey': documentKey});
+  Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey) async {
+    final result = await _channel.invokeMethod<String>('recoverWriteBack', {
+      'documentKey': documentKey,
+    });
+    return switch (result) {
+      null => WriteBackRecoveryResult.resolved,
+      'needs_review' => WriteBackRecoveryResult.needsReview,
+      _ => throw StateError('Unknown write-back recovery result: $result'),
+    };
+  }
 
   @override
   Future<List<String>> persistedDocumentKeys() async =>

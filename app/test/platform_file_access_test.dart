@@ -76,7 +76,10 @@ void main() {
     await access.close(opened.handleId);
     expect(await access.isAccessible(key), isTrue);
     await access.writeBack(key, '/tmp/work.pdf');
-    await access.recoverWriteBack(key);
+    expect(
+      await access.recoverWriteBack(key),
+      WriteBackRecoveryResult.resolved,
+    );
     expect(await access.persistedDocumentKeys(), [key]);
     await access.forget(key);
 
@@ -122,6 +125,8 @@ void main() {
     'not_found',
     'io_error',
     'verify_failed',
+    'original_changed',
+    'needs_review',
     'cancelled',
   ]) {
     test('preserves the native $code error', () async {
@@ -130,7 +135,9 @@ void main() {
       });
       final result = switch (code) {
         'cancelled' => access.pickPdfs(),
-        'verify_failed' => access.writeBack(key, '/tmp/work.pdf'),
+        'verify_failed' ||
+        'original_changed' ||
+        'needs_review' => access.writeBack(key, '/tmp/work.pdf'),
         _ => access.openForRead(key),
       };
       await expectLater(
@@ -143,6 +150,50 @@ void main() {
       );
     });
   }
+
+  test('decodes review and propagates errors from recovery', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'recoverWriteBack');
+      expect(call.arguments, {'documentKey': key});
+      return 'needs_review';
+    });
+    expect(
+      await access.recoverWriteBack(key),
+      WriteBackRecoveryResult.needsReview,
+    );
+
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw PlatformException(code: 'permission_lost');
+    });
+    await expectLater(
+      access.recoverWriteBack(key),
+      throwsA(hasCode('permission_lost')),
+    );
+  });
+
+  test('fake keeps content and access while recovery needs review', () async {
+    final fake = FakeFileAccess()
+      ..nextSelection = const [
+        PickedDocument(documentKey: key, displayName: 'a.pdf'),
+      ]
+      ..selectionPaths[key] = '/original.pdf'
+      ..files['/original.pdf'] = Uint8List.fromList([1])
+      ..files['/work.pdf'] = Uint8List.fromList([2])
+      ..pendingWriteBackReviews.add(key);
+    await fake.pickPdfs();
+
+    expect(
+      await fake.recoverWriteBack(key),
+      WriteBackRecoveryResult.needsReview,
+    );
+    await expectLater(
+      fake.writeBack(key, '/work.pdf'),
+      throwsA(hasCode('needs_review')),
+    );
+    await expectLater(fake.forget(key), throwsA(hasCode('needs_review')));
+    expect(fake.files['/original.pdf'], [1]);
+    expect(await fake.persistedDocumentKeys(), [key]);
+  });
 
   test(
     'fake models selection, independent handles, saves and forgetting',
@@ -170,7 +221,10 @@ void main() {
       await fake.writeBack(key, '/source.pdf');
       fake.files['/source.pdf']![0] = 0;
       expect(fake.files[first.path], [2, 3]);
-      await fake.recoverWriteBack(key);
+      expect(
+        await fake.recoverWriteBack(key),
+        WriteBackRecoveryResult.resolved,
+      );
       fake.files.remove(first.path);
       expect(await fake.isAccessible(key), isFalse);
       await expectLater(fake.openForRead(key), throwsA(hasCode('not_found')));

@@ -13,6 +13,8 @@ import android.system.OsConstants
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -38,6 +40,16 @@ internal class FileAccessChannel(
 
     private class AccessError(val code: String, message: String) : IOException(message)
     private data class Fingerprint(val size: Long, val digest: String)
+    private enum class WriteState { prepared, writing, complete }
+    private data class Journal(
+        val original: Fingerprint,
+        val candidate: Fingerprint,
+        val state: WriteState,
+    )
+    private class PendingWrite(val journal: File) {
+        val backup = File(journal.path + ".original")
+        val candidate = File(journal.path + ".candidate")
+    }
 
     private val context = activity.applicationContext
     private val resolver = context.contentResolver
@@ -104,7 +116,7 @@ internal class FileAccessChannel(
                 appFile(File(argument(call, "sourcePath"))),
                 call.argument<String>("expectedOriginal")?.let { appFile(File(it)) },
             )
-            "recoverWriteBack" -> if (uri.scheme == "file") Unit else recover(uri)
+            "recoverWriteBack" -> if (uri.scheme == "file") null else recover(uri)
             "forget" -> forget(uri)
             else -> error("Unexpected file access operation")
         }
@@ -288,8 +300,7 @@ internal class FileAccessChannel(
     private fun forget(uri: Uri) {
         if (uri.scheme == "file") return
         val grant = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
-        // Keep the permission needed for a pending rollback.
-        recover(uri)
+        requireResolved(uri)
         val flags = (if (grant.isReadPermission) READ else 0) or
             (if (grant.isWritePermission) WRITE else 0)
         resolver.releasePersistableUriPermission(uri, flags)
@@ -322,68 +333,172 @@ internal class FileAccessChannel(
         } ?: false
     }
 
-    private fun verifyOriginal(original: File, expected: File?) {
-        if (expected != null &&
-            original.inputStream().use(::fingerprint) != expected.inputStream().use(::fingerprint)
-        ) {
+    private fun requireOriginal(actual: Fingerprint, expected: Fingerprint) {
+        if (actual != expected) {
             throw AccessError("original_changed", "The original PDF changed during editing")
         }
     }
 
     private fun writeBack(uri: Uri, source: File, expectedOriginal: File?) {
         if (!source.isFile) throw FileNotFoundException("Source file does not exist")
+        val base = expectedOriginal?.inputStream()?.use(::fingerprint)
+        val candidate = source.inputStream().use(::fingerprint)
         if (uri.scheme == "file") {
             val original = localDocument(uri)
-            verifyOriginal(original, expectedOriginal)
-            atomicCopy(original, source.inputStream().use(::fingerprint)) { source.inputStream() }
+            val before = original.inputStream().use(::fingerprint)
+            if (base != null) requireOriginal(before, base)
+            atomicCopy(original, candidate, beforeReplace = {
+                requireOriginal(original.inputStream().use(::fingerprint), before)
+            }) { source.inputStream() }
             return
         }
+
         requireGrant(uri, write = true)
-        recover(uri)
-        val expected = source.inputStream().use(::fingerprint)
-        val backup = backupFile(uri)
-        if (!backup.parentFile!!.mkdirs() && !backup.parentFile!!.isDirectory) {
+        requireResolved(uri)
+        val pending = pendingWrite(uri)
+        val directory = pending.journal.parentFile!!
+        if (directory.mkdir()) {
+            syncDirectory(directory.parentFile!!)
+        } else if (!directory.isDirectory) {
             throw IOException("Cannot create the write-back backup directory")
         }
-        atomicCopy(backup) { input(uri) }
-        try {
-            verifyOriginal(backup, expectedOriginal)
+        val writing = try {
+            atomicCopy(pending.candidate, candidate) { source.inputStream() }
+            atomicCopy(pending.backup) { input(uri) }
+            val original = pending.backup.inputStream().use(::fingerprint)
+            if (base != null) requireOriginal(original, base)
+            val prepared = Journal(original, candidate, WriteState.prepared)
+            saveJournal(pending, prepared)
+            requireOriginal(input(uri).use(::fingerprint), original)
+            val writing = prepared.copy(state = WriteState.writing)
+            saveJournal(pending, writing)
+            // Persist the intent before the final read, as opening "wt" may truncate immediately.
+            requireOriginal(input(uri).use(::fingerprint), original)
+            writing
         } catch (error: Exception) {
-            deleteBackup(backup)
+            try {
+                clearPending(pending)
+            } catch (cleanupError: Exception) {
+                error.addSuppressed(cleanupError)
+            }
             throw error
         }
         try {
-            writeVerified(uri, source, expected)
+            writeVerified(uri, pending.candidate, candidate)
         } catch (error: Exception) {
             try {
-                recover(uri)
+                requireResolved(uri)
             } catch (restoreError: Exception) {
+                if (restoreError is AccessError && restoreError.code == "needs_review") throw restoreError
                 throw AccessError("io_error", "Write failed and recovery is pending: " + restoreError.message)
             }
             throw error
         }
-        deleteBackup(backup)
+        saveJournal(pending, writing.copy(state = WriteState.complete))
+        clearPending(pending)
     }
 
-    private fun recover(uri: Uri) {
+    private fun requireResolved(uri: Uri) {
+        if (recover(uri) == "needs_review") {
+            throw AccessError("needs_review", "The PDF and its write-back backup need review")
+        }
+    }
+
+    private fun recover(uri: Uri): String? {
         if (uri.scheme != "content") throw AccessError("permission_lost", "Invalid document key")
-        val backup = backupFile(uri)
-        if (!backup.exists()) return
+        val pending = pendingWrite(uri)
+        if (!pending.journal.exists()) {
+            // Older versions kept only a backup, with no record of the intended write.
+            clearPending(pending)
+            return if (legacyBackup(uri).exists()) "needs_review" else null
+        }
+        val journal = readJournal(pending) ?: return "needs_review"
+        requireGrant(uri)
+        val current = input(uri).use(::fingerprint)
+        if (current == journal.candidate || current == journal.original) {
+            clearPending(pending)
+            return null
+        }
+        // A short, exact prefix is evidence of our interrupted sequential write. An
+        // arbitrary mismatch during writing can also be a concurrent provider update.
+        if (journal.state != WriteState.writing ||
+            current.size >= journal.candidate.size ||
+            !pending.candidate.isFile ||
+            pending.candidate.inputStream().use(::fingerprint) != journal.candidate ||
+            pending.candidate.inputStream().use { fingerprint(it, current.size) } != current ||
+            !pending.backup.isFile ||
+            pending.backup.inputStream().use(::fingerprint) != journal.original
+        ) {
+            return "needs_review"
+        }
         requireGrant(uri, write = true)
-        writeVerified(uri, backup, backup.inputStream().use(::fingerprint))
-        deleteBackup(backup)
+        if (input(uri).use(::fingerprint) != current) return "needs_review"
+        writeVerified(uri, pending.backup, journal.original)
+        clearPending(pending)
+        return null
     }
 
-    private fun deleteBackup(backup: File) {
-        if (!backup.delete()) throw IOException("Cannot remove the write-back backup")
+    private fun saveJournal(pending: PendingWrite, journal: Journal) {
+        val data = JSONObject()
+            .put("originalSha256", journal.original.digest)
+            .put("originalSize", journal.original.size)
+            .put("candidateSha256", journal.candidate.digest)
+            .put("candidateSize", journal.candidate.size)
+            .put("state", journal.state.name)
+        atomicCopy(pending.journal) { data.toString().byteInputStream() }
+        syncDirectory(pending.journal.parentFile!!)
     }
 
-    private fun backupFile(uri: Uri): File {
+    private fun readJournal(pending: PendingWrite): Journal? = try {
+        val data = JSONObject(pending.journal.readText())
+        Journal(
+            Fingerprint(data.getLong("originalSize"), data.getString("originalSha256")),
+            Fingerprint(data.getLong("candidateSize"), data.getString("candidateSha256")),
+            WriteState.valueOf(data.getString("state")),
+        )
+    } catch (_: JSONException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun clearPending(pending: PendingWrite) {
+        if (pending.journal.exists()) {
+            if (!pending.journal.delete()) throw IOException("Cannot remove the write-back journal")
+            syncDirectory(pending.journal.parentFile!!)
+        }
+        for (file in listOf(pending.backup, pending.candidate)) {
+            if (file.exists() && !file.delete()) {
+                throw IOException("Cannot remove the write-back staging file")
+            }
+        }
+    }
+
+    private fun syncDirectory(directory: File) {
+        val fd = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        try {
+            Os.fsync(fd)
+        } finally {
+            Os.close(fd)
+        }
+    }
+
+    private fun pendingWrite(uri: Uri): PendingWrite {
+        val digest = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray())
+        return PendingWrite(File(context.noBackupFilesDir, "writeback/" + hex(digest) + ".json"))
+    }
+
+    private fun legacyBackup(uri: Uri): File {
         val digest = MessageDigest.getInstance("SHA-1").digest(uri.toString().toByteArray())
         return File(context.filesDir, "writeback-backup/" + hex(digest) + ".pdf")
     }
 
-    private fun atomicCopy(target: File, expected: Fingerprint? = null, input: () -> InputStream) {
+    private fun atomicCopy(
+        target: File,
+        expected: Fingerprint? = null,
+        beforeReplace: () -> Unit = {},
+        input: () -> InputStream,
+    ) {
         val staged = File.createTempFile(".writeback-", ".tmp", target.parentFile)
         try {
             staged.outputStream().use { output ->
@@ -393,6 +508,7 @@ internal class FileAccessChannel(
             if (expected != null && staged.inputStream().use(::fingerprint) != expected) {
                 throw AccessError("verify_failed", "Saved bytes did not match the source")
             }
+            beforeReplace()
             Os.rename(staged.path, target.path)
         } finally {
             staged.delete()
@@ -411,12 +527,14 @@ internal class FileAccessChannel(
         }
     }
 
-    private fun fingerprint(input: InputStream): Fingerprint {
+    private fun fingerprint(input: InputStream): Fingerprint = fingerprint(input, Long.MAX_VALUE)
+
+    private fun fingerprint(input: InputStream, limit: Long): Fingerprint {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         var size = 0L
-        while (true) {
-            val count = input.read(buffer)
+        while (size < limit) {
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - size).toInt())
             if (count == -1) break
             digest.update(buffer, 0, count)
             size += count
