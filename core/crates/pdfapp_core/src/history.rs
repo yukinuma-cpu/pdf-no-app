@@ -214,7 +214,11 @@ impl HistoryStore {
                 (SELECT history_local_day(opened_ms, utc_offset_minutes) AS local_day FROM opens)
              WHERE local_day >= ?1 AND local_day < ?2 GROUP BY local_day ORDER BY local_day",
         )?;
-        let rows = stmt.query_map(params![start, end], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        // rusqlite 0.41 は既定で u64 の FromSql を持たないため i64 で読んで変換する（COUNT は非負）。
+        let rows = stmt.query_map(params![start, end], |row| {
+            let count: i64 = row.get(1)?;
+            Ok((row.get(0)?, count.unsigned_abs()))
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
