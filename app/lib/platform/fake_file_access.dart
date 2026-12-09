@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'file_access.dart';
@@ -62,8 +63,22 @@ class FakeFileAccess implements FileAccessApi {
   }
 
   @override
-  Future<void> writeBack(String documentKey, String sourcePath) async {
+  Future<bool> canWrite(String documentKey) => isAccessible(documentKey);
+
+  @override
+  Future<void> exportPdf(String sourcePath) async {}
+
+  @override
+  Future<void> writeBack(
+    String documentKey,
+    String sourcePath, {
+    String? expectedOriginal,
+  }) async {
     final path = _existingPath(documentKey);
+    if (expectedOriginal != null &&
+        !listEquals(files[path], files[expectedOriginal])) {
+      throw PlatformException(code: 'original_changed');
+    }
     final source = files[sourcePath];
     if (source == null) throw PlatformException(code: 'not_found');
     files[path] = Uint8List.fromList(source);

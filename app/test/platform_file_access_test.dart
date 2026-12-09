@@ -12,6 +12,42 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
+  test(
+    'checks write access and sends export and expected-original paths',
+    () async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'canWrite' ? false : null;
+      });
+      expect(await access.canWrite(key), isFalse);
+      await access.exportPdf('/tmp/extracted.pdf');
+      await access.writeBack(
+        key,
+        '/tmp/edited.pdf',
+        expectedOriginal: '/tmp/original.pdf',
+      );
+      expect(calls.map((call) => [call.method, call.arguments]), [
+        [
+          'canWrite',
+          {'documentKey': key},
+        ],
+        [
+          'exportPdf',
+          {'sourcePath': '/tmp/extracted.pdf'},
+        ],
+        [
+          'writeBack',
+          {
+            'documentKey': key,
+            'sourcePath': '/tmp/edited.pdf',
+            'expectedOriginal': '/tmp/original.pdf',
+          },
+        ],
+      ]);
+    },
+  );
+
   test('encodes every channel call and decodes typed responses', () async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {

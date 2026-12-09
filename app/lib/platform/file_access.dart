@@ -29,7 +29,13 @@ abstract class FileAccessApi {
   Future<bool> isAccessible(String documentKey);
 
   /// The caller must finish and verify the app-local source before saving.
-  Future<void> writeBack(String documentKey, String sourcePath);
+  Future<void> writeBack(
+    String documentKey,
+    String sourcePath, {
+    String? expectedOriginal,
+  });
+  Future<bool> canWrite(String documentKey);
+  Future<void> exportPdf(String sourcePath);
 
   /// Restore an interrupted Android SAF write if a backup is present.
   Future<void> recoverWriteBack(String documentKey);
@@ -76,11 +82,26 @@ class FileAccess implements FileAccessApi {
       .invokeMethod<bool>('isAccessible', {'documentKey': documentKey}))!;
 
   @override
-  Future<void> writeBack(String documentKey, String sourcePath) =>
-      _channel.invokeMethod<void>('writeBack', {
+  Future<bool> canWrite(String documentKey) async =>
+      await _channel.invokeMethod<bool>('canWrite', {
         'documentKey': documentKey,
-        'sourcePath': sourcePath,
-      });
+      }) ??
+      false;
+
+  @override
+  Future<void> exportPdf(String sourcePath) =>
+      _channel.invokeMethod<void>('exportPdf', {'sourcePath': sourcePath});
+
+  @override
+  Future<void> writeBack(
+    String documentKey,
+    String sourcePath, {
+    String? expectedOriginal,
+  }) => _channel.invokeMethod<void>('writeBack', {
+    'documentKey': documentKey,
+    'sourcePath': sourcePath,
+    'expectedOriginal': ?expectedOriginal,
+  });
 
   @override
   Future<void> recoverWriteBack(String documentKey) => _channel
