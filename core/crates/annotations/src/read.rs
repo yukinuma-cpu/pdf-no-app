@@ -152,15 +152,11 @@ fn is_signature_dict(document: &Document, dict: &Dictionary) -> bool {
         return true;
     }
     let ft_name = dict_get_deref(document, dict, b"FT").and_then(|(_, o)| o.as_name().ok());
-    if matches!(ft_name, Some(b"Sig"))
+    matches!(ft_name, Some(b"Sig"))
         && matches!(
             dict_get_deref(document, dict, b"V"),
             Some((_, Object::Dictionary(_) | Object::Stream(_)))
         )
-    {
-        return true;
-    }
-    false
 }
 
 /// List all annotations across all pages of `document`.
