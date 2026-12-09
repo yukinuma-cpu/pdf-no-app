@@ -6,6 +6,9 @@ use pdfapp_core::editor::EditError;
 use crate::{add_object, invalid, remap_references};
 
 const MAX_OUTLINE_DEPTH: usize = 128;
+const MAX_ACTION_DEPTH: usize = 64;
+const MAX_ACTION_EXPANSIONS: usize = 256;
+const MAX_TREE_NODES: usize = 65_536;
 
 const SAFE_LINK_KEYS: [&[u8]; 14] = [
     b"Type",
@@ -222,16 +225,33 @@ impl SourceMapper<'_> {
         }
     }
 
-    fn remap_action(&self, obj: &Object, visiting: &mut HashSet<ObjectId>) -> Option<Object> {
+    fn remap_action(&self, obj: &Object) -> Option<Object> {
+        let mut state = ActionRemapState {
+            visiting: HashSet::new(),
+            remaining: MAX_ACTION_EXPANSIONS,
+        };
+        self.remap_action_with_state(obj, &mut state, 0)
+    }
+
+    fn remap_action_with_state(
+        &self,
+        obj: &Object,
+        state: &mut ActionRemapState,
+        depth: usize,
+    ) -> Option<Object> {
+        if depth >= MAX_ACTION_DEPTH || state.remaining == 0 {
+            return None;
+        }
+        state.remaining -= 1;
         let (id, value) = self.source.dereference(obj).ok()?;
         if let Some(id) = id {
-            if !visiting.insert(id) {
+            if !state.visiting.insert(id) {
                 return None;
             }
         }
-        let result = self.remap_action_inner(value, visiting);
+        let result = self.remap_action_inner(value, state, depth);
         if let Some(id) = id {
-            visiting.remove(&id);
+            state.visiting.remove(&id);
         }
         result
     }
@@ -239,7 +259,8 @@ impl SourceMapper<'_> {
     fn remap_action_inner(
         &self,
         value: &Object,
-        visiting: &mut HashSet<ObjectId>,
+        state: &mut ActionRemapState,
+        depth: usize,
     ) -> Option<Object> {
         let dict = value.as_dict().ok()?;
         let action_type = dict.get_deref(b"S", self.source).ok()?.as_name().ok()?;
@@ -271,7 +292,7 @@ impl SourceMapper<'_> {
         ) {
             new_action.set("Type", "Action");
         }
-        if let Some(next) = self.remap_next(dict, visiting) {
+        if let Some(next) = self.remap_next(dict, state, depth + 1) {
             new_action.set("Next", next);
         }
         Some(Object::Dictionary(new_action))
@@ -280,8 +301,12 @@ impl SourceMapper<'_> {
     fn remap_next(
         &self,
         action_dict: &Dictionary,
-        visiting: &mut HashSet<ObjectId>,
+        state: &mut ActionRemapState,
+        next_depth: usize,
     ) -> Option<Object> {
+        if next_depth >= MAX_ACTION_DEPTH || state.remaining == 0 {
+            return None;
+        }
         let next_raw = action_dict.get(b"Next").ok()?;
         let (_, resolved) = self.source.dereference(next_raw).ok()?;
         if resolved.is_null() {
@@ -289,19 +314,29 @@ impl SourceMapper<'_> {
         }
         match resolved {
             Object::Array(items) => {
-                let kept: Vec<Object> = items
-                    .iter()
-                    .filter_map(|item| self.remap_action(item, visiting))
-                    .collect();
+                let mut kept = Vec::new();
+                for item in items {
+                    if state.remaining == 0 {
+                        break;
+                    }
+                    if let Some(remapped) = self.remap_action_with_state(item, state, next_depth) {
+                        kept.push(remapped);
+                    }
+                }
                 match kept.len() {
                     0 => None,
                     1 => kept.into_iter().next(),
                     _ => Some(Object::Array(kept)),
                 }
             }
-            _ => self.remap_action(next_raw, visiting),
+            _ => self.remap_action_with_state(next_raw, state, next_depth),
         }
     }
+}
+
+struct ActionRemapState {
+    visiting: HashSet<ObjectId>,
+    remaining: usize,
 }
 
 fn collect_legacy_dests(
@@ -333,7 +368,12 @@ fn collect_tree_dests(
     };
     let mut pending = vec![dests_root];
     let mut visited = HashSet::new();
+    let mut visited_nodes = 0usize;
     while let Some(node_ref) = pending.pop() {
+        visited_nodes += 1;
+        if visited_nodes > MAX_TREE_NODES {
+            break;
+        }
         let Ok((id, node_val)) = mapper.source.dereference(node_ref) else {
             continue;
         };
@@ -343,8 +383,12 @@ fn collect_tree_dests(
         let Ok(node) = node_val.as_dict() else {
             continue;
         };
-        if let Some(Object::Array(kids)) = optional(mapper.source, node, b"Kids") {
-            pending.extend(kids.iter().rev());
+        if let Ok(kids_raw) = node.get(b"Kids") {
+            if let Ok((kids_id, Object::Array(kids))) = mapper.source.dereference(kids_raw) {
+                if kids_id.is_none_or(|id| visited.insert(id)) {
+                    pending.extend(kids.iter().rev());
+                }
+            }
         }
         if let Some(Object::Array(pairs)) = optional(mapper.source, node, b"Names") {
             let (chunks, _) = pairs.as_chunks::<2>();
@@ -437,7 +481,7 @@ fn copy_page_links(
             .get(b"A")
             .ok()
             .filter(|v| !is_null(mapper.source, v))
-            .and_then(|v| mapper.remap_action(v, &mut HashSet::new()));
+            .and_then(|v| mapper.remap_action(v));
 
         if new_dest.is_none() && new_action.is_none() {
             continue;
@@ -519,9 +563,7 @@ fn collect_outline_siblings(
 
         let remapped_target = if let Some(dest) = raw_dest.and_then(|v| mapper.remap_dest(v)) {
             OutlineTarget::Dest(dest)
-        } else if let Some(action) =
-            raw_action.and_then(|v| mapper.remap_action(v, &mut HashSet::new()))
-        {
+        } else if let Some(action) = raw_action.and_then(|v| mapper.remap_action(v)) {
             OutlineTarget::Action(action)
         } else {
             OutlineTarget::None

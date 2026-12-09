@@ -1129,3 +1129,264 @@ fn merge_does_not_clobber_second_documents_own_suffixed_name() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn page_labels_reorder_preserves_within_range_offsets_when_split_or_reordered_internally(
+) -> TestResult {
+    let dir = tempfile::tempdir()?;
+
+    // 1. Interleaving two ranges: [0: D St 1] (pages 0,1) and [2: r St 1] (pages 2,3)
+    // Reordered to [0, 2, 1, 3] must produce 1, i, 2, ii (not 1, i, 1, i).
+    let mut doc = base_document(4);
+    doc.catalog_mut()?.set(
+        "PageLabels",
+        dictionary! {
+            "Nums" => vec![
+                0.into(), dictionary! { "S" => "D", "St" => 1 }.into(),
+                2.into(), dictionary! { "S" => "r", "St" => 1 }.into(),
+            ],
+        },
+    );
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    editor.reorder_pages(&[0, 2, 1, 3])?;
+    let out = save_and_validate(&mut editor, &dir.path().join("labels_interleaved.pdf"))?;
+    let labels = read_page_labels(&out)?;
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[0].0, 0);
+    assert_eq!(labels[0].1.get(b"S")?.as_name()?, b"D");
+    assert_eq!(labels[0].1.get(b"St")?.as_i64()?, 1);
+    assert_eq!(labels[1].0, 1);
+    assert_eq!(labels[1].1.get(b"S")?.as_name()?, b"r");
+    assert_eq!(labels[1].1.get(b"St")?.as_i64()?, 1);
+    assert_eq!(labels[2].0, 2);
+    assert_eq!(labels[2].1.get(b"S")?.as_name()?, b"D");
+    assert_eq!(labels[2].1.get(b"St")?.as_i64()?, 2);
+    assert_eq!(labels[3].0, 3);
+    assert_eq!(labels[3].1.get(b"S")?.as_name()?, b"r");
+    assert_eq!(labels[3].1.get(b"St")?.as_i64()?, 2);
+
+    // 2. Intra-range reorder with prefix and non-1 /St:
+    // [0: D, P "A-", St 10] (A-10, A-11, A-12) reordered to [2, 0, 1] -> A-12, A-10, A-11.
+    let mut doc = base_document(3);
+    doc.catalog_mut()?.set(
+        "PageLabels",
+        dictionary! {
+            "Nums" => vec![
+                0.into(),
+                dictionary! {
+                    "S" => "D",
+                    "P" => Object::string_literal("A-"),
+                    "St" => 10,
+                }
+                .into(),
+            ],
+        },
+    );
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    editor.reorder_pages(&[2, 0, 1])?;
+    let out = save_and_validate(&mut editor, &dir.path().join("labels_intra_range.pdf"))?;
+    let labels = read_page_labels(&out)?;
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].0, 0);
+    assert_eq!(labels[0].1.get(b"S")?.as_name()?, b"D");
+    assert_eq!(labels[0].1.get(b"P")?.as_str()?, b"A-");
+    assert_eq!(labels[0].1.get(b"St")?.as_i64()?, 12);
+    assert_eq!(labels[1].0, 1);
+    assert_eq!(labels[1].1.get(b"S")?.as_name()?, b"D");
+    assert_eq!(labels[1].1.get(b"P")?.as_str()?, b"A-");
+    assert_eq!(labels[1].1.get(b"St")?.as_i64()?, 10);
+
+    // 3. Implicit /St (= 1) split by reorder: [0: r] (i, ii, iii) -> [1, 2, 0] (ii, iii, i).
+    let mut doc = base_document(3);
+    doc.catalog_mut()?.set(
+        "PageLabels",
+        dictionary! {
+            "Nums" => vec![0.into(), dictionary! { "S" => "r" }.into()],
+        },
+    );
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    editor.reorder_pages(&[1, 2, 0])?;
+    let out = save_and_validate(&mut editor, &dir.path().join("labels_implicit_st.pdf"))?;
+    let labels = read_page_labels(&out)?;
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].0, 0);
+    assert_eq!(labels[0].1.get(b"S")?.as_name()?, b"r");
+    assert_eq!(labels[0].1.get(b"St")?.as_i64()?, 2);
+    assert_eq!(labels[1].0, 2);
+    assert_eq!(labels[1].1.get(b"S")?.as_name()?, b"r");
+    assert!(labels[1].1.get(b"St").is_err());
+
+    Ok(())
+}
+
+#[test]
+fn indirect_kids_array_cycles_terminate_in_page_labels_tree_dests_and_validation() -> TestResult {
+    let dir = tempfile::tempdir()?;
+
+    // 1. PageLabels: direct dictionary inside an indirect /Kids array points back to the array.
+    let mut doc = base_document(2);
+    let kids_id = doc.new_object_id();
+    doc.set_object(
+        kids_id,
+        Object::Array(vec![dictionary! {
+            "Kids" => Object::Reference(kids_id),
+            "Nums" => vec![0.into(), dictionary! { "S" => "D" }.into()],
+        }
+        .into()]),
+    );
+    doc.catalog_mut()?.set(
+        "PageLabels",
+        dictionary! { "Kids" => Object::Reference(kids_id) },
+    );
+    let raw = to_bytes(&mut doc)?;
+    let broken_labels_path = dir.path().join("cyclic_page_labels_kids.pdf");
+    std::fs::write(&broken_labels_path, &raw)?;
+    assert!(matches!(
+        engine_lopdf::validate(&broken_labels_path),
+        Err(EditError::InvalidPdf(_))
+    ));
+
+    // All PageLabels-adjusting edits must terminate without hanging.
+    let mut editor = LopdfEditor::from_bytes(&raw)?;
+    editor.rotate_pages(&[0], 90)?;
+    editor.reorder_pages(&[1, 0])?;
+    editor.insert_blank_page(1, BlankPageSize::MatchAdjacent)?;
+    editor.delete_pages(&[2])?;
+    let out = save_and_validate(&mut editor, &dir.path().join("fixed_cyclic_labels.pdf"))?;
+    let labels = read_page_labels(&out)?;
+    assert!(!labels.is_empty());
+
+    // 2. /Names/Dests: direct dictionary inside an indirect /Kids array points back to the array.
+    let mut doc = base_document(2);
+    let p0 = doc.get_pages()[&1];
+    let dest_kids_id = doc.new_object_id();
+    doc.set_object(
+        dest_kids_id,
+        Object::Array(vec![dictionary! {
+            "Kids" => Object::Reference(dest_kids_id),
+            "Names" => vec![Object::string_literal("ok_dest"), fit(p0)],
+        }
+        .into()]),
+    );
+    let names = doc.add_object(dictionary! {
+        "Dests" => dictionary! { "Kids" => Object::Reference(dest_kids_id) },
+    });
+    doc.catalog_mut()?.set("Names", names);
+    let raw = to_bytes(&mut doc)?;
+    let broken_dests_path = dir.path().join("cyclic_dests_kids.pdf");
+    std::fs::write(&broken_dests_path, &raw)?;
+    assert!(matches!(
+        engine_lopdf::validate(&broken_dests_path),
+        Err(EditError::InvalidPdf(_))
+    ));
+
+    let editor = LopdfEditor::from_bytes(&raw)?;
+    let mut extracted = editor.extract_pages(&[0])?;
+    let out = save_and_validate(
+        &mut extracted,
+        &dir.path().join("extracted_cyclic_dests.pdf"),
+    )?;
+    let dests = read_tree_dests(&out)?;
+    assert_eq!(dests.len(), 1);
+    assert_eq!(dests[0].0, b"ok_dest");
+
+    Ok(())
+}
+
+fn count_action_nodes(doc: &Document, obj: &Object) -> usize {
+    let Ok((_, resolved)) = doc.dereference(obj) else {
+        return 0;
+    };
+    match resolved {
+        Object::Dictionary(dict) => {
+            let mut count = 1;
+            if let Ok(next) = dict.get(b"Next") {
+                count += count_action_nodes(doc, next);
+            }
+            count
+        }
+        Object::Array(items) => items.iter().map(|item| count_action_nodes(doc, item)).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn long_next_action_chain_and_shared_action_dag_terminate_within_bounds() -> TestResult {
+    let dir = tempfile::tempdir()?;
+
+    // 1. Long linear /Next chain (500 actions) must not overflow the stack.
+    let mut doc = base_document(1);
+    let p0 = doc.get_pages()[&1];
+    let mut next_id = doc.add_object(dictionary! {
+        "Type" => "Action",
+        "S" => "URI",
+        "URI" => Object::string_literal("https://example.test/499"),
+    });
+    for i in (0..499).rev() {
+        next_id = doc.add_object(dictionary! {
+            "Type" => "Action",
+            "S" => "URI",
+            "URI" => Object::string_literal(format!("https://example.test/{i}")),
+            "Next" => next_id,
+        });
+    }
+    let link = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+        "A" => next_id,
+    });
+    doc.get_dictionary_mut(p0)?
+        .set("Annots", vec![Object::Reference(link)]);
+
+    let editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    let mut extracted = editor.extract_pages(&[0])?;
+    let out = save_and_validate(&mut extracted, &dir.path().join("long_next_chain.pdf"))?;
+    let out_p0 = out.get_pages()[&1];
+    let annots = out
+        .get_dictionary(out_p0)?
+        .get_deref(b"Annots", &out)?
+        .as_array()?;
+    let action = out.dereference(&annots[0])?.1.as_dict()?.get(b"A")?;
+    let chain_count = count_action_nodes(&out, action);
+    assert!(chain_count > 1 && chain_count <= 64);
+
+    // 2. Exponential binary DAG (32 levels, 2^32 paths without cap) must terminate quickly.
+    let mut doc = base_document(1);
+    let p0 = doc.get_pages()[&1];
+    let mut child_id = doc.add_object(dictionary! {
+        "Type" => "Action",
+        "S" => "URI",
+        "URI" => Object::string_literal("https://example.test/leaf"),
+    });
+    for i in (0..32).rev() {
+        child_id = doc.add_object(dictionary! {
+            "Type" => "Action",
+            "S" => "URI",
+            "URI" => Object::string_literal(format!("https://example.test/dag/{i}")),
+            "Next" => vec![Object::Reference(child_id), Object::Reference(child_id)],
+        });
+    }
+    let link = doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+        "A" => child_id,
+    });
+    doc.get_dictionary_mut(p0)?
+        .set("Annots", vec![Object::Reference(link)]);
+
+    let editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    let mut extracted = editor.extract_pages(&[0])?;
+    let out = save_and_validate(&mut extracted, &dir.path().join("dag_next_action.pdf"))?;
+    let out_p0 = out.get_pages()[&1];
+    let annots = out
+        .get_dictionary(out_p0)?
+        .get_deref(b"Annots", &out)?
+        .as_array()?;
+    let action = out.dereference(&annots[0])?.1.as_dict()?.get(b"A")?;
+    let dag_count = count_action_nodes(&out, action);
+    assert!(dag_count > 1 && dag_count <= 256);
+
+    Ok(())
+}

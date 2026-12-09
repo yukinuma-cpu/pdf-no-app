@@ -135,6 +135,8 @@ pub(crate) fn validate(document: &Document) -> Result<usize, EditError> {
     Ok(pages.len())
 }
 
+const MAX_TREE_NODES: usize = 65_536;
+
 struct Destinations<'a> {
     document: &'a Document,
     pages: &'a HashSet<ObjectId>,
@@ -158,14 +160,27 @@ impl<'a> Destinations<'a> {
             let names = names.as_dict().map_err(invalid)?;
             let mut pending: Vec<_> = names.get(b"Dests").into_iter().collect();
             let mut seen = HashSet::new();
+            let mut visited_nodes = 0usize;
             while let Some(node) = pending.pop() {
+                visited_nodes += 1;
+                if visited_nodes > MAX_TREE_NODES {
+                    return Err(invalid("destination name tree exceeds node limit"));
+                }
                 let (id, node) = document.dereference(node).map_err(invalid)?;
                 if id.is_some_and(|id| !seen.insert(id)) {
                     return Err(invalid("repeated or cyclic destination name tree node"));
                 }
                 let node = node.as_dict().map_err(invalid)?;
-                if let Some(kids) = optional(document, node, b"Kids")? {
-                    pending.extend(kids.as_array().map_err(invalid)?);
+                if let Ok(kids_raw) = node.get(b"Kids") {
+                    let (kids_id, kids) = document.dereference(kids_raw).map_err(invalid)?;
+                    if !kids.is_null() {
+                        if kids_id.is_some_and(|id| !seen.insert(id)) {
+                            return Err(invalid(
+                                "repeated or cyclic destination name tree Kids array",
+                            ));
+                        }
+                        pending.extend(kids.as_array().map_err(invalid)?);
+                    }
                 }
                 if let Some(names) = optional(document, node, b"Names")? {
                     let (pairs, remainder) = names.as_array().map_err(invalid)?.as_chunks::<2>();
@@ -292,14 +307,27 @@ fn validate_page_labels(
     let mut pending = vec![root];
     let mut seen = HashSet::new();
     let mut keys = HashSet::new();
+    let mut visited_nodes = 0usize;
     while let Some(node) = pending.pop() {
+        visited_nodes += 1;
+        if visited_nodes > MAX_TREE_NODES {
+            return Err(invalid("PageLabels number tree exceeds node limit"));
+        }
         let (id, node) = document.dereference(node).map_err(invalid)?;
         if id.is_some_and(|id| !seen.insert(id)) {
             return Err(invalid("repeated or cyclic PageLabels number tree node"));
         }
         let node = node.as_dict().map_err(invalid)?;
-        if let Some(kids) = optional(document, node, b"Kids")? {
-            pending.extend(kids.as_array().map_err(invalid)?);
+        if let Ok(kids_raw) = node.get(b"Kids") {
+            let (kids_id, kids) = document.dereference(kids_raw).map_err(invalid)?;
+            if !kids.is_null() {
+                if kids_id.is_some_and(|id| !seen.insert(id)) {
+                    return Err(invalid(
+                        "repeated or cyclic PageLabels number tree Kids array",
+                    ));
+                }
+                pending.extend(kids.as_array().map_err(invalid)?);
+            }
         }
         if let Some(nums) = optional(document, node, b"Nums")? {
             let (pairs, remainder) = nums.as_array().map_err(invalid)?.as_chunks::<2>();

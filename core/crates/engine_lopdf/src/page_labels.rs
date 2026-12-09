@@ -2,9 +2,17 @@ use std::collections::{BTreeMap, HashSet};
 
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId};
 
+const MAX_TREE_NODES: usize = 65_536;
+
 struct PageLabels {
     root_id: Option<ObjectId>,
     ranges: Vec<(usize, Dictionary)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PageLabelSlot {
+    range_idx: usize,
+    offset: usize,
 }
 
 /// Adjust Catalog /PageLabels after rotating pages (clamps any out-of-range
@@ -42,16 +50,18 @@ pub(crate) fn adjust_for_delete(
 
 /// Adjust Catalog /PageLabels after reordering pages.
 /// `order[new_idx]` is the 0-based page index from before reordering.
+/// Preserves each page's original within-range offset so splitting or
+/// internally reordering a numbered range emits entries with adjusted `/St`.
 pub(crate) fn adjust_for_reorder(document: &mut Document, old_page_count: usize, order: &[usize]) {
     let Some(labels) = read_page_labels(document) else {
         return;
     };
-    let map = build_range_map(old_page_count, &labels.ranges);
-    let new_page_ranges: Vec<Option<usize>> = order
+    let slots = build_slot_map(old_page_count, &labels.ranges);
+    let reordered_slots: Vec<Option<PageLabelSlot>> = order
         .iter()
-        .map(|&old_idx| map.get(old_idx).copied().flatten())
+        .map(|&old_idx| slots.get(old_idx).copied().flatten())
         .collect();
-    let rebuilt = rebuild_from_page_ranges(&labels.ranges, &new_page_ranges);
+    let rebuilt = rebuild_from_page_slots(&labels.ranges, &reordered_slots);
     write_page_labels(document, labels.root_id, rebuilt);
 }
 
@@ -84,7 +94,12 @@ fn read_page_labels(document: &Document) -> Option<PageLabels> {
     let mut entries = BTreeMap::new();
     let mut pending = vec![raw];
     let mut visited = HashSet::new();
+    let mut visited_nodes = 0usize;
     while let Some(node_ref) = pending.pop() {
+        visited_nodes += 1;
+        if visited_nodes > MAX_TREE_NODES {
+            break;
+        }
         let Ok((id, node_val)) = document.dereference(node_ref) else {
             continue;
         };
@@ -94,8 +109,12 @@ fn read_page_labels(document: &Document) -> Option<PageLabels> {
         let Ok(node) = node_val.as_dict() else {
             continue;
         };
-        if let Ok(Object::Array(kids)) = node.get_deref(b"Kids", document) {
-            pending.extend(kids.iter().rev());
+        if let Ok(kids_raw) = node.get(b"Kids") {
+            if let Ok((kids_id, Object::Array(kids))) = document.dereference(kids_raw) {
+                if kids_id.is_none_or(|id| visited.insert(id)) {
+                    pending.extend(kids.iter().rev());
+                }
+            }
         }
         if let Ok(Object::Array(nums)) = node.get_deref(b"Nums", document) {
             let (chunks, _) = nums.as_chunks::<2>();
@@ -156,6 +175,27 @@ fn build_range_map(old_page_count: usize, ranges: &[(usize, Dictionary)]) -> Vec
     map
 }
 
+fn build_slot_map(
+    old_page_count: usize,
+    ranges: &[(usize, Dictionary)],
+) -> Vec<Option<PageLabelSlot>> {
+    let mut map = vec![None; old_page_count];
+    for (range_idx, (start, _)) in ranges.iter().enumerate() {
+        if *start >= old_page_count {
+            break;
+        }
+        let end = ranges
+            .get(range_idx + 1)
+            .map_or(old_page_count, |(next_start, _)| {
+                (*next_start).min(old_page_count)
+            });
+        for (offset, slot) in map[*start..end].iter_mut().enumerate() {
+            *slot = Some(PageLabelSlot { range_idx, offset });
+        }
+    }
+    map
+}
+
 fn rebuild_from_page_ranges(
     ranges: &[(usize, Dictionary)],
     new_page_ranges: &[Option<usize>],
@@ -174,6 +214,61 @@ fn rebuild_from_page_ranges(
         }
     }
     result
+}
+
+fn rebuild_from_page_slots(
+    ranges: &[(usize, Dictionary)],
+    new_page_slots: &[Option<PageLabelSlot>],
+) -> Vec<(usize, Dictionary)> {
+    let mut result = Vec::new();
+    let mut active: Option<(usize, usize)> = None;
+    for (new_idx, &slot_opt) in new_page_slots.iter().enumerate() {
+        match slot_opt {
+            Some(PageLabelSlot { range_idx, offset }) => {
+                let base_dict = &ranges[range_idx].1;
+                let numbered = base_dict.has(b"S");
+                let continues = match active {
+                    Some((cur_range, expected_offset)) if cur_range == range_idx => {
+                        !numbered || offset == expected_offset
+                    }
+                    _ => false,
+                };
+                if continues {
+                    if numbered {
+                        active = Some((range_idx, offset.saturating_add(1)));
+                    }
+                } else {
+                    result.push((new_idx, label_dict_at_offset(base_dict, offset)));
+                    let next_offset = if numbered {
+                        offset.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    active = Some((range_idx, next_offset));
+                }
+            }
+            None => active = None,
+        }
+    }
+    result
+}
+
+fn label_dict_at_offset(base: &Dictionary, offset: usize) -> Dictionary {
+    let mut dict = base.clone();
+    if !dict.has(b"S") {
+        return dict;
+    }
+    let base_st = dict
+        .get(b"St")
+        .and_then(Object::as_i64)
+        .ok()
+        .filter(|&st| st >= 1)
+        .unwrap_or(1);
+    let adjusted = base_st.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
+    if offset > 0 || dict.has(b"St") {
+        dict.set("St", adjusted);
+    }
+    dict
 }
 
 fn write_page_labels(
