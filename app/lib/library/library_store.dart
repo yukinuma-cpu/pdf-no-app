@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show StringCharacters;
+
 enum LibrarySort { name, modified }
 
 class LibraryException implements Exception {
@@ -92,7 +94,15 @@ class IoLibraryFileSystem implements LibraryFileSystem {
   Future<void> copyPdf(String sourcePath, String to) async {
     final staging = await root.createTemp('.copy-');
     try {
-      final copy = await File(sourcePath).copy('${staging.path}/copy');
+      final copy = File('${staging.path}/copy');
+      final output = await copy.open(mode: FileMode.write);
+      try {
+        await for (final chunk in File(sourcePath).openRead()) {
+          await output.writeFrom(chunk);
+        }
+      } finally {
+        await output.close();
+      }
       await copy.rename(localPath(to));
     } finally {
       await staging.delete(recursive: true);
@@ -269,8 +279,27 @@ class LibraryStore {
             folder: folder,
           ));
         }
-        for (final move in moves) {
-          await _fs.rename(move.path, move.target, folder: move.folder);
+        var completed = 0;
+        try {
+          for (final move in moves) {
+            await _fs.rename(move.path, move.target, folder: move.folder);
+            completed++;
+          }
+        } catch (_) {
+          var rollbackFailed = false;
+          for (final move in moves.take(completed).toList().reversed) {
+            try {
+              await _fs.rename(move.target, move.path, folder: move.folder);
+            } catch (_) {
+              rollbackFailed = true;
+            }
+          }
+          if (rollbackFailed) {
+            throw const LibraryException(
+              '移動を完了できませんでした。一部の項目が移動先に残っている可能性があります。',
+            );
+          }
+          rethrow;
         }
       });
 
@@ -314,8 +343,12 @@ class LibraryStore {
         if (entries.length != confirmedCount) {
           throw const LibraryException('内容が変わりました。削除をやり直してください。');
         }
-        for (final entry in entries.entries) {
-          await _fs.delete(entry.key, folder: entry.value);
+        try {
+          for (final entry in entries.entries) {
+            await _fs.delete(entry.key, folder: entry.value);
+          }
+        } catch (_) {
+          throw const LibraryException('削除を完了できませんでした。一部の項目が削除されている可能性があります。');
         }
       });
 
@@ -336,13 +369,12 @@ class LibraryStore {
       final bytes = 255 - suffix.length;
       final prefix = StringBuffer();
       var length = 0;
-      for (final rune in stem.runes) {
-        final character = String.fromCharCode(rune);
+      for (final character in stem.characters) {
         length += utf8.encode(character).length;
         if (length > bytes) break;
         prefix.write(character);
       }
-      candidate = '$prefix$suffix';
+      candidate = '${prefix.isEmpty ? 'PDF' : prefix}$suffix';
     }
     final target = _join(folder, candidate);
     await _fs.copyPdf(sourcePath, target);

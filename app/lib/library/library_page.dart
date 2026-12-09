@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,19 +9,25 @@ import '../platform/file_access.dart';
 import 'library_store.dart';
 
 class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key, required this.fileAccess, this.store});
+  const LibraryPage({
+    super.key,
+    required this.fileAccess,
+    this.store,
+    this.loadStore,
+  });
 
   final FileAccessApi fileAccess;
   final LibraryStore? store;
+  final Future<LibraryStore> Function()? loadStore;
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
 }
 
-enum _EntryAction { rename, duplicate, move, delete }
+enum _EntryAction { select, rename, duplicate, move, delete }
 
 class _LibraryPageState extends State<LibraryPage> {
-  late final Future<LibraryStore> _store = _loadStore();
+  LibraryStore? _store;
   final _selection = <String>{};
   var _folder = '';
   var _sort = LibrarySort.name;
@@ -30,6 +37,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Future<LibraryStore> _loadStore() async {
     if (widget.store case final store?) return store;
+    if (widget.loadStore case final load?) return load();
     final documents = await getApplicationDocumentsDirectory();
     return LibraryStore(
       IoLibraryFileSystem(Directory('${documents.path}/ライブラリ')),
@@ -39,15 +47,29 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   void initState() {
     super.initState();
-    _browse('');
+    _browse('', initial: true);
   }
 
-  Future<void> _run(Future<void> Function(LibraryStore store) action) async {
-    setState(() => _busy = true);
+  Future<void> _run(
+    Future<void> Function(LibraryStore store) action, {
+    bool initial = false,
+  }) async {
+    if (!initial) {
+      if (_busy || !mounted) return;
+      setState(() {
+        _busy = true;
+      });
+    }
     try {
-      await action(await _store);
+      final store = _store ??= await _loadStore();
+      if (mounted) await action(store);
     } catch (error) {
       if (mounted) {
+        if (_store == null) {
+          setState(() {
+            _loadFailed = true;
+          });
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -59,7 +81,11 @@ class _LibraryPageState extends State<LibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -74,15 +100,30 @@ class _LibraryPageState extends State<LibraryPage> {
         _loadFailed = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadFailed = true);
+      if (mounted) {
+        setState(() {
+          _loadFailed = true;
+        });
+      }
       rethrow;
     }
   }
 
-  Future<void> _browse(String folder) =>
-      _run((store) => _refresh(store, folder));
+  Future<void> _browse(String folder, {bool initial = false}) =>
+      _run((store) => _refresh(store, folder), initial: initial);
+
+  void _back() {
+    if (_busy) return;
+    if (_selection.isNotEmpty) {
+      setState(_selection.clear);
+    } else if (_folder.isNotEmpty) {
+      final separator = _folder.lastIndexOf('/');
+      _browse(separator < 0 ? '' : _folder.substring(0, separator));
+    }
+  }
 
   void _toggle(String path) {
+    if (_busy) return;
     setState(() {
       if (!_selection.add(path)) _selection.remove(path);
     });
@@ -92,6 +133,7 @@ class _LibraryPageState extends State<LibraryPage> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => _NameDialog(
         title: entry == null ? 'フォルダを作成' : '名前を変更',
         initial: entry?.name ?? '',
@@ -113,17 +155,15 @@ class _LibraryPageState extends State<LibraryPage> {
       rethrow;
     }
     if (picked.isEmpty || !mounted) return;
-    final document = picked.single;
+    final document = picked.first;
     final opened = await access.openForRead(document.documentKey);
-    try {
-      await store.importPdf(opened.path, _folder, document.displayName);
-    } finally {
+    await _changeAndRefresh(store, () async {
       try {
-        await access.close(opened.handleId);
+        await store.importPdf(opened.path, _folder, document.displayName);
       } finally {
-        await _refresh(store, _folder);
+        await access.close(opened.handleId);
       }
-    }
+    });
   });
 
   Future<void> _open(LibraryEntry entry) => _run((store) async {
@@ -143,11 +183,7 @@ class _LibraryPageState extends State<LibraryPage> {
       builder: (_) => _MoveDialog(store: store, paths: paths, source: _folder),
     );
     if (destination == null) return;
-    try {
-      await store.move(paths, destination);
-    } finally {
-      await _refresh(store, _folder);
-    }
+    await _changeAndRefresh(store, () => store.move(paths, destination));
   });
 
   Future<void> _delete(List<String> paths) => _run((store) async {
@@ -157,7 +193,7 @@ class _LibraryPageState extends State<LibraryPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('選択した項目を削除しますか？'),
-        content: Text('フォルダの中身を含む $count 件を完全に削除します。'),
+        content: Text('フォルダ内のすべての項目を含む $count 件を完全に削除します。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -171,97 +207,124 @@ class _LibraryPageState extends State<LibraryPage> {
       ),
     );
     if (confirmed != true) return;
-    try {
-      await store.delete(paths, confirmedCount: count);
-    } finally {
-      await _refresh(store, _folder);
-    }
+    await _changeAndRefresh(
+      store,
+      () => store.delete(paths, confirmedCount: count),
+    );
   });
+
+  Future<void> _changeAndRefresh(
+    LibraryStore store,
+    Future<void> Function() change,
+  ) async {
+    try {
+      await change();
+    } catch (_) {
+      try {
+        await _refresh(store, _folder);
+      } catch (_) {
+        // Keep the operation error. A failed refresh also shows a reload button.
+      }
+      rethrow;
+    }
+    await _refresh(store, _folder);
+  }
 
   @override
   Widget build(BuildContext context) {
     final selecting = _selection.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(
-        leading: selecting
-            ? IconButton(
-                tooltip: '選択を解除',
-                onPressed: _busy ? null : () => setState(_selection.clear),
-                icon: const Icon(Icons.close),
-              )
-            : null,
-        title: Text(selecting ? '${_selection.length} 件を選択' : 'ライブラリ'),
-        actions: selecting
-            ? [
-                IconButton(
-                  tooltip: '選択した項目を移動',
-                  onPressed: _busy ? null : () => _move(_selection.toList()),
-                  icon: const Icon(Icons.drive_file_move_outline),
-                ),
-                IconButton(
-                  tooltip: '選択した項目を削除',
-                  onPressed: _busy ? null : () => _delete(_selection.toList()),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ]
-            : [
-                IconButton(
-                  tooltip: 'ライブラリに保存（コピー）',
-                  onPressed: _busy || _loadFailed ? null : _import,
-                  icon: const Icon(Icons.file_download_outlined),
-                ),
-                PopupMenuButton<LibrarySort>(
-                  tooltip: '並べ替え',
-                  enabled: !_busy && !_loadFailed,
-                  initialValue: _sort,
-                  icon: const Icon(Icons.sort),
-                  onSelected: (sort) {
-                    _sort = sort;
-                    _browse(_folder);
-                  },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: LibrarySort.name, child: Text('名前')),
-                    PopupMenuItem(
-                      value: LibrarySort.modified,
-                      child: Text('更新日時'),
-                    ),
-                  ],
-                ),
-              ],
-      ),
-      floatingActionButton: selecting || _loadFailed
-          ? null
-          : FloatingActionButton(
-              tooltip: 'フォルダを作成',
-              onPressed: _busy ? null : () => _editName(),
-              child: const Icon(Icons.create_new_folder_outlined),
-            ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            _Breadcrumbs(
-              folder: _folder,
-              onBrowse: _busy || selecting ? null : _browse,
-            ),
-            if (_busy && ModalRoute.isCurrentOf(context) != false)
-              const LinearProgressIndicator(),
-            if (_loadFailed)
-              TextButton(
-                onPressed: _busy ? null : () => _browse(_folder),
-                child: const Text('一覧を再読み込み'),
-              )
-            else if (_entries.isEmpty && !_busy)
-              const Expanded(child: Center(child: Text('このフォルダは空です')))
-            else
-              Expanded(
-                child: ListView.builder(
-                  padding: const EdgeInsets.only(bottom: 88),
-                  itemCount: _entries.length,
-                  itemBuilder: (context, index) =>
-                      _tile(_entries[index], selecting),
-                ),
+    return PopScope<PickedDocument>(
+      canPop: !selecting && _folder.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: selecting
+              ? IconButton(
+                  tooltip: '選択を解除',
+                  onPressed: _busy ? null : _back,
+                  icon: const Icon(Icons.close),
+                )
+              : _folder.isEmpty
+              ? null
+              : BackButton(onPressed: _back),
+          title: Text(selecting ? '${_selection.length} 件を選択' : 'ライブラリ'),
+          actions: selecting
+              ? [
+                  IconButton(
+                    tooltip: '選択した項目を移動',
+                    onPressed: _busy ? null : () => _move(_selection.toList()),
+                    icon: const Icon(Icons.drive_file_move_outline),
+                  ),
+                  IconButton(
+                    tooltip: '選択した項目を削除',
+                    onPressed: _busy
+                        ? null
+                        : () => _delete(_selection.toList()),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ]
+              : [
+                  IconButton(
+                    tooltip: 'ライブラリに保存（コピー）',
+                    onPressed: _busy || _loadFailed ? null : _import,
+                    icon: const Icon(Icons.file_download_outlined),
+                  ),
+                  PopupMenuButton<LibrarySort>(
+                    tooltip: '並べ替え',
+                    enabled: !_busy && !_loadFailed,
+                    initialValue: _sort,
+                    icon: const Icon(Icons.sort),
+                    onSelected: (sort) {
+                      if (_busy) return;
+                      _sort = sort;
+                      _browse(_folder);
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: LibrarySort.name, child: Text('名前')),
+                      PopupMenuItem(
+                        value: LibrarySort.modified,
+                        child: Text('更新日時'),
+                      ),
+                    ],
+                  ),
+                ],
+        ),
+        floatingActionButton: selecting || _loadFailed
+            ? null
+            : FloatingActionButton(
+                tooltip: 'フォルダを作成',
+                onPressed: _busy ? null : () => _editName(),
+                child: const Icon(Icons.create_new_folder_outlined),
               ),
-          ],
+        body: SafeArea(
+          child: Column(
+            children: [
+              _Breadcrumbs(
+                folder: _folder,
+                onBrowse: _busy || selecting ? null : _browse,
+              ),
+              if (_busy && ModalRoute.isCurrentOf(context) != false)
+                const LinearProgressIndicator(),
+              if (_loadFailed)
+                TextButton(
+                  onPressed: _busy ? null : () => _browse(_folder),
+                  child: const Text('一覧を再読み込み'),
+                )
+              else if (_entries.isEmpty && !_busy)
+                const Expanded(child: Center(child: Text('このフォルダは空です')))
+              else
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 88),
+                    itemCount: _entries.length,
+                    itemBuilder: (context, index) =>
+                        _tile(_entries[index], selecting),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -280,7 +343,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   ? Icons.folder_outlined
                   : Icons.picture_as_pdf_outlined),
       ),
-      title: Text(entry.name),
+      title: Text(entry.name, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         MaterialLocalizations.of(context)
             .formatMediumDate(entry.modified.toLocal()),
@@ -305,6 +368,10 @@ class _LibraryPageState extends State<LibraryPage> {
               onSelected: (action) => _act(entry, action),
               itemBuilder: (context) => [
                 const PopupMenuItem(
+                  value: _EntryAction.select,
+                  child: Text('選択'),
+                ),
+                const PopupMenuItem(
                   value: _EntryAction.rename,
                   child: Text('名前を変更'),
                 ),
@@ -328,6 +395,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Future<void> _act(LibraryEntry entry, _EntryAction action) =>
       switch (action) {
+        _EntryAction.select => Future.sync(() => _toggle(entry.path)),
         _EntryAction.rename => _editName(entry),
         _EntryAction.duplicate => _run((store) async {
           await store.duplicate(entry.path);
@@ -338,18 +406,54 @@ class _LibraryPageState extends State<LibraryPage> {
       };
 }
 
-class _Breadcrumbs extends StatelessWidget {
+class _Breadcrumbs extends StatefulWidget {
   const _Breadcrumbs({required this.folder, required this.onBrowse});
 
   final String folder;
   final ValueChanged<String>? onBrowse;
 
   @override
+  State<_Breadcrumbs> createState() => _BreadcrumbsState();
+}
+
+class _BreadcrumbsState extends State<_Breadcrumbs> {
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollToEnd();
+  }
+
+  @override
+  void didUpdateWidget(_Breadcrumbs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.folder != oldWidget.folder) _scrollToEnd();
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final folder = widget.folder;
+    final onBrowse = widget.onBrowse;
     final segments = folder.isEmpty ? <String>[] : folder.split('/');
     return SizedBox(
       width: double.infinity,
       child: SingleChildScrollView(
+        controller: _scroll,
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(
@@ -357,7 +461,7 @@ class _Breadcrumbs extends StatelessWidget {
             TextButton(
               onPressed: folder.isEmpty || onBrowse == null
                   ? null
-                  : () => onBrowse!(''),
+                  : () => onBrowse(''),
               child: const Text('ライブラリ'),
             ),
             for (final (index, name) in segments.indexed) ...[
@@ -365,8 +469,15 @@ class _Breadcrumbs extends StatelessWidget {
               TextButton(
                 onPressed: index == segments.length - 1 || onBrowse == null
                     ? null
-                    : () => onBrowse!(segments.take(index + 1).join('/')),
-                child: Text(name),
+                    : () => onBrowse(segments.take(index + 1).join('/')),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
             ],
           ],
@@ -398,7 +509,9 @@ class _NameDialogState extends State<_NameDialog> {
 
   Future<void> _save() async {
     if (_saving) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+    });
     try {
       await widget.save(_name.text);
       if (mounted) Navigator.pop(context);
@@ -470,9 +583,10 @@ class _MoveDialogState extends State<_MoveDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('移動先を選択'),
+    scrollable: true,
     content: SizedBox(
-      width: 420,
-      height: 240,
+      width: math.min(420, MediaQuery.sizeOf(context).width * 0.75),
+      height: math.max(96, MediaQuery.sizeOf(context).height * 0.4),
       child: Column(
         children: [
           _Breadcrumbs(folder: _folder, onBrowse: _browse),
@@ -496,7 +610,11 @@ class _MoveDialogState extends State<_MoveDialog> {
                     final folder = folders[index];
                     return ListTile(
                       leading: const Icon(Icons.folder_outlined),
-                      title: Text(folder.name),
+                      title: Text(
+                        folder.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       onTap: () => _browse(folder.path),
                     );
                   },

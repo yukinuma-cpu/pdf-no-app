@@ -3,6 +3,27 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 
+class _FaultyFileSystem extends IoLibraryFileSystem {
+  _FaultyFileSystem(super.root);
+
+  final renames = <(String, String)>[];
+  final failRenameFrom = <String>{};
+  String? failDeletePath;
+
+  @override
+  Future<void> rename(String from, String to, {required bool folder}) async {
+    renames.add((from, to));
+    if (failRenameFrom.contains(from)) throw FileSystemException('rename');
+    await super.rename(from, to, folder: folder);
+  }
+
+  @override
+  Future<void> delete(String path, {required bool folder}) async {
+    if (path == failDeletePath) throw FileSystemException('delete');
+    await super.delete(path, folder: folder);
+  }
+}
+
 void main() {
   late Directory sandbox;
   late Directory root;
@@ -176,4 +197,121 @@ void main() {
       'a.pdf',
     ]);
   });
+
+  test('allows a case-only rename', () async {
+    await store.importPdf(source.path, '', 'Report.pdf');
+    await store.rename('Report.pdf', 'report');
+    expect((await store.list('', LibrarySort.name)).single.name, 'report.pdf');
+  });
+
+  test(
+    'rejects overlapping selections and destination name collisions',
+    () async {
+      await store.createFolder('', 'parent');
+      await store.createFolder('parent', 'child');
+      await store.createFolder('', 'target');
+      await store.importPdf(source.path, '', 'Report.pdf');
+      await store.importPdf(source.path, 'target', 'report.pdf');
+      for (final selection in [
+        ['parent', 'parent/child'],
+        ['parent', 'Report.pdf'],
+      ]) {
+        await expectLater(
+          store.move(selection, 'target'),
+          throwsA(isA<LibraryException>()),
+        );
+        expect(
+          (await store.list('parent', LibrarySort.name)).single.name,
+          'child',
+        );
+        expect(
+          (await store.list('target', LibrarySort.name)).single.name,
+          'report.pdf',
+        );
+      }
+    },
+  );
+
+  test(
+    'rolls back in reverse order and continues after a rollback failure',
+    () async {
+      final fs = _FaultyFileSystem(root);
+      store = LibraryStore(fs);
+      await store.createFolder('', 'target');
+      for (final name in ['a', 'b', 'c']) {
+        await store.createFolder('', name);
+      }
+      fs.failRenameFrom.addAll(['c', 'target/b']);
+      await expectLater(
+        store.move(['a', 'b', 'c'], 'target'),
+        throwsA(
+          isA<LibraryException>().having(
+            (error) => error.message,
+            'message',
+            contains('移動先に残っている可能性'),
+          ),
+        ),
+      );
+      expect(fs.renames, [
+        ('a', 'target/a'),
+        ('b', 'target/b'),
+        ('c', 'target/c'),
+        ('target/b', 'b'),
+        ('target/a', 'a'),
+      ]);
+      expect(await fs.type('a'), FileSystemEntityType.directory);
+      expect(await fs.type('target/b'), FileSystemEntityType.directory);
+      expect(await fs.type('c'), FileSystemEntityType.directory);
+    },
+  );
+
+  test('counts and deletes hidden and non-PDF children and reports partial failure', () async {
+    final fs = _FaultyFileSystem(root);
+    store = LibraryStore(fs);
+    await store.createFolder('', 'folder');
+    await File('${root.path}/folder/.hidden').create();
+    await File('${root.path}/folder/notes.txt').create();
+    expect(await store.list('folder', LibrarySort.name), isEmpty);
+    expect(await store.countForDeletion(['folder']), 3);
+    await store.delete(['folder'], confirmedCount: 3);
+    expect(await fs.type('folder'), FileSystemEntityType.notFound);
+
+    await store.createFolder('', 'first');
+    await store.createFolder('', 'second');
+    fs.failDeletePath = 'second';
+    await expectLater(
+      store.delete(['first', 'second'], confirmedCount: 2),
+      throwsA(
+        isA<LibraryException>().having(
+          (error) => error.message,
+          'message',
+          contains('一部の項目が削除'),
+        ),
+      ),
+    );
+    expect(await fs.type('first'), FileSystemEntityType.notFound);
+    expect(await fs.type('second'), FileSystemEntityType.directory);
+  });
+
+  test('a failed import leaves no destination or staging directory', () async {
+    await expectLater(
+      store.importPdf('${sandbox.path}/missing.pdf', '', 'report.pdf'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await root.list().toList(), isEmpty);
+  });
+
+  test(
+    'keeps combining marks with their base when truncating duplicate names',
+    () async {
+      final stem = '${'a' * 244}か\u3099';
+      await store.importPdf(source.path, '', '$stem.pdf');
+      expect(await store.duplicate('$stem.pdf'), '${'a' * 244} (2).pdf');
+      final singleCluster = 'a${'\u0301' * 124}';
+      await store.importPdf(source.path, '', '$singleCluster.pdf');
+      final copy = await store.duplicate('$singleCluster.pdf');
+      expect(copy, 'PDF (2).pdf');
+      expect(await store.pdfPath(copy), '${root.path}/$copy');
+    },
+  );
 }
