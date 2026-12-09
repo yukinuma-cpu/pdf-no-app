@@ -21,10 +21,12 @@
 - worktree 内で呼ばれたら、その worktree の中だけで作業する。
 - 終了時に「変更点 / 実行したテストと結果 / 未解決事項 / 未検証事項」を簡潔に報告する。
 - 実行していないテスト・ビルドを成功扱いにしない。推測は推測と書く。
+- ローカル PC は RAM 8GB。`flutter build` / `flutter test` / エミュレータ起動をローカルで行わない（CI で確認する。[ADR-0007](docs/adr/0007-test-environment.md)）。ローカルで行うのは `dart format`、`dart analyze`、core の `cargo test`/`clippy` まで。
+- シミュレータ/エミュレータで通ったことを「実機検証済み」と書かない（実機項目は [docs/REAL_DEVICE_CHECKLIST.md](docs/REAL_DEVICE_CHECKLIST.md)）。
 
 ## 3. 絶対禁止
 - 秘密鍵・APIキー・署名証明書・`google-services.json`・個人情報・**利用者の実PDF**のコミット。
-- LICENSE ファイルの作成・変更（プロジェクトライセンスは未決定。オーナー判断）。
+- LICENSE ファイルの作成・変更（プロジェクトライセンスは Source-Available 方向で検討中・正式文面はオーナー最終確認待ち。D-006）。
 - GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
 - 外部ソースのコピーで出典・ライセンス記録を省くこと。
 - PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。
