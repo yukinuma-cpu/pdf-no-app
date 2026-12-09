@@ -37,8 +37,13 @@ pub(crate) fn generate_normal_appearance(
 ) -> Result<ObjectId, AnnotationError> {
     let rect = annotation.rect.normalized();
     let origin = Point::new(rect.x1, rect.y1);
-    let width = rect.width().max(1.0);
-    let height = rect.height().max(1.0);
+    let width = rect.width();
+    let height = rect.height();
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(AnnotationError::InvalidGeometry(
+            "annotation /Rect must have finite positive width and height".to_owned(),
+        ));
+    }
 
     let blend_mode = match annotation.kind {
         AnnotationKind::Highlight { .. } => "Multiply",
@@ -315,23 +320,17 @@ fn build_highlight_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) 
     s
 }
 
-/// Extract bottom-edge `(left, right)` and quad height in local coordinates.
-fn quad_horizontal_metrics(quad: &QuadPoints, origin: Point) -> (Point, Point, Point, Point, f32) {
-    let mut pts = quad
+/// Extract `(bl, br, tl, tr, height)` in local coordinates using the QuadPoints
+/// orientation (`[TL, TR, BL, BR]` after normalizing CCW order) rather than Y-sorting,
+/// so rotated and vertical text quads draw along the true text baseline.
+fn quad_oriented_metrics(quad: &QuadPoints, origin: Point) -> (Point, Point, Point, Point, f32) {
+    let normalized = quad.normalized_z_order();
+    let [tl, tr, bl, br] = normalized
         .points
         .map(|p| Point::new(p.x - origin.x, p.y - origin.y));
-    pts.sort_by(|a, b| a.y.total_cmp(&b.y));
-    let (mut bl, mut br) = (pts[0], pts[1]);
-    if bl.x > br.x {
-        std::mem::swap(&mut bl, &mut br);
-    }
-    let (mut tl, mut tr) = (pts[2], pts[3]);
-    if tl.x > tr.x {
-        std::mem::swap(&mut tl, &mut tr);
-    }
-    let avg_top_y = (tl.y + tr.y) * 0.5;
-    let avg_bot_y = (bl.y + br.y) * 0.5;
-    let height = (avg_top_y - avg_bot_y).abs();
+    let left_h = (tl.x - bl.x).hypot(tl.y - bl.y);
+    let right_h = (tr.x - br.x).hypot(tr.y - br.y);
+    let height = (left_h + right_h) * 0.5;
     (bl, br, tl, tr, height)
 }
 
@@ -340,7 +339,7 @@ fn build_underline_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) 
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
-        let (bl, br, tl, tr, h) = quad_horizontal_metrics(quad, origin);
+        let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
         let lw = (h * 0.08).clamp(0.8, 3.0);
         let t = if h > 1e-3 {
             (lw * 0.75 / h).min(0.25)
@@ -365,7 +364,7 @@ fn build_strikeout_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) 
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
-        let (bl, br, tl, tr, h) = quad_horizontal_metrics(quad, origin);
+        let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
         let lw = (h * 0.08).clamp(0.8, 3.0);
         let start = lerp_point(bl, tl, 0.45);
         let end = lerp_point(br, tr, 0.45);

@@ -98,8 +98,28 @@ pub(crate) fn collect_pages(document: &Document) -> Vec<ObjectId> {
     pages
 }
 
-/// Detect digital signature dictionaries (`/Type /Sig` with `/ByteRange`) without panicking.
+/// Detect digital signatures, DocTimeStamps, signature field `/V` references,
+/// and Catalog `/Perms` signature dictionaries (including when `/Type` is omitted).
 pub(crate) fn has_digital_signature(document: &Document) -> bool {
+    // 1. Check Catalog /Perms (DocMDP, UR, UR3, etc.).
+    if let Ok(root_ref) = document.trailer.get(b"Root") {
+        if let Some((_, Object::Dictionary(catalog))) = safe_deref(document, root_ref) {
+            if let Some((_, Object::Dictionary(perms))) =
+                dict_get_deref(document, catalog, b"Perms")
+            {
+                for (_, val) in perms.iter() {
+                    if matches!(
+                        safe_deref(document, val),
+                        Some((_, Object::Dictionary(_) | Object::Stream(_)))
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Walk all objects and trailer entries for signature dictionaries or /FT /Sig + /V.
     let mut pending: Vec<&Object> = document
         .objects
         .values()
@@ -109,18 +129,36 @@ pub(crate) fn has_digital_signature(document: &Document) -> bool {
         match value {
             Object::Array(items) => pending.extend(items),
             Object::Dictionary(dict) | Object::Stream(lopdf::Stream { dict, .. }) => {
-                if dict.has(b"ByteRange")
-                    && matches!(
-                        dict_get_deref(document, dict, b"Type").and_then(|(_, o)| o.as_name().ok()),
-                        Some(b"Sig")
-                    )
-                {
+                if is_signature_dict(document, dict) {
                     return true;
                 }
                 pending.extend(dict.iter().map(|(_, v)| v));
             }
             _ => {}
         }
+    }
+    false
+}
+
+fn is_signature_dict(document: &Document, dict: &Dictionary) -> bool {
+    let type_name = dict_get_deref(document, dict, b"Type").and_then(|(_, o)| o.as_name().ok());
+    if matches!(type_name, Some(b"Sig" | b"DocTimeStamp")) {
+        return true;
+    }
+    if dict.has(b"ByteRange") {
+        return true;
+    }
+    if dict.has(b"SubFilter") && dict.has(b"Contents") {
+        return true;
+    }
+    let ft_name = dict_get_deref(document, dict, b"FT").and_then(|(_, o)| o.as_name().ok());
+    if matches!(ft_name, Some(b"Sig"))
+        && matches!(
+            dict_get_deref(document, dict, b"V"),
+            Some((_, Object::Dictionary(_) | Object::Stream(_)))
+        )
+    {
+        return true;
     }
     false
 }
@@ -350,7 +388,7 @@ fn read_quad_points(document: &Document, dict: &Dictionary) -> Vec<QuadPoints> {
         .as_chunks::<8>()
         .0
         .iter()
-        .filter_map(|chunk| QuadPoints::from_slice(chunk))
+        .filter_map(|chunk| QuadPoints::from_slice(chunk).map(QuadPoints::normalized_z_order))
         .collect()
 }
 

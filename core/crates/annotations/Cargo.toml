@@ -14,6 +14,7 @@ workspace = true
 engine_lopdf = { version = "0.0.1", path = "../engine_lopdf" }
 lopdf = { version = "=0.48.0", default-features = false }
 pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
+sha2 = "0.11"
 thiserror = "2"
 
 [dev-dependencies]

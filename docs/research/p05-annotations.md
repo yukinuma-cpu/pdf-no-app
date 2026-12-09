@@ -181,6 +181,7 @@ P05_SAMPLE_OUT=/tmp/p05_sample.pdf \
 
 ## 7. 既知の制限・今後の検討事項（M3 後続）
 
-- **埋め込みなし Adobe-Japan1 フォントの環境依存**: `KozMinPr6N-Regular` は Acrobat（CJK パック）・macOS/iOS Preview・Chrome（PDFium + OS フォント）・pdf.js（標準 CMap）で表示可能だが、CJK フォントを持たない最小 Linux 環境では豆腐（□）になる場合がある。将来の P07（日本語フォントサブセット埋め込み）導入後に埋め込みオプションを追加できる設計としている。
+- **埋め込みなし Adobe-Japan1 フォントの環境依存**: `KozMinPr6N-Regular` は Acrobat（CJK パック）・macOS/iOS Preview・Chrome（PDFium + OS フォント）・pdf.js（標準 CMap）で表示可能だが、CJK フォントを持たない最小 Linux 環境では豆腐（□）になる場合がある。**FreeText の日本語フォント埋め込み・`/DA` 解決・再編集互換性は未検証・検討中（再配布可能フォントのサブセット埋め込みが必要）**。将来の P07（日本語フォントサブセット埋め込み）導入後に埋め込みオプションを追加できる設計としている。
+- **QuadPoints の頂点順序**: 書き出し時は Acrobat / PDFium / Chrome / Apple Preview / pdf.js で広く採用されている Z 順（`[TL, TR, BL, BR]`）を使用する（`/AP` 外観ストリームにより全ビューアで一貫表示するため）。読み取り時は Z 順および ISO 32000-1 §12.5.6.10 の反時計回り順の双方に対応する。
 - **ページ回転（`/Rotate`）との座標変換**: 本クレートは PDF デフォルトユーザー空間座標をそのまま扱う。回転ページの UI 座標 ⇔ PDF ユーザー空間座標の変換は Flutter / FRB 統合層（または表示座標変換ヘルパー）側で担う。
 - **スタンプ（`/Stamp`）注釈**: 既存スタンプの読み取り（`Unsupported { subtype: "Stamp" }`）および非破壊保持は対応済み。新規スタンプ生成は画像/ベクター外観の仕様確定後に追加予定。

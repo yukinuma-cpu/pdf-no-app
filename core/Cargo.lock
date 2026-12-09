@@ -41,6 +41,7 @@ dependencies = [
  "engine_lopdf",
  "lopdf",
  "pdfapp_core",
+ "sha2",
  "tempfile",
  "thiserror",
 ]

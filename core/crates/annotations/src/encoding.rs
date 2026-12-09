@@ -90,20 +90,32 @@ pub fn needs_cid_font(text: &str) -> bool {
 }
 
 /// Format a finite `f32` compactly for PDF content streams / `/DA` strings.
+///
+/// Intermediate rounding uses `f64` so large finite `f32` values never overflow
+/// to `inf` during `* 1000.0`, and non-finite inputs are clamped safely to `0`.
 pub fn push_f32(buf: &mut String, value: f32) {
-    let v = if !value.is_finite() || value.abs() < 1e-6 {
-        0.0
-    } else {
-        value
-    };
+    let v = f64::from(value);
+    if !v.is_finite() || v.abs() < 1e-6 {
+        buf.push('0');
+        return;
+    }
     let rounded = (v * 1000.0).round() / 1000.0;
-    if (rounded - rounded.trunc()).abs() < 1e-6 {
-        let _ = write!(buf, "{}", rounded as i64);
+    if !rounded.is_finite() {
+        buf.push('0');
+        return;
+    }
+    if rounded.abs() <= 9e15 {
+        if (rounded - rounded.trunc()).abs() < 1e-6 {
+            let _ = write!(buf, "{}", rounded as i64);
+        } else {
+            let mut tmp = String::new();
+            let _ = write!(tmp, "{rounded:.3}");
+            let trimmed = tmp.trim_end_matches('0').trim_end_matches('.');
+            buf.push_str(trimmed);
+        }
     } else {
-        let mut tmp = String::new();
-        let _ = write!(tmp, "{rounded:.3}");
-        let trimmed = tmp.trim_end_matches('0').trim_end_matches('.');
-        buf.push_str(trimmed);
+        // Large finite values outside i64 safe integer range: format without saturation.
+        let _ = write!(buf, "{rounded:.0}");
     }
 }
 

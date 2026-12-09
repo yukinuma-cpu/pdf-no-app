@@ -15,14 +15,13 @@ use crate::read::{collect_pages, dict_get_deref, read_text_string, safe_deref};
 /// PDF annotation flag bit 3 (`Print`): display and print the annotation across viewers.
 const ANNOT_FLAG_PRINT: i64 = 4;
 
-/// Subtype-specific keys that are regenerated on update so changing subtype never
-/// leaves stale entries behind.
+const MAX_DEREF_DEPTH: usize = 32;
+
+/// Keys managed by `Annotation` (excluding `/Type` and `/F`, which are preserved if present).
 const MANAGED_KEYS: &[&[u8]] = &[
-    b"Type",
     b"Subtype",
     b"Rect",
     b"P",
-    b"F",
     b"NM",
     b"M",
     b"T",
@@ -43,6 +42,79 @@ const MANAGED_KEYS: &[&[u8]] = &[
     b"L",
     b"LE",
 ];
+
+fn is_supported_subtype(subtype: &[u8]) -> bool {
+    matches!(
+        subtype,
+        b"Highlight"
+            | b"Underline"
+            | b"StrikeOut"
+            | b"Ink"
+            | b"Text"
+            | b"FreeText"
+            | b"Square"
+            | b"Circle"
+            | b"Line"
+    )
+}
+
+fn ensure_editable_existing_dict(
+    document: &Document,
+    dict: &Dictionary,
+) -> Result<(), AnnotationError> {
+    let Some((_, subtype_obj)) = dict_get_deref(document, dict, b"Subtype") else {
+        return Err(AnnotationError::UnsupportedKind("<missing>".to_owned()));
+    };
+    let Ok(subtype) = subtype_obj.as_name() else {
+        return Err(AnnotationError::UnsupportedKind("<invalid>".to_owned()));
+    };
+    if !is_supported_subtype(subtype) {
+        return Err(AnnotationError::UnsupportedKind(
+            String::from_utf8_lossy(subtype).into_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn effective_annotation_rect(
+    annotation: &Annotation,
+) -> Result<crate::model::Rect, AnnotationError> {
+    let mut rect = annotation.rect.normalized();
+    match &annotation.kind {
+        AnnotationKind::Highlight { quad_points }
+        | AnnotationKind::Underline { quad_points }
+        | AnnotationKind::StrikeOut { quad_points } => {
+            for qp in quad_points {
+                rect = rect.union(qp.bounding_rect());
+            }
+        }
+        AnnotationKind::Ink {
+            strokes,
+            border_width,
+        } => {
+            if let Some(bounds) = Annotation::suggested_ink_rect(strokes, *border_width) {
+                rect = rect.union(bounds);
+            }
+        }
+        AnnotationKind::Line {
+            start,
+            end,
+            line_endings,
+            border_width,
+            ..
+        } => {
+            let bounds = Annotation::suggested_line_rect(*start, *end, *border_width, line_endings);
+            rect = rect.union(bounds);
+        }
+        _ => {}
+    }
+    if !rect.is_finite() || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return Err(AnnotationError::InvalidGeometry(
+            "computed annotation rect is non-finite or degenerate".to_owned(),
+        ));
+    }
+    Ok(rect)
+}
 
 /// Add a new annotation to `document` and attach its generated `/AP /N` appearance stream.
 ///
@@ -73,7 +145,7 @@ pub fn add_annotation(
 
     let mut resolved = annotation.clone();
     resolved.id = id.clone();
-    resolved.rect = resolved.rect.normalized();
+    resolved.rect = effective_annotation_rect(&resolved)?;
 
     let ap_id = generate_normal_appearance(document, &resolved)?;
     let annot_dict = build_annotation_dict(&resolved, page_id, ap_id, None);
@@ -85,8 +157,28 @@ pub fn add_annotation(
 
 /// Update an existing annotation identified by `annotation.id` (`/NM`), regenerating
 /// its `/AP /N` appearance stream and moving it across pages if `annotation.page` changed.
+///
+/// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
 pub fn update_annotation(
     document: &mut Document,
+    annotation: &Annotation,
+) -> Result<(), AnnotationError> {
+    update_annotation_impl(document, None, annotation)
+}
+
+/// Update an existing annotation located on `source_page` identified by
+/// `annotation.id` (`/NM`), moving it to `annotation.page` if different.
+pub fn update_annotation_on_page(
+    document: &mut Document,
+    source_page: usize,
+    annotation: &Annotation,
+) -> Result<(), AnnotationError> {
+    update_annotation_impl(document, Some(source_page), annotation)
+}
+
+fn update_annotation_impl(
+    document: &mut Document,
+    source_page: Option<usize>,
     annotation: &Annotation,
 ) -> Result<(), AnnotationError> {
     if annotation.id.is_empty() {
@@ -102,11 +194,7 @@ pub fn update_annotation(
             page_count: pages.len(),
         })?;
 
-    let located = find_annotation_by_nm(document, &pages, &annotation.id)
-        .ok_or_else(|| AnnotationError::NotFound(annotation.id.clone()))?;
-
-    let mut resolved = annotation.clone();
-    resolved.rect = resolved.rect.normalized();
+    let located = find_annotation_by_nm(document, &pages, &annotation.id, source_page)?;
 
     let existing_dict = match located.annot_id {
         Some(oid) => document
@@ -116,9 +204,22 @@ pub fn update_annotation(
             .cloned(),
         None => get_inline_annot_dict(document, located.page_id, located.slot_index),
     };
+    let Some(existing_dict) = existing_dict else {
+        return Err(AnnotationError::NotFound(annotation.id.clone()));
+    };
+    ensure_editable_existing_dict(document, &existing_dict)?;
+
+    // Validate destination (and source) /Annots arrays before mutating objects.
+    let _ = validate_page_annots_for_write(document, located.page_id)?;
+    if located.page_id != new_page_id {
+        let _ = validate_page_annots_for_write(document, new_page_id)?;
+    }
+
+    let mut resolved = annotation.clone();
+    resolved.rect = effective_annotation_rect(&resolved)?;
 
     let ap_id = generate_normal_appearance(document, &resolved)?;
-    let updated_dict = build_annotation_dict(&resolved, new_page_id, ap_id, existing_dict);
+    let updated_dict = build_annotation_dict(&resolved, new_page_id, ap_id, Some(existing_dict));
 
     match located.annot_id {
         Some(annot_id) => {
@@ -128,7 +229,7 @@ pub fn update_annotation(
             if located.page_id != new_page_id {
                 let mut to_remove = HashSet::new();
                 to_remove.insert(annot_id);
-                remove_ids_from_page_annots(document, located.page_id, &to_remove);
+                remove_ids_from_page_annots(document, located.page_id, &to_remove)?;
                 append_annot_to_page(document, new_page_id, annot_id)?;
             }
         }
@@ -140,9 +241,9 @@ pub fn update_annotation(
                     located.page_id,
                     located.slot_index,
                     new_annot_id,
-                );
+                )?;
             } else {
-                remove_inline_annot_slot(document, located.page_id, located.slot_index);
+                remove_inline_annot_slot(document, located.page_id, located.slot_index)?;
                 append_annot_to_page(document, new_page_id, new_annot_id)?;
             }
         }
@@ -154,23 +255,83 @@ pub fn update_annotation(
 
 /// Delete an annotation identified by `/NM`, removing it from its page's `/Annots`
 /// array and cleaning up associated `/Popup` and `/IRT` references across the document.
+///
+/// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
 pub fn delete_annotation(document: &mut Document, id: &str) -> Result<(), AnnotationError> {
+    delete_annotation_impl(document, None, id)
+}
+
+/// Delete an annotation on a specific zero-based `page` identified by `/NM`.
+pub fn delete_annotation_on_page(
+    document: &mut Document,
+    page: usize,
+    id: &str,
+) -> Result<(), AnnotationError> {
+    delete_annotation_impl(document, Some(page), id)
+}
+
+fn delete_annotation_impl(
+    document: &mut Document,
+    page: Option<usize>,
+    id: &str,
+) -> Result<(), AnnotationError> {
     if id.is_empty() {
         return Err(AnnotationError::EmptyId);
     }
 
     let pages = collect_pages(document);
-    let located = find_annotation_by_nm(document, &pages, id)
-        .ok_or_else(|| AnnotationError::NotFound(id.to_owned()))?;
+    let located = find_annotation_by_nm(document, &pages, id, page)?;
+
+    let existing_dict = match located.annot_id {
+        Some(oid) => document
+            .objects
+            .get(&oid)
+            .and_then(|o| o.as_dict().ok())
+            .cloned(),
+        None => get_inline_annot_dict(document, located.page_id, located.slot_index),
+    };
+    let Some(existing_dict) = existing_dict else {
+        return Err(AnnotationError::NotFound(id.to_owned()));
+    };
+    ensure_editable_existing_dict(document, &existing_dict)?;
+    let _ = validate_page_annots_for_write(document, located.page_id)?;
 
     let Some(target_id) = located.annot_id else {
-        remove_inline_annot_slot(document, located.page_id, located.slot_index);
+        remove_inline_annot_slot(document, located.page_id, located.slot_index)?;
         document.prune_objects();
         return Ok(());
     };
 
+    // Remove from the located page's /Annots first (copy-on-write).
+    let mut target_only = HashSet::new();
+    target_only.insert(target_id);
+    remove_ids_from_page_annots(document, located.page_id, &target_only)?;
+
+    // If the same indirect annotation object is still referenced on another page
+    // (e.g. via a shared /Annots array), keep the object alive and only detach it
+    // from the requested page.
+    let still_referenced_elsewhere = pages.iter().any(|&pid| {
+        if pid == located.page_id {
+            return false;
+        }
+        let Some(Object::Dictionary(page_dict)) = document.objects.get(&pid) else {
+            return false;
+        };
+        let Some((_, Object::Array(annots))) = dict_get_deref(document, page_dict, b"Annots")
+        else {
+            return false;
+        };
+        annots
+            .iter()
+            .any(|entry| entry_resolves_to_any(document, entry, &target_only))
+    });
+    if still_referenced_elsewhere {
+        document.prune_objects();
+        return Ok(());
+    }
+
     // Collect the target annotation and any /Popup annotations attached to it
-    // (either via target's /Popup or via a Popup's /Parent pointing to target).
+    // (verifying both /Subtype /Popup and /Parent pointing to a removed annotation).
     let mut removed = HashSet::new();
     removed.insert(target_id);
     loop {
@@ -178,8 +339,20 @@ pub fn delete_annotation(document: &mut Document, id: &str) -> Result<(), Annota
         let mut to_add = Vec::new();
         for &rid in &removed {
             if let Some(Object::Dictionary(dict)) = document.objects.get(&rid) {
-                if let Some((Some(popup_id), _)) = dict_get_deref(document, dict, b"Popup") {
-                    to_add.push(popup_id);
+                if let Some((Some(popup_id), Object::Dictionary(popup_dict))) =
+                    dict_get_deref(document, dict, b"Popup")
+                {
+                    let is_popup = matches!(
+                        dict_get_deref(document, popup_dict, b"Subtype")
+                            .and_then(|(_, o)| o.as_name().ok()),
+                        Some(b"Popup")
+                    );
+                    let parent_matches = dict_get_deref(document, popup_dict, b"Parent")
+                        .and_then(|(oid, _)| oid)
+                        .is_some_and(|pid| removed.contains(&pid));
+                    if is_popup && parent_matches {
+                        to_add.push(popup_id);
+                    }
                 }
             }
         }
@@ -210,12 +383,14 @@ pub fn delete_annotation(document: &mut Document, id: &str) -> Result<(), Annota
         }
     }
 
-    // Remove deleted IDs from every page's /Annots array.
+    // Remove deleted IDs from every page's /Annots array (copy-on-write on each page).
     for &page_id in &pages {
-        remove_ids_from_page_annots(document, page_id, &removed);
+        if validate_page_annots_for_write(document, page_id).is_ok() {
+            let _ = remove_ids_from_page_annots(document, page_id, &removed);
+        }
     }
 
-    // Clean /Popup, /IRT (+ /RT), /Parent, and array references in all remaining objects.
+    // Clean /Popup, /IRT (+ /RT), /Parent in remaining objects.
     let remaining_ids: Vec<ObjectId> = document
         .objects
         .keys()
@@ -267,9 +442,6 @@ pub fn delete_annotation(document: &mut Document, id: &str) -> Result<(), Annota
         }
     }
 
-    // Strip any stray references to removed IDs inside AcroForm /Fields or indirect arrays.
-    clean_remaining_arrays(document, &remaining_ids, &removed);
-
     for rid in &removed {
         document.objects.remove(rid);
     }
@@ -287,43 +459,31 @@ fn points_to_removed(
     let Ok(raw) = dict.get(key) else {
         return false;
     };
-    if let Object::Reference(direct_id) = raw {
-        if removed.contains(direct_id) {
+    entry_resolves_to_any(document, raw, removed)
+}
+
+fn entry_resolves_to_any<'a>(
+    document: &'a Document,
+    mut obj: &'a Object,
+    targets: &HashSet<ObjectId>,
+) -> bool {
+    let mut visited = HashSet::new();
+    for _ in 0..MAX_DEREF_DEPTH {
+        let Object::Reference(id) = *obj else {
+            return false;
+        };
+        if targets.contains(&id) {
             return true;
         }
-    }
-    dict_get_deref(document, dict, key)
-        .and_then(|(oid, _)| oid)
-        .is_some_and(|oid| removed.contains(&oid))
-}
-
-fn clean_remaining_arrays(
-    document: &mut Document,
-    remaining_ids: &[ObjectId],
-    removed: &HashSet<ObjectId>,
-) {
-    for &oid in remaining_ids {
-        let Some(obj) = document.objects.get_mut(&oid) else {
-            continue;
-        };
-        match obj {
-            Object::Dictionary(dict) => {
-                for key in [b"Annots".as_slice(), b"Fields", b"Kids", b"CO"] {
-                    if let Ok(Object::Array(items)) = dict.get_mut(key) {
-                        items.retain(|item| !is_removed_ref(item, removed));
-                    }
-                }
-            }
-            Object::Array(items) => {
-                items.retain(|item| !is_removed_ref(item, removed));
-            }
-            _ => {}
+        if !visited.insert(id) {
+            return false;
         }
+        let Some(next) = document.objects.get(&id) else {
+            return false;
+        };
+        obj = next;
     }
-}
-
-fn is_removed_ref(obj: &Object, removed: &HashSet<ObjectId>) -> bool {
-    matches!(obj, Object::Reference(id) if removed.contains(id))
+    false
 }
 
 struct LocatedAnnotation {
@@ -336,8 +496,21 @@ fn find_annotation_by_nm(
     document: &Document,
     pages: &[ObjectId],
     target_nm: &str,
-) -> Option<LocatedAnnotation> {
-    for &page_id in pages {
+    page_filter: Option<usize>,
+) -> Result<LocatedAnnotation, AnnotationError> {
+    let search_pages: Vec<ObjectId> = match page_filter {
+        Some(page_idx) => {
+            let &pid = pages.get(page_idx).ok_or(AnnotationError::PageOutOfRange {
+                index: page_idx,
+                page_count: pages.len(),
+            })?;
+            vec![pid]
+        }
+        None => pages.to_vec(),
+    };
+
+    let mut matches = Vec::new();
+    for page_id in search_pages {
         let Some(Object::Dictionary(page_dict)) = document.objects.get(&page_id) else {
             continue;
         };
@@ -345,12 +518,18 @@ fn find_annotation_by_nm(
         else {
             continue;
         };
+        let mut seen_ids = HashSet::new();
         for (slot_index, entry) in annots.iter().enumerate() {
             let Some((annot_id, Object::Dictionary(dict))) = safe_deref(document, entry) else {
                 continue;
             };
+            if let Some(oid) = annot_id {
+                if !seen_ids.insert(oid) {
+                    continue;
+                }
+            }
             if read_text_string(document, dict, b"NM").as_deref() == Some(target_nm) {
-                return Some(LocatedAnnotation {
+                matches.push(LocatedAnnotation {
                     page_id,
                     slot_index,
                     annot_id,
@@ -358,7 +537,12 @@ fn find_annotation_by_nm(
             }
         }
     }
-    None
+
+    match matches.len() {
+        0 => Err(AnnotationError::NotFound(target_nm.to_owned())),
+        1 => Ok(matches.remove(0)),
+        _ => Err(AnnotationError::AmbiguousId(target_nm.to_owned())),
+    }
 }
 
 fn collect_existing_nms(document: &Document, pages: &[ObjectId]) -> HashSet<String> {
@@ -424,7 +608,9 @@ fn build_annotation_dict(
     }
 
     let rect = annotation.rect.normalized();
-    dict.set("Type", "Annot");
+    if !dict.has(b"Type") {
+        dict.set("Type", "Annot");
+    }
     dict.set("Subtype", annotation.kind.subtype_name());
     dict.set(
         "Rect",
@@ -436,7 +622,9 @@ fn build_annotation_dict(
         ],
     );
     dict.set("P", page_id);
-    dict.set("F", ANNOT_FLAG_PRINT);
+    if !dict.has(b"F") {
+        dict.set("F", ANNOT_FLAG_PRINT);
+    }
     dict.set("NM", encode_pdf_text_string(&annotation.id));
     dict.set("CA", annotation.opacity);
     dict.set("AP", ap_dict(ap_id));
@@ -569,39 +757,43 @@ fn build_annotation_dict(
     dict
 }
 
+fn validate_page_annots_for_write(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<Option<Vec<Object>>, AnnotationError> {
+    let page_dict = document
+        .objects
+        .get(&page_id)
+        .and_then(|o| o.as_dict().ok())
+        .ok_or_else(|| AnnotationError::InvalidPdf("missing page dictionary".to_owned()))?;
+
+    let Ok(raw_annots) = page_dict.get(b"Annots") else {
+        return Ok(None);
+    };
+    let Some((_, resolved)) = safe_deref(document, raw_annots) else {
+        return Err(AnnotationError::InvalidPdf(
+            "malformed or circular /Annots reference".to_owned(),
+        ));
+    };
+    let Object::Array(items) = resolved else {
+        return Err(AnnotationError::InvalidPdf(
+            "/Annots is not an array".to_owned(),
+        ));
+    };
+    Ok(Some(items.clone()))
+}
+
 fn append_annot_to_page(
     document: &mut Document,
     page_id: ObjectId,
     annot_id: ObjectId,
 ) -> Result<(), AnnotationError> {
-    let indirect_array_id = document
-        .objects
-        .get(&page_id)
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|page| dict_get_deref(document, page, b"Annots"))
-        .and_then(|(oid, obj)| match (oid, obj) {
-            (Some(id), Object::Array(_)) => Some(id),
-            _ => None,
-        });
-
-    if let Some(array_id) = indirect_array_id {
-        if let Some(Object::Array(items)) = document.objects.get_mut(&array_id) {
-            items.push(Object::Reference(annot_id));
-            return Ok(());
-        }
-    }
-
+    let mut items = validate_page_annots_for_write(document, page_id)?.unwrap_or_default();
+    items.push(Object::Reference(annot_id));
     let page_dict = document
         .get_dictionary_mut(page_id)
         .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
-    match page_dict.get_mut(b"Annots") {
-        Ok(Object::Array(items)) => {
-            items.push(Object::Reference(annot_id));
-        }
-        _ => {
-            page_dict.set("Annots", vec![Object::Reference(annot_id)]);
-        }
-    }
+    page_dict.set("Annots", Object::Array(items));
     Ok(())
 }
 
@@ -609,44 +801,24 @@ fn remove_ids_from_page_annots(
     document: &mut Document,
     page_id: ObjectId,
     removed: &HashSet<ObjectId>,
-) {
-    let indirect_array_id = document
-        .objects
-        .get(&page_id)
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|page| dict_get_deref(document, page, b"Annots"))
-        .and_then(|(oid, obj)| match (oid, obj) {
-            (Some(id), Object::Array(_)) => Some(id),
-            _ => None,
-        });
-
-    if let Some(array_id) = indirect_array_id {
-        let is_now_empty = if let Some(Object::Array(items)) = document.objects.get_mut(&array_id) {
-            items.retain(|item| !is_removed_ref(item, removed));
-            items.is_empty()
-        } else {
-            false
-        };
-        if is_now_empty {
-            if let Ok(page_dict) = document.get_dictionary_mut(page_id) {
-                page_dict.remove(b"Annots");
-            }
-        }
-        return;
+) -> Result<(), AnnotationError> {
+    let Some(mut items) = validate_page_annots_for_write(document, page_id)? else {
+        return Ok(());
+    };
+    let orig_len = items.len();
+    items.retain(|item| !entry_resolves_to_any(document, item, removed));
+    if items.len() == orig_len {
+        return Ok(());
     }
-
-    if let Ok(page_dict) = document.get_dictionary_mut(page_id) {
-        let is_now_empty = match page_dict.get_mut(b"Annots") {
-            Ok(Object::Array(items)) => {
-                items.retain(|item| !is_removed_ref(item, removed));
-                items.is_empty()
-            }
-            _ => false,
-        };
-        if is_now_empty {
-            page_dict.remove(b"Annots");
-        }
+    let page_dict = document
+        .get_dictionary_mut(page_id)
+        .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
+    if items.is_empty() {
+        page_dict.remove(b"Annots");
+    } else {
+        page_dict.set("Annots", Object::Array(items));
     }
+    Ok(())
 }
 
 fn get_inline_annot_dict(
@@ -666,75 +838,38 @@ fn replace_inline_annot_slot(
     page_id: ObjectId,
     slot_index: usize,
     new_id: ObjectId,
-) {
-    let indirect_array_id = document
-        .objects
-        .get(&page_id)
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|page| dict_get_deref(document, page, b"Annots"))
-        .and_then(|(oid, obj)| match (oid, obj) {
-            (Some(id), Object::Array(_)) => Some(id),
-            _ => None,
-        });
-
-    if let Some(array_id) = indirect_array_id {
-        if let Some(Object::Array(items)) = document.objects.get_mut(&array_id) {
-            if let Some(slot) = items.get_mut(slot_index) {
-                *slot = Object::Reference(new_id);
-            }
-        }
-        return;
+) -> Result<(), AnnotationError> {
+    let Some(mut items) = validate_page_annots_for_write(document, page_id)? else {
+        return Ok(());
+    };
+    if let Some(slot) = items.get_mut(slot_index) {
+        *slot = Object::Reference(new_id);
     }
-
-    if let Ok(page_dict) = document.get_dictionary_mut(page_id) {
-        if let Ok(Object::Array(items)) = page_dict.get_mut(b"Annots") {
-            if let Some(slot) = items.get_mut(slot_index) {
-                *slot = Object::Reference(new_id);
-            }
-        }
-    }
+    let page_dict = document
+        .get_dictionary_mut(page_id)
+        .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
+    page_dict.set("Annots", Object::Array(items));
+    Ok(())
 }
 
-fn remove_inline_annot_slot(document: &mut Document, page_id: ObjectId, slot_index: usize) {
-    let indirect_array_id = document
-        .objects
-        .get(&page_id)
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|page| dict_get_deref(document, page, b"Annots"))
-        .and_then(|(oid, obj)| match (oid, obj) {
-            (Some(id), Object::Array(_)) => Some(id),
-            _ => None,
-        });
-
-    if let Some(array_id) = indirect_array_id {
-        let is_now_empty = if let Some(Object::Array(items)) = document.objects.get_mut(&array_id) {
-            if slot_index < items.len() {
-                items.remove(slot_index);
-            }
-            items.is_empty()
-        } else {
-            false
-        };
-        if is_now_empty {
-            if let Ok(page_dict) = document.get_dictionary_mut(page_id) {
-                page_dict.remove(b"Annots");
-            }
-        }
-        return;
+fn remove_inline_annot_slot(
+    document: &mut Document,
+    page_id: ObjectId,
+    slot_index: usize,
+) -> Result<(), AnnotationError> {
+    let Some(mut items) = validate_page_annots_for_write(document, page_id)? else {
+        return Ok(());
+    };
+    if slot_index < items.len() {
+        items.remove(slot_index);
     }
-
-    if let Ok(page_dict) = document.get_dictionary_mut(page_id) {
-        let is_now_empty = match page_dict.get_mut(b"Annots") {
-            Ok(Object::Array(items)) => {
-                if slot_index < items.len() {
-                    items.remove(slot_index);
-                }
-                items.is_empty()
-            }
-            _ => false,
-        };
-        if is_now_empty {
-            page_dict.remove(b"Annots");
-        }
+    let page_dict = document
+        .get_dictionary_mut(page_id)
+        .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
+    if items.is_empty() {
+        page_dict.remove(b"Annots");
+    } else {
+        page_dict.set("Annots", Object::Array(items));
     }
+    Ok(())
 }

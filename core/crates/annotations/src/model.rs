@@ -18,8 +18,12 @@ pub enum AnnotationError {
     NotFound(String),
     #[error("annotation with /NM '{0}' already exists")]
     DuplicateId(String),
+    #[error("annotation /NM '{0}' is ambiguous across pages; specify the page index")]
+    AmbiguousId(String),
     #[error("annotation /NM must not be empty")]
     EmptyId,
+    #[error("save conflict: target file was modified externally since it was opened")]
+    Conflict,
     #[error("annotation subtype '{0}' is not supported for creation or update")]
     UnsupportedKind(String),
     #[error("invalid annotation geometry: {0}")]
@@ -187,6 +191,22 @@ impl QuadPoints {
                 Point::new(values[6], values[7]),
             ],
         })
+    }
+
+    /// Normalize either Z-order (`[TL, TR, BL, BR]`) or ISO 32000-1 CCW order
+    /// (`[BL, BR, TR, TL]`) into canonical Z-order (`[TL, TR, BL, BR]`).
+    pub fn normalized_z_order(self) -> Self {
+        let [p0, p1, p2, p3] = self.points;
+        let v01_x = f64::from(p1.x) - f64::from(p0.x);
+        let v01_y = f64::from(p1.y) - f64::from(p0.y);
+        let v23_x = f64::from(p3.x) - f64::from(p2.x);
+        let v23_y = f64::from(p3.y) - f64::from(p2.y);
+        let dot = v01_x * v23_x + v01_y * v23_y;
+        if dot < 0.0 {
+            Self::new([p3, p2, p0, p1])
+        } else {
+            self
+        }
     }
 
     pub fn bounding_rect(self) -> Rect {
@@ -424,14 +444,12 @@ pub struct Annotation {
     pub kind: AnnotationKind,
 }
 
+const MAX_PRACTICAL_COORD: f32 = 1_000_000.0;
+
 impl Annotation {
     /// Validate common and subtype-specific fields before writing to PDF.
     pub fn validate(&self) -> Result<(), AnnotationError> {
-        if !self.rect.is_finite() {
-            return Err(AnnotationError::InvalidGeometry(
-                "rect contains non-finite coordinates".to_owned(),
-            ));
-        }
+        validate_rect(self.rect)?;
         if let Some(color) = self.color {
             if !color.is_valid() {
                 return Err(AnnotationError::InvalidProperty(
@@ -454,10 +472,10 @@ impl Annotation {
                         "text markup annotation requires at least one QuadPoints entry".to_owned(),
                     ));
                 }
-                if quad_points.iter().any(|q| !q.is_finite()) {
-                    return Err(AnnotationError::InvalidGeometry(
-                        "QuadPoints contains non-finite coordinates".to_owned(),
-                    ));
+                for quad in quad_points {
+                    for &pt in &quad.points {
+                        validate_point(pt, "QuadPoints")?;
+                    }
                 }
             }
             AnnotationKind::Ink {
@@ -469,14 +487,8 @@ impl Annotation {
                         "Ink annotation requires at least one non-empty stroke".to_owned(),
                     ));
                 }
-                if strokes
-                    .iter()
-                    .flat_map(|stroke| stroke.iter())
-                    .any(|pt| !pt.is_finite())
-                {
-                    return Err(AnnotationError::InvalidGeometry(
-                        "Ink stroke contains non-finite coordinates".to_owned(),
-                    ));
+                for pt in strokes.iter().flat_map(|stroke| stroke.iter()) {
+                    validate_point(*pt, "Ink stroke")?;
                 }
                 validate_border_width(*border_width)?;
             }
@@ -488,9 +500,9 @@ impl Annotation {
                 border_width,
                 ..
             } => {
-                if !font_size.is_finite() || *font_size <= 0.0 {
+                if !font_size.is_finite() || *font_size <= 0.0 || *font_size > MAX_PRACTICAL_COORD {
                     return Err(AnnotationError::InvalidProperty(
-                        "FreeText font_size must be finite and positive".to_owned(),
+                        "FreeText font_size must be finite, positive, and within range".to_owned(),
                     ));
                 }
                 if !text_color.is_valid() {
@@ -534,11 +546,8 @@ impl Annotation {
                 interior_color,
                 ..
             } => {
-                if !start.is_finite() || !end.is_finite() {
-                    return Err(AnnotationError::InvalidGeometry(
-                        "Line endpoints must be finite".to_owned(),
-                    ));
-                }
+                validate_point(*start, "Line endpoint")?;
+                validate_point(*end, "Line endpoint")?;
                 validate_border_width(*border_width)?;
                 if let Some(ic) = interior_color {
                     if !ic.is_valid() {
@@ -594,10 +603,41 @@ impl Annotation {
     }
 }
 
+fn validate_point(pt: Point, context: &str) -> Result<(), AnnotationError> {
+    if !pt.is_finite() || pt.x.abs() > MAX_PRACTICAL_COORD || pt.y.abs() > MAX_PRACTICAL_COORD {
+        return Err(AnnotationError::InvalidGeometry(format!(
+            "{context} coordinates must be finite and within practical range"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_rect(rect: Rect) -> Result<(), AnnotationError> {
+    if !rect.is_finite()
+        || rect.x1.abs() > MAX_PRACTICAL_COORD
+        || rect.y1.abs() > MAX_PRACTICAL_COORD
+        || rect.x2.abs() > MAX_PRACTICAL_COORD
+        || rect.y2.abs() > MAX_PRACTICAL_COORD
+    {
+        return Err(AnnotationError::InvalidGeometry(
+            "rect coordinates must be finite and within practical range".to_owned(),
+        ));
+    }
+    let normalized = rect.normalized();
+    let w = normalized.width();
+    let h = normalized.height();
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Err(AnnotationError::InvalidGeometry(
+            "rect must not be degenerate (zero width or height)".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_border_width(width: f32) -> Result<(), AnnotationError> {
-    if !width.is_finite() || width < 0.0 {
+    if !width.is_finite() || !(0.0..=MAX_PRACTICAL_COORD).contains(&width) {
         return Err(AnnotationError::InvalidProperty(
-            "border_width must be finite and non-negative".to_owned(),
+            "border_width must be finite, non-negative, and within practical range".to_owned(),
         ));
     }
     Ok(())
