@@ -10,11 +10,10 @@
 ## ブランチ
 | ブランチ | 内容 | 状態 |
 |---|---|---|
-| `develop` | 統合先 | 閲覧ツール・ライセンスまで統合済み（CI 全ジョブ緑） |
-| `feat/workspace-restore` | ワークスペースの保存と次回起動時の復元（Codex） | 実装中 |
+| `develop` | 統合先 | 閲覧ツール・ライセンス・ワークスペース復元まで統合済み（CI 全ジョブ緑） |
 | `main` | 検証済み統合 | Initial commit のまま（M1 完了時に develop をマージ予定） |
 
-worktree: `../pdf-no-app-wsrestore`（feat/workspace-restore）。p01/p02/p03/history/files/histui/viewer は統合済みで削除可。
+worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで削除可。
 
 ## 完了
 - [x] リポジトリ・ドキュメント一式・ADR 0001〜0007
@@ -32,6 +31,7 @@ worktree: `../pdf-no-app-wsrestore`（feat/workspace-restore）。p01/p02/p03/hi
 - [x] **ライセンス: Apache-2.0 採用**（オーナー決定、ADR-0008）。LICENSE・NOTICE・TRADEMARKS.md、サードパーティ一覧の自動生成（`tool/gen_third_party_licenses.py`、CI で最新性検査）、アプリ内「ライセンス」画面。独自ライセンス案・CLA は不採用として記録
 
 - [x] **M1 閲覧ツール**（ページジャンプ・テキスト検索・目次/PDF内リンク・サムネイル・テキスト選択コピー・全画面・テーマ システム/ライト/ダーク・ページ色反転）、閲覧位置の2秒デバウンス保存、**P04 非表示タブの休眠**。CI（widget/エミュレータ/シミュレータ統合テスト）緑
+- [x] **ワークスペースの保存・復元**（タブ・分割・フローティング・ページ/倍率・フォーカス。workspace.json に原子的保存、開けない文書は除外して通知、ホームに「続きから」、設定で自動復元。復元文書の履歴記録は実際に開いた時点）。CI 緑
 
 ## 未検証（完了扱いにしない）
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）
@@ -40,7 +40,6 @@ worktree: `../pdf-no-app-wsrestore`（feat/workspace-restore）。p01/p02/p03/hi
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-1. `feat/workspace-restore`（Codex）のレビュー → CI → develop へ統合
 2. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
 4. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
 6. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
