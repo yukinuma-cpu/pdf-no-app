@@ -958,6 +958,7 @@ mod tests {
     fn bookmarks_follow_explicit_document_deletion() -> Result<(), HistoryError> {
         let mut store = HistoryStore::open_in_memory()?;
         store.record_open("a", "A", None, 10, 0)?;
+        store.record_open("b", "B", None, DAY_MS, 0)?;
         store.add_bookmark("a", 12, "a", 10)?;
         store.add_bookmark("b", 2, "b", 20)?;
         store.set_retention_days(Some(1))?;
@@ -966,6 +967,11 @@ mod tests {
         store.delete_document_history("a")?;
         assert!(store.list_bookmarks(Some("a"))?.is_empty());
         assert_eq!(store.list_bookmarks(None)?.len(), 1);
+        store.delete_document_history("b")?;
+        assert!(store.list_bookmarks(None)?.is_empty());
+        assert!(store.timeline(None, 10)?.is_empty());
+
+        store.add_bookmark("c", 8, "c", 30)?;
         store.clear_all()?;
         assert!(store.list_bookmarks(None)?.is_empty());
         assert_eq!(store.retention_days()?, Some(1));
