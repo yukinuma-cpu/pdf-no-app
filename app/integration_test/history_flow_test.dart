@@ -8,13 +8,12 @@ import 'package:pdf_no_app/history/history_page.dart';
 import 'package:pdf_no_app/history/history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
-import 'package:pdf_no_app/src/rust/frb_generated.dart';
 
 import 'acceptance_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(RustLib.init);
+  setUpAll(initRust);
 
   testWidgets('SQLite history renders in the timeline and calendar', (
     tester,
