@@ -1,8 +1,7 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,11 +16,13 @@ import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/workspace/workspace_store.dart';
 import 'package:pdfrx/pdfrx.dart';
 
-List<int> _samplePdf() {
+import 'acceptance_support.dart';
+
+List<int> _samplePdf({bool withOutline = false}) {
   const pageCount = 3;
   final kids = [for (var i = 0; i < pageCount; i++) '${4 + i * 2} 0 R'];
   final objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Catalog /Pages 2 0 R ${withOutline ? '/Outlines 10 0 R' : ''} >>',
     '<< /Type /Pages /Kids [${kids.join(' ')}] /Count $pageCount >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
@@ -33,6 +34,12 @@ List<int> _samplePdf() {
       '/Resources << /Font << /F1 3 0 R >> >> /Contents $streamId 0 R >>',
     );
     objects.add('<< /Length ${text.length} >>\nstream\n${text}endstream');
+  }
+  if (withOutline) {
+    objects.addAll([
+      '<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 1 >>',
+      '<< /Title (Go to page 3) /Parent 10 0 R /Dest [8 0 R /Fit] >>',
+    ]);
   }
   final pdf = StringBuffer('%PDF-1.4\n');
   final offsets = <int>[];
@@ -63,112 +70,26 @@ class _LocalFileSelection extends FileAccess {
   ];
 }
 
-const _stepTimeout = Duration(seconds: 10);
-
-void _logTimeout(String step) {
-  final labels = find
-      .byType(Text)
-      .evaluate()
-      .map((element) => (element.widget as Text).data)
-      .whereType<String>();
-  final pages = labels.where(RegExp(r'^\d+ / \d+$').hasMatch).toList();
-  final snackBars = find
-      .descendant(of: find.byType(SnackBar), matching: find.byType(Text))
-      .evaluate()
-      .map((element) => (element.widget as Text).data)
-      .toList();
-  final viewers = find.byType(PdfViewer).evaluate().map((element) {
-    final controller = (element.widget as PdfViewer).controller;
-    return controller != null && controller.isReady
-        ? '${controller.pageNumber} / ${controller.pageCount}, zoom=${controller.currentZoom}'
-        : 'loading';
-  }).toList();
-  final tabs = find.byType(InputChip).evaluate().map((element) {
-    final chip = element.widget as InputChip;
-    return '${(chip.label as Text).data} (selected=${chip.selected})';
-  }).toList();
-  debugPrint(
-    'Viewer timeout ($step): page labels=$pages, controllers=$viewers, '
-    'tabs=$tabs, SnackBars=$snackBars, labels=${labels.toList()}',
-  );
-}
-
-Future<T> _bounded<T>(Future<T> future, String step) => future.timeout(
-  _stepTimeout,
-  onTimeout: () {
-    _logTimeout(step);
-    throw TimeoutException(step, _stepTimeout);
-  },
-);
-
-Future<bool> _pumpUntil(
-  WidgetTester tester,
-  String step,
-  FutureOr<bool> Function() done, {
-  Duration timeout = const Duration(seconds: 30),
-}) async {
-  final elapsed = Stopwatch()..start();
-  do {
-    final remaining = timeout - elapsed.elapsed;
-    if (remaining <= Duration.zero) break;
-    try {
-      await tester.pump(const Duration(milliseconds: 100)).timeout(remaining);
-      final remainingAfterPump = timeout - elapsed.elapsed;
-      if (remainingAfterPump <= Duration.zero) break;
-      if (await Future.sync(done).timeout(remainingAfterPump)) return true;
-    } on TimeoutException {
-      break;
-    }
-  } while (elapsed.elapsed < timeout);
-  _logTimeout(step);
-  return false;
-}
-
-Future<void> _waitFor(WidgetTester tester, Finder finder) async {
-  await _pumpUntil(
-    tester,
-    finder.describeMatch(Plurality.one),
-    () => finder.evaluate().isNotEmpty,
-  );
-  expect(finder, findsOneWidget);
-}
-
-Future<void> _tap(WidgetTester tester, Finder target) =>
-    _bounded(tester.tap(target), 'tap ${target.describeMatch(Plurality.one)}');
-
-Future<void> _settle(WidgetTester tester) async {
-  expect(
-    await _pumpUntil(
-      tester,
-      'scheduled frames to settle',
-      () => !tester.binding.hasScheduledFrame,
-      timeout: _stepTimeout,
-    ),
-    isTrue,
-    reason: 'Scheduled frames did not settle within $_stepTimeout',
-  );
-}
-
 void main() {
-  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => _bounded(RustLib.init(), 'Rust initialization'));
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => bounded(RustLib.init(), 'Rust initialization'));
 
   testWidgets('restores the saved tabs and page after rebuilding the app', (
     tester,
   ) async {
-    final directory = await _bounded(
+    final directory = await bounded(
       Directory.systemTemp.createTemp('workspace-restore'),
       'create fixture directory',
     );
     addTearDown(
-      () => _bounded(directory.delete(recursive: true), 'delete fixtures'),
+      () => bounded(directory.delete(recursive: true), 'delete fixtures'),
     );
     final bytes = Uint8List.fromList(_samplePdf());
     final access = FakeFileAccess();
     final selections = <PickedDocument>[];
     for (final name in ['first.pdf', 'second.pdf']) {
       final file = File('${directory.path}/$name');
-      await _bounded(file.writeAsBytes(bytes), 'write $name');
+      await bounded(file.writeAsBytes(bytes), 'write $name');
       access.files[file.path] = bytes;
       selections.add(
         PickedDocument(documentKey: file.uri.toString(), displayName: name),
@@ -185,34 +106,34 @@ void main() {
         workspaceStore: store(),
       ),
     );
-    await _bounded(tester.pumpWidget(app()), 'mount app');
+    await bounded(tester.pumpWidget(app()), 'mount app');
     expect(
-      await _pumpUntil(tester, 'startup completes', () {
+      await pumpUntil(tester, 'startup completes', () {
         final button = find.byKey(const Key('open-files'));
         return button.evaluate().isNotEmpty &&
             tester.widget<FilledButton>(button).onPressed != null;
       }),
       isTrue,
     );
-    await _tap(tester, find.byKey(const Key('open-files')));
-    await _waitFor(tester, find.text('1 / 3'));
-    await _settle(tester);
-    await _tap(tester, find.byTooltip('サムネイル'));
-    await _waitFor(tester, find.byKey(const Key('reader-thumbnails')));
-    await _settle(tester);
-    await _tap(tester, find.text('3'));
-    await _waitFor(tester, find.text('3 / 3'));
+    await tap(tester, find.byKey(const Key('open-files')));
+    await waitFor(tester, find.text('1 / 3'));
+    await settle(tester);
+    await tap(tester, find.byTooltip('サムネイル'));
+    await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
+    await settle(tester);
+    await tap(tester, find.text('3'));
+    await waitFor(tester, find.text('3 / 3'));
     expect(
-      await _pumpUntil(tester, 'two tabs and page 3 saved', () async {
+      await pumpUntil(tester, 'two tabs and page 3 saved', () async {
         final snapshot = await store().load();
         final views = snapshot?.workspace.allViews.toList();
         return views?.length == 2 && views!.last.page == 2;
       }),
       isTrue,
     );
-    await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
+    await bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
     expect(
-      await _pumpUntil(
+      await pumpUntil(
         tester,
         'release old handles',
         () => access.openHandles.isEmpty,
@@ -220,20 +141,20 @@ void main() {
       isTrue,
     );
 
-    await _bounded(tester.pumpWidget(app()), 'rebuild app');
+    await bounded(tester.pumpWidget(app()), 'rebuild app');
     final resume = find.text('続きから（2 タブ）');
-    await _waitFor(tester, resume);
-    await _tap(tester, resume);
-    await _waitFor(tester, find.text('3 / 3'));
+    await waitFor(tester, resume);
+    await tap(tester, resume);
+    await waitFor(tester, find.text('3 / 3'));
     expect(find.byType(InputChip), findsNWidgets(2));
-    await _tap(tester, find.text('first.pdf'));
-    await _waitFor(tester, find.text('1 / 3'));
-    await _bounded(
+    await tap(tester, find.text('first.pdf'));
+    await waitFor(tester, find.text('1 / 3'));
+    await bounded(
       tester.pumpWidget(const SizedBox.shrink()),
       'unmount restored app',
     );
     expect(
-      await _pumpUntil(
+      await pumpUntil(
         tester,
         'release restored handles',
         () => access.openHandles.isEmpty,
@@ -245,21 +166,21 @@ void main() {
   testWidgets('workspace renders, searches and navigates a real PDF', (
     tester,
   ) async {
-    final directory = await _bounded(
+    final directory = await bounded(
       Directory.systemTemp.createTemp('viewer-flow'),
       'create fixture directory',
     );
     addTearDown(
-      () => _bounded(
+      () => bounded(
         directory.delete(recursive: true),
         'delete fixture directory',
       ),
     );
     final file = File('${directory.path}/view.pdf');
     final other = File('${directory.path}/other.pdf');
-    final bytes = _samplePdf();
-    await _bounded(file.writeAsBytes(bytes), 'write view.pdf');
-    await _bounded(other.writeAsBytes(bytes), 'write other.pdf');
+    final bytes = _samplePdf(withOutline: true);
+    await bounded(file.writeAsBytes(bytes), 'write view.pdf');
+    await bounded(other.writeAsBytes(bytes), 'write other.pdf');
     final key = file.uri.toString();
     final access = FakeFileAccess()
       ..files[file.path] = Uint8List.fromList(bytes)
@@ -273,11 +194,11 @@ void main() {
       ];
     final settings = JsonSettingsStore(File('${directory.path}/layout.json'));
     const history = RustHistoryRepository();
-    await _bounded(
+    await bounded(
       history.open('${directory.path}/history.sqlite3'),
       'open history database',
     );
-    await _bounded(
+    await bounded(
       tester.pumpWidget(
         PdfNoApp(
           services: AppServices(
@@ -289,46 +210,47 @@ void main() {
       ),
       'mount app',
     );
-    await _tap(tester, find.byKey(const Key('open-files')));
-    await _waitFor(tester, find.text('1 / 3'));
-    await _settle(tester);
+    await tap(tester, find.byKey(const Key('open-files')));
+    await waitFor(tester, find.text('1 / 3'));
+    await settle(tester);
 
-    var screenshotReady = !Platform.isAndroid;
-    if (Platform.isAndroid) {
-      try {
-        await _bounded(
-          binding.convertFlutterSurfaceToImage(),
-          'convert screenshot surface',
-        );
-        await _settle(tester);
-        screenshotReady = true;
-      } catch (error) {
-        debugPrint('スクリーンショットの初期化: $error');
-      }
+    expect(find.widgetWithText(InputChip, 'other.pdf'), findsOneWidget);
+    expect(find.widgetWithText(InputChip, 'view.pdf'), findsOneWidget);
+    final screenshot = await screenshots(tester);
+    final viewer = tester.widget<PdfViewer>(find.byType(PdfViewer));
+    final page = viewer.controller!.document.pages.first;
+    final bitmap = await bounded(
+      page.render(backgroundColor: 0xffffffff),
+      'render fixture page with PDFium',
+    );
+    if (bitmap == null) fail('PDFium did not render the fixture page');
+    try {
+      final pixels = bitmap.pixels;
+      expect(pixels.length, bitmap.width * bitmap.height * 4);
+      final blue = Iterable<int>.generate(
+        pixels.length ~/ 4,
+        (index) => pixels[index * 4],
+      );
+      expect(blue.any((channel) => channel < 128), isTrue);
+    } finally {
+      bitmap.dispose();
     }
-    Future<void> screenshot(String name) async {
-      if (!screenshotReady) return;
-      try {
-        await _bounded(binding.takeScreenshot(name), 'take screenshot $name');
-      } catch (error) {
-        debugPrint('スクリーンショット $name: $error');
-      }
-    }
+    await screenshot('viewer');
 
-    await _tap(tester, find.byTooltip('テキスト検索'));
-    await _settle(tester);
-    await _bounded(
+    await tap(tester, find.byTooltip('テキスト検索'));
+    await settle(tester);
+    await bounded(
       tester.enterText(find.byType(TextField), 'page 2'),
       'enter search query',
     );
-    await _waitFor(tester, find.text('2 / 3'));
-    await _waitFor(tester, find.text('1 / 1 件'));
+    await waitFor(tester, find.text('2 / 3'));
+    await waitFor(tester, find.text('1 / 1 件'));
     await screenshot('viewer-search');
-    await _tap(tester, find.byTooltip('検索を閉じる'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('検索を閉じる'));
+    await settle(tester);
 
     ReadingPosition? position;
-    final saved = await _pumpUntil(tester, 'history page 1', () async {
+    final saved = await pumpUntil(tester, 'history page 1', () async {
       position = await history.readingPosition(docKey: key);
       return position?.page == 1;
     }, timeout: const Duration(seconds: 8));
@@ -339,31 +261,48 @@ void main() {
     }
     expect(position?.page, 1);
     expect(find.text('2 / 3'), findsOneWidget);
-    final opens = await _bounded(
+    final opens = await bounded(
       history.timeline(limit: 5),
       'read history timeline',
     );
     expect(opens.where((entry) => entry.docKey == key), hasLength(1));
 
-    await _tap(tester, find.byTooltip('目次'));
-    await _settle(tester);
-    await _waitFor(tester, find.text('目次はありません'));
-    await _bounded(tester.binding.handlePopRoute(), 'dismiss route');
-    await _settle(tester);
-
-    await _tap(tester, find.byTooltip('サムネイル'));
-    await _waitFor(tester, find.byKey(const Key('reader-thumbnails')));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('目次'));
+    await settle(tester);
+    await waitFor(tester, find.text('Go to page 3').hitTestable());
+    await screenshot('viewer-outline');
+    await tap(tester, find.text('Go to page 3'));
+    await waitFor(tester, find.text('3 / 3'));
+    await tap(tester, find.byTooltip('サムネイル'));
+    await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
+    await settle(tester);
     expect(find.byType(PdfPageView), findsWidgets);
     await screenshot('viewer-thumbnails');
-    await _tap(tester, find.text('3'));
-    await _waitFor(tester, find.text('3 / 3'));
-    await _settle(tester);
+    await tap(tester, find.text('2'));
+    await waitFor(tester, find.text('2 / 3'));
+    await settle(tester);
 
     PdfViewerController activeController() =>
         tester.widget<PdfViewer>(find.byType(PdfViewer)).controller!;
     final firstController = activeController();
-    await _bounded(
+    final selection = firstController.textSelectionDelegate;
+    await bounded(selection.selectAllText(), 'select PDF text');
+    expect(
+      await bounded(selection.copyTextSelection(), 'copy PDF text'),
+      isTrue,
+    );
+    final clipboard = await bounded(
+      Clipboard.getData(Clipboard.kTextPlain),
+      'read copied text',
+    );
+    expect(clipboard?.text, contains('Hello page 2'));
+    await bounded(selection.clearTextSelection(), 'clear selection');
+    await bounded(
+      firstController.goToPage(pageNumber: 3, duration: Duration.zero),
+      'return to page 3',
+    );
+    await waitFor(tester, find.text('3 / 3'));
+    await bounded(
       firstController.setZoom(
         firstController.centerPosition,
         firstController.currentZoom * 1.5,
@@ -371,36 +310,36 @@ void main() {
       ),
       'set viewer zoom',
     );
-    await _settle(tester);
+    await settle(tester);
     final savedZoom = firstController.currentZoom;
 
-    await _tap(tester, find.text('other.pdf'));
-    await _waitFor(tester, find.text('1 / 3'));
+    await tap(tester, find.text('other.pdf'));
+    await waitFor(tester, find.text('1 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(access.openHandles.values, containsAll([other.path, file.path]));
-    await _tap(tester, find.text('view.pdf'));
-    await _waitFor(tester, find.text('3 / 3'));
+    await tap(tester, find.text('view.pdf'));
+    await waitFor(tester, find.text('3 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(activeController(), isNot(same(firstController)));
     expect(activeController().currentZoom, closeTo(savedZoom, 0.01));
 
-    await _tap(tester, find.byTooltip('ワークスペースの表示と操作'));
-    await _settle(tester);
-    await _tap(tester, find.text('表示設定'));
-    await _settle(tester);
-    await _tap(tester, find.text('システム'));
-    await _settle(tester);
-    await _tap(tester, find.text('ダーク').last);
-    await _settle(tester);
-    await _tap(tester, find.text('ページ色を反転'));
-    await _settle(tester);
-    await _bounded(tester.binding.handlePopRoute(), 'dismiss route');
-    await _settle(tester);
+    await tap(tester, find.byTooltip('ワークスペースの表示と操作'));
+    await settle(tester);
+    await tap(tester, find.text('表示設定'));
+    await settle(tester);
+    await tap(tester, find.text('システム'));
+    await settle(tester);
+    await tap(tester, find.text('ダーク').last);
+    await settle(tester);
+    await tap(tester, find.text('ページ色を反転'));
+    await settle(tester);
+    await bounded(tester.binding.handlePopRoute(), 'dismiss route');
+    await settle(tester);
     expect(
       Theme.of(tester.element(find.byType(PdfViewer))).brightness,
       Brightness.dark,
     );
-    final display = await _bounded(
+    final display = await bounded(
       settings.loadDisplaySettings(),
       'read display settings',
     );
@@ -408,55 +347,192 @@ void main() {
     expect(display.invertPages, isTrue);
     await screenshot('viewer-dark');
 
-    await _tap(tester, find.byTooltip('全画面'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('全画面'));
+    await settle(tester);
     expect(find.byType(AppBar), findsNothing);
-    await _tap(tester, find.byTooltip('全画面を終了'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('全画面を終了'));
+    await settle(tester);
     expect(find.byType(AppBar), findsOneWidget);
     final tab = find.ancestor(
       of: find.text('view.pdf'),
       matching: find.byType(InputChip),
     );
-    await _tap(
+    await tap(
       tester,
       find.descendant(of: tab, matching: find.byTooltip('タブを閉じる')),
     );
-    await _pumpUntil(
+    await pumpUntil(
       tester,
       'release view.pdf',
       () => !access.openHandles.containsValue(file.path),
       timeout: const Duration(seconds: 8),
     );
     expect(access.openHandles.containsValue(file.path), isFalse);
-    final closedPosition = await _bounded(
+    final closedPosition = await bounded(
       history.readingPosition(docKey: key),
       'read position after close',
     );
     expect(closedPosition?.page, 2);
-    await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
-    await _settle(tester);
+    await bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
+    await settle(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  for (final (axis, label) in [
+    ('horizontal', '左右に分割'),
+    ('vertical', '上下に分割'),
+  ]) {
+    testWidgets('same PDF shows independent pages in a $axis split', (
+      tester,
+    ) async {
+      final directory = await bounded(
+        Directory.systemTemp.createTemp('split-view'),
+        'create split fixtures',
+      );
+      addTearDown(
+        () =>
+            bounded(directory.delete(recursive: true), 'delete split fixtures'),
+      );
+      final file = File('${directory.path}/split.pdf');
+      final bytes = Uint8List.fromList(_samplePdf());
+      await bounded(file.writeAsBytes(bytes), 'write split fixture');
+      final access = FakeFileAccess()
+        ..files[file.path] = bytes
+        ..nextSelection = [
+          PickedDocument(
+            documentKey: file.uri.toString(),
+            displayName: 'split.pdf',
+          ),
+        ];
+      await bounded(
+        tester.pumpWidget(
+          PdfNoApp(
+            services: AppServices(
+              history: InMemoryHistoryRepository(),
+              fileAccess: access,
+              settings: InMemorySettingsStore(),
+            ),
+          ),
+        ),
+        'mount split app',
+      );
+      final open = find.byKey(const Key('open-files')).hitTestable();
+      expect(
+        await pumpUntil(
+          tester,
+          'open button enabled',
+          () =>
+              open.evaluate().isNotEmpty &&
+              tester.widget<FilledButton>(open).onPressed != null,
+        ),
+        isTrue,
+      );
+      await tap(tester, open);
+      await waitFor(tester, find.text('1 / 3'));
+      final screenshot = await screenshots(tester);
+
+      Future<void> workspaceAction(String action) async {
+        await tap(tester, find.byTooltip('ワークスペースの表示と操作'));
+        final item = find.text(action).hitTestable();
+        await waitFor(tester, item);
+        await tap(tester, item);
+        await settle(tester);
+      }
+
+      final viewers = find.byType(PdfViewer);
+      List<PdfViewerController> controllers() => [
+        for (final viewer in tester.widgetList<PdfViewer>(viewers))
+          if (viewer.controller case final controller? when controller.isReady)
+            controller,
+      ];
+      Future<void> waitForViewers(int count) async {
+        expect(
+          await pumpUntil(
+            tester,
+            '$count ready PDF viewers',
+            () =>
+                viewers.evaluate().length == count &&
+                controllers().length == count &&
+                controllers().every((controller) => controller.pageCount == 3),
+          ),
+          isTrue,
+        );
+      }
+
+      await workspaceAction(label);
+      await waitForViewers(2);
+      final first = tester.getRect(viewers.at(0));
+      final second = tester.getRect(viewers.at(1));
+      expect(first.overlaps(second), isFalse);
+      expect(
+        axis == 'horizontal'
+            ? second.left > first.right
+            : second.top > first.bottom,
+        isTrue,
+      );
+      final [original, duplicate] = controllers();
+      await bounded(
+        duplicate.goToPage(pageNumber: 3, duration: Duration.zero),
+        'navigate only the second pane',
+      );
+      expect(
+        await pumpUntil(
+          tester,
+          'first pane at page 1 and second at page 3',
+          () => original.pageNumber == 1 && duplicate.pageNumber == 3,
+        ),
+        isTrue,
+      );
+      expect(access.openHandles.values, [file.path]);
+      await screenshot('workspace-split-$axis');
+
+      if (axis == 'horizontal') {
+        await workspaceAction('フローティングで開く');
+        await waitForViewers(3);
+        final minimize = find.byIcon(Icons.minimize).hitTestable();
+        await waitFor(tester, minimize);
+        await screenshot('workspace-floating');
+        await tap(tester, minimize);
+        await waitForViewers(2);
+        await workspaceAction('フローティングを復元: split.pdf');
+        await waitForViewers(3);
+        expect(original.pageNumber, 1);
+        expect(duplicate.pageNumber, 3);
+      }
+
+      await bounded(
+        tester.pumpWidget(const SizedBox.shrink()),
+        'unmount split app',
+      );
+      expect(
+        await pumpUntil(
+          tester,
+          'release split document handles',
+          () => access.openHandles.isEmpty,
+        ),
+        isTrue,
+      );
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
 
   testWidgets(
     'organizer saves and reloads a rotated, reordered PDF',
     (tester) async {
-      final directory = await _bounded(
+      final directory = await bounded(
         Directory.systemTemp.createTemp('page-organizer-test'),
         'create fixture directory',
       );
       addTearDown(
-        () => _bounded(directory.delete(recursive: true), 'delete fixture'),
+        () => bounded(directory.delete(recursive: true), 'delete fixture'),
       );
       final file = File('${directory.path}/organize.pdf');
-      await _bounded(file.writeAsBytes(_samplePdf()), 'write three-page PDF');
+      await bounded(file.writeAsBytes(_samplePdf()), 'write three-page PDF');
       final access = _LocalFileSelection(
         PickedDocument(
           documentKey: file.uri.toString(),
           displayName: 'organize.pdf',
         ),
       );
-      await _bounded(
+      await bounded(
         tester.pumpWidget(
           PdfNoApp(
             services: AppServices(
@@ -470,8 +546,8 @@ void main() {
       );
 
       final open = find.byKey(const Key('open-files'));
-      await _waitFor(tester, open);
-      await _tap(tester, open);
+      await waitFor(tester, open);
+      await tap(tester, open);
 
       PdfViewerController? readyViewer() {
         final target = find.byType(PdfViewer);
@@ -481,7 +557,7 @@ void main() {
       }
 
       expect(
-        await _pumpUntil(
+        await pumpUntil(
           tester,
           'three-page viewer',
           () => readyViewer()?.pageCount == 3,
@@ -489,65 +565,65 @@ void main() {
         isTrue,
       );
       final before = readyViewer()!;
-      await _bounded(
+      await bounded(
         before.goToPage(pageNumber: 3, duration: Duration.zero),
         'navigate to page 3',
       );
       expect(
-        await _pumpUntil(
+        await pumpUntil(
           tester,
           'viewing original page 3',
           () => before.pageNumber == 3,
         ),
         isTrue,
       );
-      await _tap(tester, find.byTooltip('文書の操作'));
-      await _waitFor(tester, find.text('ページを整理'));
-      await _tap(tester, find.text('ページを整理'));
+      await tap(tester, find.byTooltip('文書の操作'));
+      await waitFor(tester, find.text('ページを整理'));
+      await tap(tester, find.text('ページを整理'));
 
       Finder page(int id) => find.byKey(ValueKey('organizer-page-$id'));
-      await _waitFor(tester, page(1).hitTestable());
-      await _tap(tester, page(1));
-      await _waitFor(tester, find.text('3 ページ · 1 選択'));
-      await _tap(tester, find.byTooltip('削除'));
+      await waitFor(tester, page(1).hitTestable());
+      await tap(tester, page(1));
+      await waitFor(tester, find.text('3 ページ · 1 選択'));
+      await tap(tester, find.byTooltip('削除'));
       final confirmDelete = find.widgetWithText(FilledButton, '削除');
-      await _waitFor(tester, confirmDelete.hitTestable());
-      await _tap(tester, confirmDelete);
-      await _waitFor(tester, find.text('2 ページ · 0 選択'));
+      await waitFor(tester, confirmDelete.hitTestable());
+      await tap(tester, confirmDelete);
+      await waitFor(tester, find.text('2 ページ · 0 選択'));
 
-      await _tap(tester, page(2));
-      await _waitFor(tester, find.text('2 ページ · 1 選択'));
-      await _tap(tester, find.byTooltip('右に回転'));
-      await _bounded(tester.pump(), 'apply page rotation');
+      await tap(tester, page(2));
+      await waitFor(tester, find.text('2 ページ · 1 選択'));
+      await tap(tester, find.byTooltip('右に回転'));
+      await bounded(tester.pump(), 'apply page rotation');
       final handle = find.byKey(const ValueKey('organizer-drag-2'));
       final delta =
           tester.getCenter(page(0)).dy - tester.getCenter(handle).dy + 8;
-      final gesture = await _bounded(
+      final gesture = await bounded(
         tester.startGesture(tester.getCenter(handle)),
         'start drag',
       );
-      await _bounded(gesture.moveBy(const Offset(0, -24)), 'activate drag');
-      await _bounded(tester.pump(), 'draw drag proxy');
-      await _bounded(
+      await bounded(gesture.moveBy(const Offset(0, -24)), 'activate drag');
+      await bounded(tester.pump(), 'draw drag proxy');
+      await bounded(
         gesture.moveBy(Offset(0, delta + 24)),
         'move page 3 above page 1',
       );
-      await _bounded(
+      await bounded(
         tester.pump(const Duration(milliseconds: 300)),
         'draw reordered list',
       );
-      await _bounded(gesture.up(), 'drop page');
-      await _waitFor(tester, find.text('1 ページ\n元のページ 3'));
+      await bounded(gesture.up(), 'drop page');
+      await waitFor(tester, find.text('1 ページ\n元のページ 3'));
 
-      await _tap(tester, find.byTooltip('保存'));
-      await _waitFor(tester, find.text('上書き保存'));
-      await _tap(tester, find.text('上書き保存'));
+      await tap(tester, find.byTooltip('保存'));
+      await waitFor(tester, find.text('上書き保存'));
+      await tap(tester, find.text('上書き保存'));
       final confirmSave = find.widgetWithText(FilledButton, '上書き');
-      await _waitFor(tester, confirmSave.hitTestable());
-      await _tap(tester, confirmSave);
+      await waitFor(tester, confirmSave.hitTestable());
+      await tap(tester, confirmSave);
 
       expect(
-        await _pumpUntil(tester, 'reloaded viewer at the moved page', () {
+        await pumpUntil(tester, 'reloaded viewer at the moved page', () {
           final viewer = readyViewer();
           return viewer != null &&
               viewer != before &&
@@ -562,21 +638,18 @@ void main() {
       expect(pages[0].rotation, PdfPageRotation.clockwise90);
       expect(pages[1].rotation, PdfPageRotation.none);
       expect(
-        (await _bounded(
-          pages[0].loadText(),
-          'read saved first page',
-        ))?.fullText,
+        (await bounded(pages[0].loadText(), 'read saved first page'))?.fullText,
         contains('Hello page 3'),
       );
       expect(
-        (await _bounded(
+        (await bounded(
           pages[1].loadText(),
           'read saved second page',
         ))?.fullText,
         contains('Hello page 1'),
       );
-      await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
-      await _settle(tester);
+      await bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
+      await settle(tester);
     },
     skip: !Platform.isAndroid && !Platform.isIOS,
     timeout: const Timeout(Duration(minutes: 3)),
