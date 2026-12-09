@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:pdf_no_app/src/rust/frb_generated.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -77,6 +78,36 @@ Future<void> waitFor(WidgetTester tester, Finder finder) async {
     () => finder.evaluate().isNotEmpty,
   );
   expect(finder, findsOneWidget);
+}
+
+/// Rust の初期化は 1 プロセスで 1 回だけ（all_test.dart で複数ファイルをまとめて実行するため）。
+Future<void>? _rustInit;
+Future<void> initRust() => _rustInit ??= RustLib.init();
+
+/// ポップアップメニューを開いて項目を選ぶ。直前の遷移中はタップが届かずメニューが
+/// 開かないことがある（iOS シミュレータで発生）ため、項目が現れるまで開き直す。
+/// 縦が短い画面ではメニューがスクロールし、項目が画面外にあることもある。
+Future<void> chooseMenuItem(
+  WidgetTester tester,
+  Finder menuButton,
+  String item,
+) async {
+  final label = find.text(item);
+  for (var attempt = 0; attempt < 3 && label.evaluate().isEmpty; attempt++) {
+    await waitFor(tester, menuButton.hitTestable());
+    await tap(tester, menuButton.hitTestable());
+    await pumpUntil(
+      tester,
+      'open menu for $item',
+      () => label.evaluate().isNotEmpty,
+      timeout: const Duration(seconds: 5),
+    );
+  }
+  await waitFor(tester, label);
+  await bounded(tester.ensureVisible(label), 'scroll to $item');
+  final target = label.hitTestable();
+  await waitFor(tester, target);
+  await tap(tester, target);
 }
 
 Future<void> tap(WidgetTester tester, Finder target) =>

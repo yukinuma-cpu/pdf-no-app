@@ -11,7 +11,6 @@ import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
-import 'package:pdf_no_app/src/rust/frb_generated.dart';
 import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/workspace/workspace_store.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -72,7 +71,7 @@ class _LocalFileSelection extends FileAccess {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() => bounded(RustLib.init(), 'Rust initialization'));
+  setUpAll(() => bounded(initRust(), 'Rust initialization'));
 
   testWidgets('restores the saved tabs and page after rebuilding the app', (
     tester,
@@ -288,8 +287,12 @@ void main() {
     final selection = firstController.textSelectionDelegate;
     // ページ移動直後はテキスト層の読み込みが終わっておらず、選択が空になることが
     // ある（Android タブレットのエミュレータで発生）。読み込みを待って取り直す。
+    await bounded(
+      firstController.document.pages[1].loadText(),
+      'load page 2 text',
+    );
     String? copied;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 5; attempt++) {
       await bounded(selection.selectAllText(), 'select PDF text');
       expect(
         await bounded(selection.copyTextSelection(), 'copy PDF text'),
@@ -301,6 +304,7 @@ void main() {
       ))?.text;
       if (copied?.contains('Hello page 2') ?? false) break;
       await bounded(selection.clearTextSelection(), 'clear selection');
+      await tester.pump(const Duration(milliseconds: 500));
       await settle(tester);
     }
     expect(copied, contains('Hello page 2'));
@@ -439,30 +443,7 @@ void main() {
       final screenshot = await screenshots(tester);
 
       Future<void> workspaceAction(String action) async {
-        // 直前の操作の遷移中はタップが届かずメニューが開かないことがあるため、
-        // 項目が現れるまで開き直す（iPhone シミュレータで発生）。
-        final label = find.text(action);
-        final menu = find.byTooltip('ワークスペースの表示と操作');
-        for (
-          var attempt = 0;
-          attempt < 3 && label.evaluate().isEmpty;
-          attempt++
-        ) {
-          await waitFor(tester, menu.hitTestable());
-          await tap(tester, menu.hitTestable());
-          await pumpUntil(
-            tester,
-            'open workspace menu for $action',
-            () => label.evaluate().isNotEmpty,
-            timeout: const Duration(seconds: 5),
-          );
-        }
-        // iPhone など縦が短い画面ではメニューがスクロールし、項目が画面外にある。
-        await waitFor(tester, label);
-        await bounded(tester.ensureVisible(label), 'scroll to $action');
-        final item = label.hitTestable();
-        await waitFor(tester, item);
-        await tap(tester, item);
+        await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), action);
         await settle(tester);
       }
 
@@ -612,9 +593,7 @@ void main() {
         ),
         isTrue,
       );
-      await tap(tester, find.byTooltip('文書の操作'));
-      await waitFor(tester, find.text('ページを整理'));
-      await tap(tester, find.text('ページを整理'));
+      await chooseMenuItem(tester, find.byTooltip('文書の操作'), 'ページを整理');
 
       Finder page(int id) => find.byKey(ValueKey('organizer-page-$id'));
       await waitFor(tester, page(1).hitTestable());

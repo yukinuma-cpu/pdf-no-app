@@ -135,7 +135,7 @@ jobs:
           for attempt in 1 2; do
             echo "::group::attempt $attempt"
             status=0
-            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test -d "$UDID" --no-uninstall --reporter expanded || status=$?
+            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded || status=$?
             collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
             echo "::endgroup::"
             if [ "$status" -eq 0 ]; then
