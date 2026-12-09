@@ -210,7 +210,7 @@ pub fn history_delete_range(from_ms: i64, to_ms: i64) -> Result<(), String> {
 }
 
 pub fn history_clear_all() -> Result<(), String> {
-    with_store(|history| history.clear_all())
+    with_store(HistoryStore::clear_all)
 }
 
 pub fn history_set_recording_enabled(enabled: bool) -> Result<(), String> {

@@ -1,3 +1,4 @@
+import '../bookmarks/in_memory_bookmark_repository.dart';
 import 'history_repository.dart';
 
 class _Document {
@@ -21,6 +22,7 @@ class _Open {
 }
 
 class InMemoryHistoryRepository implements HistoryRepository {
+  final bookmarks = InMemoryBookmarkRepository();
   final _documents = <String, _Document>{};
   final _opens = <int, _Open>{};
   int _next = 1;
@@ -235,15 +237,20 @@ class InMemoryHistoryRepository implements HistoryRepository {
       _deleteWhere((o) => o.id == openId);
 
   @override
-  Future<void> deleteDocument({required String docKey}) async =>
-      _deleteWhere((o) => o.key == docKey);
+  Future<void> deleteDocument({required String docKey}) async {
+    _deleteWhere((o) => o.key == docKey);
+    bookmarks.deleteByDocument(docKey);
+  }
 
   @override
   Future<void> deleteRange({required int fromMs, required int toMs}) async =>
       _deleteWhere((o) => o.ms >= fromMs && o.ms < toMs);
 
   @override
-  Future<void> clearAll() async => _deleteWhere((_) => true);
+  Future<void> clearAll() async {
+    _deleteWhere((_) => true);
+    bookmarks.clearAll();
+  }
 
   @override
   Future<void> setRecordingEnabled({required bool enabled}) async =>

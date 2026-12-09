@@ -12,8 +12,8 @@ class InMemoryBookmarkRepository implements BookmarkRepository {
     required int createdMs,
   }) async {
     validateBookmarkPage(page);
-    final error = bookmarkNameError(name);
-    if (error != null) throw ArgumentError(error);
+    validateBookmarkDocKey(docKey);
+    validateBookmarkName(name);
     final id = _nextId++;
     _bookmarks[id] = Bookmark(
       id: id,
@@ -27,8 +27,7 @@ class InMemoryBookmarkRepository implements BookmarkRepository {
 
   @override
   Future<void> rename({required int id, required String name}) async {
-    final error = bookmarkNameError(name);
-    if (error != null) throw ArgumentError(error);
+    validateBookmarkName(name);
     final bookmark = _bookmarks[id];
     if (bookmark == null) return;
     _bookmarks[id] = Bookmark(
@@ -45,6 +44,12 @@ class InMemoryBookmarkRepository implements BookmarkRepository {
   Future<void> delete({required int id}) async {
     _bookmarks.remove(id);
   }
+
+  void deleteByDocument(String docKey) {
+    _bookmarks.removeWhere((_, bookmark) => bookmark.docKey == docKey);
+  }
+
+  void clearAll() => _bookmarks.clear();
 
   @override
   Future<List<Bookmark>> list({String? docKey}) async {

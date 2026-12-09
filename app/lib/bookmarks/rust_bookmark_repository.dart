@@ -13,6 +13,8 @@ class RustBookmarkRepository implements BookmarkRepository {
     required int createdMs,
   }) async {
     validateBookmarkPage(page);
+    validateBookmarkDocKey(docKey);
+    validateBookmarkName(name);
     return ffi.bookmarkAdd(
       docKey: docKey,
       page: page,
@@ -22,8 +24,10 @@ class RustBookmarkRepository implements BookmarkRepository {
   }
 
   @override
-  Future<void> rename({required int id, required String name}) =>
-      ffi.bookmarkRename(id: id, name: name);
+  Future<void> rename({required int id, required String name}) async {
+    validateBookmarkName(name);
+    await ffi.bookmarkRename(id: id, name: name);
+  }
 
   @override
   Future<void> delete({required int id}) => ffi.bookmarkDelete(id: id);

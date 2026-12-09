@@ -28,6 +28,8 @@ pub enum HistoryError {
     UnsupportedSchema(i64),
     #[error("bookmark page must be at least 1")]
     InvalidBookmarkPage,
+    #[error("bookmark document key must not be blank")]
+    InvalidBookmarkDocKey,
     #[error("bookmark name must contain 1 to {BOOKMARK_NAME_MAX_CHARS} characters")]
     InvalidBookmarkName,
     #[error("invalid calendar date")]
@@ -382,6 +384,9 @@ impl HistoryStore {
         if page == 0 {
             return Err(HistoryError::InvalidBookmarkPage);
         }
+        if doc_key.trim().is_empty() {
+            return Err(HistoryError::InvalidBookmarkDocKey);
+        }
         let name = bookmark_name(name)?;
         Ok(self.conn.query_row(
             "INSERT INTO bookmarks (doc_key, page, name, created_ms)
@@ -426,8 +431,10 @@ impl HistoryStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn delete_document_history(&self, doc_key: &str) -> Result<(), HistoryError> {
-        let tx = self.conn.unchecked_transaction()?;
+    pub fn delete_document_history(&mut self, doc_key: &str) -> Result<(), HistoryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM documents WHERE doc_key = ?1", [doc_key])?;
         tx.execute("DELETE FROM bookmarks WHERE doc_key = ?1", [doc_key])?;
         tx.commit()?;
@@ -444,8 +451,10 @@ impl HistoryStore {
     }
 
     /// Clears history, bookmarks and remembered document state, preserving settings.
-    pub fn clear_all(&self) -> Result<(), HistoryError> {
-        let tx = self.conn.unchecked_transaction()?;
+    pub fn clear_all(&mut self) -> Result<(), HistoryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM documents", [])?;
         tx.execute("DELETE FROM bookmarks", [])?;
         tx.commit()?;
@@ -566,7 +575,7 @@ fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
             1 => tx.execute_batch(
                 "CREATE TABLE bookmarks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    doc_key TEXT NOT NULL,
+                    doc_key TEXT NOT NULL CHECK (length(trim(doc_key)) > 0),
                     page INTEGER NOT NULL CHECK (page BETWEEN 1 AND 4294967295),
                     name TEXT NOT NULL,
                     created_ms INTEGER NOT NULL
@@ -922,6 +931,39 @@ mod tests {
     }
 
     #[test]
+    fn failed_v2_migration_rolls_back_and_can_retry() -> Result<(), HistoryError> {
+        let mut conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA_V1)?;
+        conn.pragma_update(None, "user_version", 1)?;
+        conn.execute_batch(
+            "INSERT INTO settings VALUES ('recording_enabled', 0);
+             CREATE INDEX bookmarks_document_time ON opens(opened_ms);",
+        )?;
+
+        assert!(matches!(migrate(&mut conn), Err(HistoryError::Database(_))));
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(version, 1);
+        let new_objects: i64 = conn.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('bookmarks', 'bookmarks_time')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(new_objects, 0);
+
+        conn.execute_batch("DROP INDEX bookmarks_document_time;")?;
+        migrate(&mut conn)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(version, 2);
+        let setting: i64 = conn.query_row(
+            "SELECT value FROM settings WHERE key = 'recording_enabled'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(setting, 0);
+        Ok(())
+    }
+
+    #[test]
     fn bookmarks_crud_and_order() -> Result<(), HistoryError> {
         let store = HistoryStore::open_in_memory()?;
         let first = store.add_bookmark("a", 12, "first", 10)?;
@@ -979,8 +1021,49 @@ mod tests {
     }
 
     #[test]
+    fn deleting_open_records_preserves_bookmarks() -> Result<(), HistoryError> {
+        let mut store = HistoryStore::open_in_memory()?;
+        let first = store.record_open("a", "A", None, 10, 0)?;
+        assert!(first.is_some());
+        store.record_open("b", "B", None, 20, 0)?;
+        let a = store.add_bookmark("a", 1, "A", 10)?;
+        let b = store.add_bookmark("b", 2, "B", 20)?;
+
+        if let Some(open_id) = first {
+            store.delete_open(open_id)?;
+        }
+        assert_eq!(store.reading_position("a")?, None);
+        assert_eq!(store.list_bookmarks(Some("a"))?[0].id, a);
+
+        store.delete_range(20, 21)?;
+        assert_eq!(store.reading_position("b")?, None);
+        assert_eq!(store.list_bookmarks(Some("b"))?[0].id, b);
+        Ok(())
+    }
+
+    #[test]
+    fn bookmark_can_be_added_without_recording_or_document_row() -> Result<(), HistoryError> {
+        let mut store = HistoryStore::open_in_memory()?;
+        store.set_recording_enabled(false)?;
+        assert_eq!(store.record_open("a", "A", None, 10, 0)?, None);
+        assert_eq!(store.reading_position("a")?, None);
+        let id = store.add_bookmark("a", 1, "A", 10)?;
+        assert_eq!(store.reading_position("a")?, None);
+        let rows = store.list_bookmarks(Some("a"))?;
+        assert_eq!(rows[0].id, id);
+        assert_eq!(rows[0].display_name, None);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_invalid_bookmark_inputs() -> Result<(), HistoryError> {
         let store = HistoryStore::open_in_memory()?;
+        for doc_key in ["", "  ", "\t\n　"] {
+            assert!(matches!(
+                store.add_bookmark(doc_key, 1, "name", 10),
+                Err(HistoryError::InvalidBookmarkDocKey)
+            ));
+        }
         assert!(matches!(
             store.add_bookmark("a", 0, "name", 10),
             Err(HistoryError::InvalidBookmarkPage)

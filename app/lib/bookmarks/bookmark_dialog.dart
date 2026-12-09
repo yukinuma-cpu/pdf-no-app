@@ -10,7 +10,7 @@ Future<int?> showAddBookmarkDialog({
   required String docKey,
   required int page,
   DateTime Function()? clock,
-}) {
+}) async {
   validateBookmarkPage(page);
   return showDialog<int>(
     context: context,
@@ -71,11 +71,10 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
   }
 
   Future<void> _submit() async {
-    if (_saving || !_form.currentState!.validate()) return;
-    setState(() {
-      _saving = true;
-      _saveError = false;
-    });
+    if (_saving) return;
+    if (_saveError) setState(() => _saveError = false);
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
     try {
       final result = await widget.save(_name.text.trim());
       if (mounted) Navigator.of(context).pop(result);
@@ -104,6 +103,9 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
             errorText: _saveError ? 'しおりを保存できませんでした。' : null,
           ),
           validator: bookmarkNameError,
+          onChanged: (_) {
+            if (_saveError) setState(() => _saveError = false);
+          },
           onFieldSubmitted: (_) => _submit(),
         ),
       ),

@@ -48,3 +48,14 @@ String? bookmarkNameError(String? value) {
 void validateBookmarkPage(int page) {
   RangeError.checkValueInInterval(page, 1, 0xffffffff, 'page');
 }
+
+void validateBookmarkDocKey(String docKey) {
+  if (docKey.trim().isEmpty) {
+    throw ArgumentError('しおりの文書キーを入力してください。');
+  }
+}
+
+void validateBookmarkName(String name) {
+  final error = bookmarkNameError(name);
+  if (error != null) throw ArgumentError(error);
+}

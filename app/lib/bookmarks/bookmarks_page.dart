@@ -29,7 +29,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   late Future<List<Bookmark>> _rows = _list();
   bool _busy = false;
 
-  Future<List<Bookmark>> _list() =>
+  Future<List<Bookmark>> _list() async =>
       widget.repository.list(docKey: widget.docKey);
 
   @override
@@ -95,9 +95,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
     appBar: AppBar(title: const Text('しおり')),
     body: SafeArea(
       child: FutureBuilder<List<Bookmark>>(
+        key: ValueKey((widget.repository, widget.docKey)),
         future: _rows,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          if (!snapshot.hasData &&
+              snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
@@ -117,7 +119,10 @@ class _BookmarksPageState extends State<BookmarksPage> {
             itemBuilder: (context, index) {
               final bookmark = rows[index];
               final page = 'p.${bookmark.page}';
-              final doc = bookmark.displayName ?? bookmark.docKey;
+              final displayName = bookmark.displayName;
+              final doc = displayName == null || displayName.trim().isEmpty
+                  ? '名前のないファイル'
+                  : displayName;
               return ListTile(
                 key: ValueKey(bookmark.id),
                 title: Text(bookmark.name),
