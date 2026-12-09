@@ -256,11 +256,27 @@ jobs:
             mkdir -p raw
             gcloud storage cp -r "gs://${url%/}" raw/ --no-user-output-enabled || true
             find raw -name '*.mp4' -delete || true
+            find raw -name 'ios_tests.zip' -delete || true
+            # アーティファクトはパスにコロンを含められないため置き換える。
+            find raw -depth -name '*:*' -execdir bash -c 'mv "$1" "${1//:/-}"' _ {} \;
             find raw -type f | head -100
             for f in $(find raw -type f \( -name '*.txt' -o -name '*.log' \) | head -20); do
               echo "===== $f"; tail -60 "$f"
             done
           fi
+      - name: Matrix diagnostics (Testing API / Tool Results)
+        if: always()
+        run: |
+          token=$(gcloud auth print-access-token)
+          matrix=$(grep -oE 'matrix-[a-z0-9]+' run.log | head -1)
+          echo "matrix=$matrix"
+          [ -n "$matrix" ] || exit 0
+          curl -sf -H "Authorization: Bearer $token"             "https://testing.googleapis.com/v1/projects/$GCP_PROJECT/testMatrices/$matrix" > matrix.json || true
+          jq '{state, invalidMatrixDetails, outcomeSummary, executions: [.testExecutions[]? | {state, testDetails, toolResultsStep}]}' matrix.json || true
+          jq -r '.testExecutions[]?.toolResultsStep | "\(.historyId) \(.executionId) \(.stepId)"' matrix.json | while read -r h e st; do
+            curl -sf -H "Authorization: Bearer $token"               "https://toolresults.googleapis.com/toolresults/v1beta3/projects/$GCP_PROJECT/histories/$h/executions/$e/steps/$st" > step.json || true
+            jq '{outcome, testIssues: .testExecutionStep.testIssues, toolLogs: .testExecutionStep.toolExecution.toolLogs}' step.json || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -269,5 +285,7 @@ jobs:
             run.log
             result.json
             ios-models.json
+            matrix.json
+            step.json
             raw/
           retention-days: 14
