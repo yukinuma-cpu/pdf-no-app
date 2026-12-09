@@ -392,6 +392,16 @@ class _HomePageState extends State<HomePage> {
             onPressed: _customize,
             icon: const Icon(Icons.tune),
           ),
+          IconButton(
+            tooltip: 'ライセンス',
+            onPressed: () => showLicensePage(
+              context: context,
+              applicationName: 'PDFのアプリ',
+              applicationLegalese:
+                  'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
+            ),
+            icon: const Icon(Icons.info_outline),
+          ),
         ],
       ),
       bottomNavigationBar: const HomeAdSlot(),

@@ -28,7 +28,7 @@ Flutter（UI）＋ Rust（PDF処理エンジン・キャッシュ・ジョブ管
 | [PROGRESS](docs/PROGRESS.md) | 進捗・再開情報 |
 
 ## ライセンス
-プロジェクト自体のライセンスは**未決定**です。決定までは、このリポジトリのコードの再利用許諾は付与されていません。
+[Apache License 2.0](LICENSE)。同梱するサードパーティソフトウェアはそれぞれのライセンスに従います（[NOTICE](NOTICE)、アプリ内「ライセンス」画面）。「PDFのアプリ」の名称・ロゴ・アイコンは Apache-2.0 の対象外です（[TRADEMARKS.md](TRADEMARKS.md)）。
 
 ## 開発参加
 [CONTRIBUTING.md](CONTRIBUTING.md) と [AGENTS.md](AGENTS.md)（AI 向けルール）を参照。脆弱性の報告は [SECURITY.md](SECURITY.md)。

@@ -2,9 +2,9 @@ name: flutter-app
 on:
   push:
     branches: [main, develop, "poc/**", "feat/**"]
-    paths: ["app/**", "core/**", ".github/workflows/flutter.yml"]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   pull_request:
-    paths: ["app/**", "core/**", ".github/workflows/flutter.yml"]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,6 +31,8 @@ jobs:
           workspaces: app/rust
       - run: flutter --version
       - run: flutter pub get
+      - name: Third-party license files are up to date
+        run: python3 ../tool/gen_third_party_licenses.py --check
       - run: dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not -path 'lib/src/rust/*') test integration_test
       - run: flutter analyze
       - run: flutter test
@@ -114,12 +116,12 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
       - run: flutter pub get
       # iOS シミュレータでは「Xcode build done」の後にアプリ接続待ちでハングすることがある（2026-12-09 に2回発生）。
-      # 1回20分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
+      # 1回15分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
       - name: Integration tests (iOS simulator, with hang guard)
         run: |
           for attempt in 1 2; do
             echo "::group::attempt $attempt"
-            if perl -e 'alarm shift; exec @ARGV' 1200 flutter test integration_test -d "$UDID" --reporter expanded; then
+            if perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test -d "$UDID" --reporter expanded; then
               echo "::endgroup::"; exit 0
             fi
             echo "::endgroup::"

@@ -16,8 +16,9 @@
 | D-002 | 全機能無料、課金は広告削除のみ、広告はホーム画面バナーのみ |
 | D-003 | タブ・分割・フローティング数に課金制限なし |
 | D-004 | 原則オフライン・アカウント不要・バックエンド不要 |
-| D-005 | Public リポジトリで管理。プロジェクトライセンスは未決定 |
-| D-006 | （2026-12-09 オーナー方針）ライセンスは Source-Available を検討。閲覧・学習研究・個人利用目的のビルド/改変/広告削除・GitHub 規約内のフォーク・PR 協力は許可。アプリ/改変版/APK・IPA の無断再配布、ストアへの無断公開、独自コードの無断商用利用・無断転載、公式を装う配布は禁止。MIT/Apache 等の再配布許可ライセンスは全体に適用しない。**正式文面はオーナー最終確認待ち**（[調査](research/2026-12-09-project-license.md)） |
+| D-005 | Public リポジトリで管理。**プロジェクトライセンスは Apache-2.0**（2026-12-09 オーナー決定。改変・再配布・商用利用が許可されることを理解のうえ。[ADR-0008](adr/0008-project-license.md)） |
+| D-006 | ~~Source-Available の独自ライセンス案~~ → **不採用**（2026-12-09 オーナー判断で Apache-2.0 に変更。調査・草案は記録として [research](research/2026-12-09-project-license.md) に残す） |
+| D-010 | 公式アプリ名「PDFのアプリ」・ロゴ・アイコンは Apache-2.0 の対象外とし、[TRADEMARKS.md](../TRADEMARKS.md) で別管理 |
 | D-007 | （2026-12-09）applicationId / Bundle Identifier の第一候補 `jp.pdfnoapp.app`（両OS統一）。正式確定ではないため変更可能な形で管理（[ADR-0006](adr/0006-app-identifier.md)） |
 | D-008 | （2026-12-09）共有メモリは Notion「PDFアプリ開発構想」（https://app.notion.com/p/42ff14f0c9a281c18b55fd2b6d4dd8fa）。詳細な進捗・コードの正本は GitHub。Notion には重要事項のみ、確定/検討中/未検証を区別して追記し、他AIの記録を上書きしない |
 | D-009 | （2026-12-09）当面の検証はエミュレータ/シミュレータ中心、ビルド・テストはクラウド（GitHub Actions）優先。ローカルPC（RAM 8GB）で重いビルドやエミュレータを同時に動かさない。有料サービス・追加費用は事前承認。実機でしか確認できない項目は別管理し、シミュレータ成功を実機検証済みとしない（[ADR-0007](adr/0007-test-environment.md)） |
@@ -32,3 +33,4 @@
 | [0005](adr/0005-flutter-rust-bridge.md) | Flutter↔Rust 連携: flutter_rust_bridge 2.13.0 | 承認 |
 | [0006](adr/0006-app-identifier.md) | アプリ識別子 `jp.pdfnoapp.app`（暫定・変更可能に管理） | 承認（暫定） |
 | [0007](adr/0007-test-environment.md) | テスト環境: クラウド CI・エミュレータ/シミュレータ中心、実機項目の別管理 | 承認 |
+| [0008](adr/0008-project-license.md) | プロジェクトライセンス: Apache-2.0、NOTICE・サードパーティ一覧の生成、商標は別管理 | 承認 |
