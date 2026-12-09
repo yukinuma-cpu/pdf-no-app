@@ -54,9 +54,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
             immersive ? SystemUiMode.immersive : SystemUiMode.edgeToEdge,
           );
           if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-            await const OptionalMethodChannel(
-              'jp.pdfnoapp.app/reader_system_ui',
-            ).invokeMethod<void>('setImmersive', immersive);
+            // Keep dispatch order without waiting for the optional native reply.
+            unawaited(
+              const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
+                  .invokeMethod<void>('setImmersive', immersive)
+                  .catchError(
+                    (Object error) => debugPrint('system UI: $error'),
+                  ),
+            );
           }
         })
         .catchError((Object error) => debugPrint('system UI: $error'));
@@ -734,7 +739,34 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
 
   final PdfViewerController controller;
   final ValueListenable<DisplaySettings> display;
-  late final searcher = PdfTextSearcher(controller);
+  late final PdfTextSearcher searcher = PdfTextSearcher(
+    controller,
+    // A text-only ensureVisible can leave the previous page dominant after
+    // the search controls close and the viewport grows.
+    onNavigateToMatch: (controller, match) async {
+      if (controller.pageNumber != match.pageNumber) {
+        await controller.goToPage(
+          pageNumber: match.pageNumber,
+          anchor: PdfPageAnchor.center,
+        );
+      }
+      final index = searcher.currentIndex;
+      if (!_ready ||
+          index == null ||
+          !identical(searcher.matches[index], match)) {
+        return;
+      }
+      final bounds = controller.calcRectForRectInsidePage(
+        pageNumber: match.pageNumber,
+        rect: match.bounds,
+      );
+      final visible = controller.visibleRect;
+      if (!visible.contains(bounds.topLeft) ||
+          !visible.contains(bounds.bottomRight)) {
+        await controller.ensureVisible(bounds, margin: 50);
+      }
+    },
+  );
   int _reportedPage = 0;
   int _reportedCount = 0;
   bool _disposed = false;
