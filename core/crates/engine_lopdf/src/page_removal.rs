@@ -312,7 +312,8 @@ fn remove_named_destinations(document: &mut Document, removed: &HashSet<ObjectId
                 pending.extend(kids.iter().rev());
             }
             if let Some(pairs) = array(document, node, b"Names") {
-                for pair in pairs.chunks_exact(2) {
+                let (pairs, _) = pairs.as_chunks::<2>();
+                for pair in pairs {
                     let Ok(Object::String(name, _)) =
                         document.dereference(&pair[0]).map(|(_, key)| key)
                     else {

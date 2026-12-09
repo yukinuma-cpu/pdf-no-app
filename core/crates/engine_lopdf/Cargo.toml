@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 lopdf = { version = "=0.48.0", default-features = false }
-pdfapp_core = { path = "../pdfapp_core" }
+pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
 
 [dev-dependencies]
 tempfile = "3"
