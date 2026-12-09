@@ -18,6 +18,7 @@ class WorkspaceDocuments {
 
   final AppServices services;
   final _reads = <String, _ViewRead>{};
+  final _revisions = <String, Object>{};
   final _names = <String, String>{};
   final _sessions = <String, int?>{};
   final _closing = <String, Future<void>>{};
@@ -27,6 +28,22 @@ class WorkspaceDocuments {
 
   String title(String key) => _names[key] ?? key;
   Future<String> path(ViewState view) => _reads[view.id]!.path;
+  Object? revision(String key) => _revisions[key];
+
+  Future<Future<void> Function()> reload(
+    String key,
+    Iterable<ViewState> views,
+  ) async {
+    final refreshed = await services.opener.refresh(key);
+    _revisions[key] = Object();
+    for (final view in views) {
+      final read = _reads[view.id];
+      if (view.documentKey == key && read != null) {
+        _reads[view.id] = _ViewRead(refreshed.path, read.openId);
+      }
+    }
+    return refreshed.closePrevious;
+  }
 
   Future<int?> _recordOpen(String key, String name) {
     final now = services.clock();
@@ -103,6 +120,7 @@ class WorkspaceDocuments {
     PickedDocument document,
     IdGen ids, {
     required bool restore,
+    ViewState? positionFrom,
   }) async {
     final key = document.documentKey;
     await _closing[key]?.then<void>((_) {}, onError: (Object _) {});
@@ -119,8 +137,8 @@ class WorkspaceDocuments {
       final updated = workspace.openDocument(
         key,
         () => id,
-        page: position?.page ?? 0,
-        zoom: position?.zoom,
+        page: positionFrom?.page ?? position?.page ?? 0,
+        zoom: positionFrom?.savedZoom ?? position?.zoom,
       );
       _sessions[key] = openId;
       _names[key] = document.displayName;
@@ -173,6 +191,7 @@ class WorkspaceDocuments {
       _positionTimers.remove(view.documentKey)?.cancel();
       pendingPosition = _positionWrites.remove(view.documentKey);
       _names.remove(view.documentKey);
+      _revisions.remove(view.documentKey);
       _sessions.remove(view.documentKey);
     }
     final closedAt = services.clock().millisecondsSinceEpoch;

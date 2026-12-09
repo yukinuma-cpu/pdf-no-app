@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
 import '../documents/workspace_documents.dart';
+import '../editor/page_edit_flow.dart';
 import '../history/history_page.dart';
 import '../history/history_repository.dart';
 import '../home/home_customize_page.dart';
@@ -230,6 +231,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     () => widget.services.fileAccess.pickPdfs(multiple: multiple),
     restore: restore,
   );
+
+  Future<void> _merge() => _open(() async {
+    try {
+      final result = await pickAndMergePdfs(
+        context,
+        widget.services.fileAccess,
+      );
+      return [?result];
+    } on PlatformException catch (error) {
+      if (error.code != 'cancelled') _notice('PDFを結合できませんでした。');
+      return [];
+    } catch (error) {
+      debugPrint('PDFの結合: $error');
+      _notice('PDFを結合できませんでした。');
+      return [];
+    }
+  }, restore: false);
 
   Future<void> _reopen(PickedDocument document) =>
       _open(() async => [document], restore: true);
@@ -482,6 +500,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       appBar: AppBar(
         title: const Text('PDFのアプリ'),
         actions: [
+          IconButton(
+            tooltip: 'PDFを結合',
+            icon: const Icon(Icons.merge_type),
+            onPressed: _opening || _restoring ? null : _merge,
+          ),
           IconButton(
             tooltip: '履歴',
             onPressed: _restoring ? null : _showHistory,

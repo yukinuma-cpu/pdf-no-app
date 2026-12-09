@@ -52,6 +52,17 @@ List<int> _samplePdf() {
   return ascii.encode(pdf.toString());
 }
 
+class _LocalFileSelection extends FileAccess {
+  const _LocalFileSelection(this.document);
+
+  final PickedDocument document;
+
+  @override
+  Future<List<PickedDocument>> pickPdfs({bool multiple = true}) async => [
+    document,
+  ];
+}
+
 const _stepTimeout = Duration(seconds: 10);
 
 void _logTimeout(String step) {
@@ -78,7 +89,7 @@ void _logTimeout(String step) {
   }).toList();
   debugPrint(
     'Viewer timeout ($step): page labels=$pages, controllers=$viewers, '
-    'tabs=$tabs, SnackBars=$snackBars',
+    'tabs=$tabs, SnackBars=$snackBars, labels=${labels.toList()}',
   );
 }
 
@@ -426,4 +437,148 @@ void main() {
     await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
     await _settle(tester);
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  testWidgets(
+    'organizer saves and reloads a rotated, reordered PDF',
+    (tester) async {
+      final directory = await _bounded(
+        Directory.systemTemp.createTemp('page-organizer-test'),
+        'create fixture directory',
+      );
+      addTearDown(
+        () => _bounded(directory.delete(recursive: true), 'delete fixture'),
+      );
+      final file = File('${directory.path}/organize.pdf');
+      await _bounded(file.writeAsBytes(_samplePdf()), 'write three-page PDF');
+      final access = _LocalFileSelection(
+        PickedDocument(
+          documentKey: file.uri.toString(),
+          displayName: 'organize.pdf',
+        ),
+      );
+      await _bounded(
+        tester.pumpWidget(
+          PdfNoApp(
+            services: AppServices(
+              history: InMemoryHistoryRepository(),
+              settings: InMemorySettingsStore(),
+              fileAccess: access,
+            ),
+          ),
+        ),
+        'mount app',
+      );
+
+      final open = find.byKey(const Key('open-files'));
+      await _waitFor(tester, open);
+      await _tap(tester, open);
+
+      PdfViewerController? readyViewer() {
+        final target = find.byType(PdfViewer);
+        if (target.evaluate().length != 1) return null;
+        final controller = tester.widget<PdfViewer>(target).controller;
+        return controller?.isReady == true ? controller : null;
+      }
+
+      expect(
+        await _pumpUntil(
+          tester,
+          'three-page viewer',
+          () => readyViewer()?.pageCount == 3,
+        ),
+        isTrue,
+      );
+      final before = readyViewer()!;
+      await _bounded(
+        before.goToPage(pageNumber: 3, duration: Duration.zero),
+        'navigate to page 3',
+      );
+      expect(
+        await _pumpUntil(
+          tester,
+          'viewing original page 3',
+          () => before.pageNumber == 3,
+        ),
+        isTrue,
+      );
+      await _tap(tester, find.byTooltip('文書の操作'));
+      await _waitFor(tester, find.text('ページを整理'));
+      await _tap(tester, find.text('ページを整理'));
+
+      Finder page(int id) => find.byKey(ValueKey('organizer-page-$id'));
+      await _waitFor(tester, page(1).hitTestable());
+      await _tap(tester, page(1));
+      await _waitFor(tester, find.text('3 ページ · 1 選択'));
+      await _tap(tester, find.byTooltip('削除'));
+      final confirmDelete = find.widgetWithText(FilledButton, '削除');
+      await _waitFor(tester, confirmDelete.hitTestable());
+      await _tap(tester, confirmDelete);
+      await _waitFor(tester, find.text('2 ページ · 0 選択'));
+
+      await _tap(tester, page(2));
+      await _waitFor(tester, find.text('2 ページ · 1 選択'));
+      await _tap(tester, find.byTooltip('右に回転'));
+      await _bounded(tester.pump(), 'apply page rotation');
+      final handle = find.byKey(const ValueKey('organizer-drag-2'));
+      final delta =
+          tester.getCenter(page(0)).dy - tester.getCenter(handle).dy + 8;
+      final gesture = await _bounded(
+        tester.startGesture(tester.getCenter(handle)),
+        'start drag',
+      );
+      await _bounded(gesture.moveBy(const Offset(0, -24)), 'activate drag');
+      await _bounded(tester.pump(), 'draw drag proxy');
+      await _bounded(
+        gesture.moveBy(Offset(0, delta + 24)),
+        'move page 3 above page 1',
+      );
+      await _bounded(
+        tester.pump(const Duration(milliseconds: 300)),
+        'draw reordered list',
+      );
+      await _bounded(gesture.up(), 'drop page');
+      await _waitFor(tester, find.text('1 ページ\n元のページ 3'));
+
+      await _tap(tester, find.byTooltip('保存'));
+      await _waitFor(tester, find.text('上書き保存'));
+      await _tap(tester, find.text('上書き保存'));
+      final confirmSave = find.widgetWithText(FilledButton, '上書き');
+      await _waitFor(tester, confirmSave.hitTestable());
+      await _tap(tester, confirmSave);
+
+      expect(
+        await _pumpUntil(tester, 'reloaded viewer at the moved page', () {
+          final viewer = readyViewer();
+          return viewer != null &&
+              viewer != before &&
+              viewer.pageCount == 2 &&
+              viewer.pageNumber == 1 &&
+              viewer.document.pages.every((page) => page.isLoaded);
+        }),
+        isTrue,
+      );
+      final after = readyViewer()!;
+      final pages = after.document.pages;
+      expect(pages[0].rotation, PdfPageRotation.clockwise90);
+      expect(pages[1].rotation, PdfPageRotation.none);
+      expect(
+        (await _bounded(
+          pages[0].loadText(),
+          'read saved first page',
+        ))?.fullText,
+        contains('Hello page 3'),
+      );
+      expect(
+        (await _bounded(
+          pages[1].loadText(),
+          'read saved second page',
+        ))?.fullText,
+        contains('Hello page 1'),
+      );
+      await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
+      await _settle(tester);
+    },
+    skip: !Platform.isAndroid && !Platform.isIOS,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 }

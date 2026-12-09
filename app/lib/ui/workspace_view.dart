@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../documents/workspace_documents.dart';
+import '../editor/page_edit_flow.dart';
+import '../platform/file_access.dart';
 import '../home/settings_store.dart';
 import '../workspace/workspace.dart';
 import 'reader_toolbar.dart';
@@ -39,6 +41,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
   final _readers = <String, ReaderActions>{};
   bool _fullScreen = false;
+  bool _fileAction = false;
   Future<void> _systemUiChange = Future.value();
 
   void _toggleFullScreen() {
@@ -107,6 +110,111 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }
 
+  Future<void> _runFileAction(
+    Future<void> Function() action,
+    String failure,
+  ) async {
+    if (_fileAction) return;
+    setState(() => _fileAction = true);
+    try {
+      await action();
+    } on PlatformException catch (error) {
+      if (error.code != 'cancelled') _notice(failure);
+    } catch (error) {
+      debugPrint('$failure $error');
+      _notice(failure);
+    } finally {
+      if (mounted) setState(() => _fileAction = false);
+    }
+  }
+
+  void _notice(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _openOutput(PickedDocument copy, {ViewState? position}) async {
+    final next = await widget.documents.open(
+      _w,
+      copy,
+      widget.ids,
+      restore: false,
+      positionFrom: position,
+    );
+    if (mounted) {
+      _set(next);
+    } else {
+      final added = next.allViews.firstWhere(
+        (view) => view.documentKey == copy.documentKey,
+      );
+      await widget.documents.remove(added, last: true)();
+    }
+  }
+
+  Future<void> _organize(ViewState view) => _runFileAction(() async {
+    final key = view.documentKey;
+    final result = await organizePdf(
+      context,
+      title: widget.documents.title(key),
+      documentKey: key,
+      access: widget.documents.services.fileAccess,
+    );
+    if (result == null || !mounted) return;
+    final copy = result.copy;
+    if (copy != null) {
+      final current = _w.allViews.firstWhere(
+        (current) => current.id == view.id,
+      );
+      await _openOutput(
+        copy,
+        position: current.copyWith(
+          page: result.history.mappedPosition(current.page),
+        ),
+      );
+      return;
+    }
+    try {
+      final closePrevious = await widget.documents.reload(key, _w.allViews);
+      try {
+        if (!mounted) return;
+        var next = _w;
+        for (final current in _w.allViews.where(
+          (current) => current.documentKey == key,
+        )) {
+          _readers.remove(current.id);
+          next = next.updateView(
+            current.id,
+            (current) => current.copyWith(
+              page: result.history.mappedPosition(current.page),
+            ),
+          );
+        }
+        _set(next);
+        await WidgetsBinding.instance.endOfFrame;
+      } finally {
+        await closePrevious();
+      }
+    } catch (error) {
+      debugPrint('保存後の再読込: $error');
+      _notice('保存しました。表示を更新できなかったため、PDFを開き直してください。');
+    }
+  }, 'ページ整理を開けませんでした。');
+
+  Future<void> _merge() => _runFileAction(() async {
+    final result = await pickAndMergePdfs(
+      context,
+      widget.documents.services.fileAccess,
+    );
+    if (result != null && mounted) await _openOutput(result);
+  }, 'PDFを結合できませんでした。');
+
+  Future<void> _export(ViewState view) => _runFileAction(() async {
+    final path = await widget.documents.path(view);
+    await widget.documents.services.fileAccess.exportPdf(path);
+  }, 'PDFを書き出せませんでした。');
+
   void _positionChanged(ViewState view) {
     if (!mounted || !_w.visibleViewIds.contains(view.id)) return;
     _w = _w.updateView(view.id, (_) => view);
@@ -129,9 +237,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
         ? null
         : _readers[focused.id];
     return PopScope<void>(
-      canPop: !_fullScreen,
+      canPop: !_fullScreen && !_fileAction,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _fullScreen) _toggleFullScreen();
+        if (!didPop && _fullScreen && !_fileAction) _toggleFullScreen();
       },
       child: Scaffold(
         appBar: _fullScreen
@@ -142,12 +250,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   IconButton(
                     tooltip: '全画面',
                     icon: const Icon(Icons.fullscreen),
-                    onPressed: _toggleFullScreen,
+                    onPressed: _fileAction ? null : _toggleFullScreen,
                   ),
                   PopupMenuButton<VoidCallback>(
+                    enabled: !_fileAction,
                     tooltip: 'ワークスペースの表示と操作',
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
+                      PopupMenuItem(value: _merge, child: const Text('PDFを結合')),
                       PopupMenuItem(
                         value: () => _addViews(
                           _w.splitFocused(SplitAxis.horizontal, widget.ids),
@@ -190,37 +300,43 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   ),
                 ],
               ),
-        body: SafeArea(
-          top: !_fullScreen,
-          bottom: !_fullScreen,
-          child: Column(
-            children: [
-              if (!_fullScreen && reader != null)
-                ReaderToolbar(key: ValueKey(focused!.id), reader: reader),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) => Stack(
-                    children: [
-                      Positioned.fill(child: _pane(_w.root, visible)),
-                      for (final f in _w.floats)
-                        if (!f.minimized) _floating(f, box.biggest, visible),
-                      if (_fullScreen)
-                        PositionedDirectional(
-                          end: 12,
-                          bottom: 12,
-                          child: SafeArea(
-                            child: IconButton.filledTonal(
-                              tooltip: '全画面を終了',
-                              icon: const Icon(Icons.fullscreen_exit),
-                              onPressed: _toggleFullScreen,
+        body: AbsorbPointer(
+          absorbing: _fileAction,
+          child: SafeArea(
+            top: !_fullScreen,
+            bottom: !_fullScreen,
+            child: Column(
+              children: [
+                if (_fileAction) const LinearProgressIndicator(),
+                if (!_fullScreen && reader != null)
+                  ReaderToolbar(key: ValueKey(focused!.id), reader: reader),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => Stack(
+                      children: [
+                        Positioned.fill(child: _pane(_w.root, visible)),
+                        for (final f in _w.floats)
+                          if (!f.minimized) _floating(f, box.biggest, visible),
+                        if (_fullScreen)
+                          PositionedDirectional(
+                            end: 12,
+                            bottom: 12,
+                            child: SafeArea(
+                              child: IconButton.filledTonal(
+                                tooltip: '全画面を終了',
+                                icon: const Icon(Icons.fullscreen_exit),
+                                onPressed: _fileAction
+                                    ? null
+                                    : _toggleFullScreen,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -335,6 +451,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
   Widget _tabGroup(TabGroup g, Set<String> visible) {
     final focused = g.id == _w.focusedGroupId;
     final active = g.active;
+    final revision = active == null
+        ? null
+        : widget.documents.revision(active.documentKey);
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -347,15 +466,37 @@ class _WorkspacePageState extends State<WorkspacePage> {
         children: [
           SizedBox(
             height: 40,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
+            child: Row(
               children: [
-                for (var i = 0; i < g.tabs.length; i++)
-                  _TabChip(
-                    label: widget.documents.title(g.tabs[i].documentKey),
-                    selected: i == g.activeIndex,
-                    onTap: () => _set(_w.activateTab(g.id, i)),
-                    onClose: () => _close(g.tabs[i].id),
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (var i = 0; i < g.tabs.length; i++)
+                        _TabChip(
+                          label: widget.documents.title(g.tabs[i].documentKey),
+                          selected: i == g.activeIndex,
+                          onTap: () => _set(_w.activateTab(g.id, i)),
+                          onClose: () => _close(g.tabs[i].id),
+                        ),
+                    ],
+                  ),
+                ),
+                if (active != null && !_fullScreen)
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: '文書の操作',
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: () => _organize(active),
+                        child: const Text('ページを整理'),
+                      ),
+                      if (Uri.tryParse(active.documentKey)?.scheme == 'file')
+                        PopupMenuItem(
+                          value: () => _export(active),
+                          child: const Text('PDFを書き出す'),
+                        ),
+                    ],
                   ),
               ],
             ),
@@ -374,13 +515,23 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       );
                     },
                     child: _DocumentView(
-                      key: ValueKey(active.id),
+                      key: ValueKey((active.id, revision)),
+                      revision: revision,
                       view: active,
                       path: widget.documents.path(active),
                       display: widget.display,
-                      onPositionChanged: _positionChanged,
-                      onReady: (reader) =>
-                          setState(() => _readers[active.id] = reader),
+                      onPositionChanged: (view) {
+                        if (widget.documents.revision(view.documentKey) ==
+                            revision) {
+                          _positionChanged(view);
+                        }
+                      },
+                      onReady: (reader) {
+                        if (widget.documents.revision(active.documentKey) ==
+                            revision) {
+                          setState(() => _readers[active.id] = reader);
+                        }
+                      },
                       onDetach: (reader) {
                         if (identical(_readers[active.id], reader)) {
                           _readers.remove(active.id);
@@ -492,6 +643,7 @@ class _DocumentView extends StatefulWidget {
     super.key,
     required this.view,
     required this.path,
+    required this.revision,
     required this.display,
     required this.onPositionChanged,
     required this.onReady,
@@ -500,6 +652,7 @@ class _DocumentView extends StatefulWidget {
 
   final ViewState view;
   final Future<String> path;
+  final Object? revision;
   final ValueListenable<DisplaySettings> display;
   final ValueChanged<ViewState> onPositionChanged;
   final ValueChanged<ReaderActions> onReady;
@@ -716,8 +869,11 @@ class _DocumentViewState extends State<_DocumentView> {
         }
         return ValueListenableBuilder(
           valueListenable: widget.display,
-          child: PdfViewer.file(
-            localPath,
+          child: PdfViewer(
+            PdfDocumentRefFile(
+              localPath,
+              key: PdfDocumentRefKey(localPath, [widget.revision]),
+            ),
             controller: _controller,
             initialPageNumber: _initialPage,
             params: _params,

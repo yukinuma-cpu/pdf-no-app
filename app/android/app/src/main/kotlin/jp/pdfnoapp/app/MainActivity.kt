@@ -58,6 +58,8 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == FileAccessChannel.PICK_REQUEST) {
             fileAccess?.picked(resultCode == Activity.RESULT_OK, data)
+        } else if (requestCode == FileAccessChannel.EXPORT_REQUEST) {
+            fileAccess?.exported(resultCode == Activity.RESULT_OK, data?.data)
         }
     }
 }

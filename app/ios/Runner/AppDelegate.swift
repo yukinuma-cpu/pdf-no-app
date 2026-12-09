@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Flutter
 import UIKit
@@ -52,6 +53,7 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private let prefix = "ios-bookmark:"
   private var handles: [String: Access] = [:]
   private var pickerResult: FlutterResult?
+  private var exporting = false
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/file_access", binaryMessenger: messenger)
@@ -74,6 +76,17 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     switch call.method {
     case "pickPdfs":
       pick(multiple: arguments["multiple"] as? Bool ?? true, result: result)
+    case "exportPdf":
+      do {
+        let path = try string("sourcePath", in: arguments)
+        guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
+        let source = try appFile(URL(fileURLWithPath: path))
+        try checkFile(source)
+        presentPicker(UIDocumentPickerViewController(forExporting: [source], asCopy: true),
+                      exporting: true, result: result)
+      } catch {
+        result(Self.flutterError(error))
+      }
     case "close":
       runIO(result) {
         self.handles.removeValue(forKey: try self.string("handleId", in: arguments))?.close()
@@ -88,7 +101,7 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           return self.prefix + key.dropFirst(3)
         }.sorted()
       }
-    case "openForRead", "isAccessible", "writeBack", "recoverWriteBack", "forget":
+    case "openForRead", "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
       runIO(result) {
         let key = try self.string("documentKey", in: arguments)
         switch call.method {
@@ -98,9 +111,13 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           guard let access = try? self.checkedRead(key) else { return false }
           access.close()
           return true
+        case "canWrite":
+          guard let access = try? self.acquire(key) else { return false }
+          defer { access.close() }
+          return (try? access.url.resourceValues(forKeys: [.isWritableKey]).isWritable) == true
         case "writeBack":
           let path = try self.string("sourcePath", in: arguments)
-          try self.writeBack(key, sourcePath: path)
+          try self.writeBack(key, sourcePath: path, expectedOriginal: arguments["expectedOriginal"] as? String)
         case "forget":
           if !key.hasPrefix("file:") {
             self.defaults.removeObject(forKey: try self.storageKey(key))
@@ -159,6 +176,13 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private func pick(multiple: Bool, result: @escaping FlutterResult) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: false)
+    picker.allowsMultipleSelection = multiple
+    presentPicker(picker, exporting: false, result: result)
+  }
+
+  private func presentPicker(_ picker: UIDocumentPickerViewController, exporting: Bool,
+                             result: @escaping FlutterResult) {
     guard pickerResult == nil,
       let window = UIApplication.shared.connectedScenes
         .compactMap({ $0 as? UIWindowScene })
@@ -170,11 +194,10 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       return
     }
     while let presented = presenter.presentedViewController { presenter = presented }
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: false)
-    picker.allowsMultipleSelection = multiple
     picker.delegate = self
     picker.presentationController?.delegate = self
     pickerResult = result
+    self.exporting = exporting
     presenter.present(picker, animated: true)
   }
 
@@ -189,12 +212,22 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private func cancelPicker() {
     let result = pickerResult
     pickerResult = nil
+    exporting = false
     result?(FlutterError(code: "cancelled", message: "No PDF selected", details: nil))
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     guard let result = pickerResult else { return }
     pickerResult = nil
+    if exporting {
+      exporting = false
+      if urls.isEmpty {
+        result(FlutterError(code: "cancelled", message: "No destination selected", details: nil))
+      } else {
+        result(nil)
+      }
+      return
+    }
     runIO(result) {
       guard !urls.isEmpty else { throw AccessError("cancelled", "No PDF selected") }
       let selected = try urls.map { url -> (String, Data, [String: Any]) in
@@ -299,14 +332,32 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return ["path": access.url.path, "handleId": handle]
   }
 
-  private func writeBack(_ key: String, sourcePath: String) throws {
+  private func fingerprint(_ url: URL) throws -> SHA256.Digest {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var digest = SHA256()
+    while let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty {
+      digest.update(data: data)
+    }
+    return digest.finalize()
+  }
+
+  private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
     let source = try appFile(URL(fileURLWithPath: sourcePath))
     try checkFile(source)
+    let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
+    let expected = try base.map { try fingerprint($0) }
+    func verifyOriginal(_ url: URL) throws {
+      if let expected = expected, try fingerprint(url) != expected {
+        throw AccessError("original_changed", "The original PDF changed during editing")
+      }
+    }
     let access = try acquire(key)
     defer { access.close() }
     if !access.scoped {
       try checkFile(access.url)
+      try verifyOriginal(access.url)
       try replace(access.url, with: source, coordinated: false)
       return
     }
@@ -316,6 +367,7 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
                                    error: &coordinationError) { url in
       do {
         try self.checkFile(url)
+        try verifyOriginal(url)
         try self.replace(url, with: source, coordinated: true)
       } catch {
         replaceError = error
@@ -350,6 +402,9 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     let handle = try FileHandle(forWritingTo: temporary)
     defer { try? handle.close() }
     try handle.synchronize()
+    if try fingerprint(temporary) != fingerprint(source) {
+      throw AccessError("verify_failed", "Saved bytes did not match the source")
+    }
     if coordinated {
       _ = try files.replaceItemAt(original, withItemAt: temporary)
     } else if rename(temporary.path, original.path) != 0 {

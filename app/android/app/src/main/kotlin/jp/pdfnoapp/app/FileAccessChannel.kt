@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
@@ -27,6 +28,7 @@ internal class FileAccessChannel(
 ) {
     companion object {
         const val PICK_REQUEST = 0x5041
+        const val EXPORT_REQUEST = 0x5042
         private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
@@ -43,6 +45,7 @@ internal class FileAccessChannel(
     private val channel = MethodChannel(messenger, "pdfnoapp/file_access")
     private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
     private var pendingPicker: MethodChannel.Result? = null
+    private var exportSource: File? = null
 
     init {
         channel.setMethodCallHandler(::handle)
@@ -63,8 +66,12 @@ internal class FileAccessChannel(
             pick(call.argument<Boolean>("multiple") ?: true, result)
             return
         }
+        if (call.method == "exportPdf") {
+            export(call, result)
+            return
+        }
         when (call.method) {
-            "openForRead", "close", "isAccessible", "writeBack", "recoverWriteBack",
+            "openForRead", "close", "isAccessible", "canWrite", "writeBack", "recoverWriteBack",
             "persistedDocumentKeys", "forget" -> runIo(result) {
                 when (call.method) {
                     "close" -> descriptors.remove(argument(call, "handleId"))?.close()
@@ -91,7 +98,12 @@ internal class FileAccessChannel(
             } catch (_: Exception) {
                 false
             }
-            "writeBack" -> writeBack(uri, appFile(File(argument(call, "sourcePath"))))
+            "canWrite" -> runCatching { canWrite(uri) }.getOrDefault(false)
+            "writeBack" -> writeBack(
+                uri,
+                appFile(File(argument(call, "sourcePath"))),
+                call.argument<String>("expectedOriginal")?.let { appFile(File(it)) },
+            )
             "recoverWriteBack" -> if (uri.scheme == "file") Unit else recover(uri)
             "forget" -> forget(uri)
             else -> error("Unexpected file access operation")
@@ -137,6 +149,43 @@ internal class FileAccessChannel(
             pendingPicker = null
             result.error("io_error", error.message, null)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun export(call: MethodCall, result: MethodChannel.Result) {
+        if (pendingPicker != null) {
+            result.error("io_error", "A picker is already open", null)
+            return
+        }
+        try {
+            val source = appFile(File(argument(call, "sourcePath")))
+            if (!source.isFile) throw FileNotFoundException("Source PDF does not exist")
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_TITLE, source.name)
+                addFlags(READ or WRITE)
+            }
+            pendingPicker = result
+            exportSource = source
+            activity.startActivityForResult(intent, EXPORT_REQUEST)
+        } catch (error: Exception) {
+            pendingPicker = null
+            exportSource = null
+            result.error("io_error", error.message, null)
+        }
+    }
+
+    fun exported(accepted: Boolean, uri: Uri?) {
+        val source = exportSource ?: return
+        val result = pendingPicker ?: return
+        exportSource = null
+        pendingPicker = null
+        if (!accepted || uri == null) {
+            result.error("cancelled", "No destination selected", null)
+            return
+        }
+        runIo(result) { writeVerified(uri, source, source.inputStream().use(::fingerprint)) }
     }
 
     fun picked(accepted: Boolean, data: Intent?) {
@@ -262,10 +311,31 @@ internal class FileAccessChannel(
         return file
     }
 
-    private fun writeBack(uri: Uri, source: File) {
+    private fun canWrite(uri: Uri): Boolean {
+        if (uri.scheme == "file") {
+            val file = localDocument(uri)
+            return file.canWrite() && file.parentFile?.canWrite() == true
+        }
+        requireGrant(uri, write = true)
+        return resolver.query(uri, arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
+            it.moveToFirst() && (it.getInt(0) and Document.FLAG_SUPPORTS_WRITE) != 0
+        } ?: false
+    }
+
+    private fun verifyOriginal(original: File, expected: File?) {
+        if (expected != null &&
+            original.inputStream().use(::fingerprint) != expected.inputStream().use(::fingerprint)
+        ) {
+            throw AccessError("original_changed", "The original PDF changed during editing")
+        }
+    }
+
+    private fun writeBack(uri: Uri, source: File, expectedOriginal: File?) {
         if (!source.isFile) throw FileNotFoundException("Source file does not exist")
         if (uri.scheme == "file") {
-            atomicCopy(localDocument(uri)) { source.inputStream() }
+            val original = localDocument(uri)
+            verifyOriginal(original, expectedOriginal)
+            atomicCopy(original, source.inputStream().use(::fingerprint)) { source.inputStream() }
             return
         }
         requireGrant(uri, write = true)
@@ -276,6 +346,12 @@ internal class FileAccessChannel(
             throw IOException("Cannot create the write-back backup directory")
         }
         atomicCopy(backup) { input(uri) }
+        try {
+            verifyOriginal(backup, expectedOriginal)
+        } catch (error: Exception) {
+            deleteBackup(backup)
+            throw error
+        }
         try {
             writeVerified(uri, source, expected)
         } catch (error: Exception) {
@@ -307,12 +383,15 @@ internal class FileAccessChannel(
         return File(context.filesDir, "writeback-backup/" + hex(digest) + ".pdf")
     }
 
-    private fun atomicCopy(target: File, input: () -> InputStream) {
+    private fun atomicCopy(target: File, expected: Fingerprint? = null, input: () -> InputStream) {
         val staged = File.createTempFile(".writeback-", ".tmp", target.parentFile)
         try {
             staged.outputStream().use { output ->
                 input().use { it.copyTo(output) }
                 output.fd.sync()
+            }
+            if (expected != null && staged.inputStream().use(::fingerprint) != expected) {
+                throw AccessError("verify_failed", "Saved bytes did not match the source")
             }
             Os.rename(staged.path, target.path)
         } finally {

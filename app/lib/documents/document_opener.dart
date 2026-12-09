@@ -3,7 +3,7 @@ import '../platform/file_access.dart';
 class _SharedRead {
   _SharedRead(this.opened);
 
-  final Future<OpenedDocument> opened;
+  Future<OpenedDocument> opened;
   int references = 0;
 }
 
@@ -26,6 +26,24 @@ class DocumentOpener {
       if (--read.references == 0) _reads.remove(documentKey);
       rethrow;
     }
+  }
+
+  /// Swap the shared native read after a write-back. Existing PDFium readers
+  /// retain the previous handle until their widgets have been removed.
+  Future<({Future<String> path, Future<void> Function() closePrevious})>
+  refresh(String documentKey) async {
+    final read = _reads[documentKey]!;
+    final previous = await read.opened;
+    final opened = await fileAccess.openForRead(documentKey);
+    if (!identical(_reads[documentKey], read)) {
+      await fileAccess.close(opened.handleId);
+      throw StateError('The document closed during reload.');
+    }
+    read.opened = Future.value(opened);
+    return (
+      path: Future.value(opened.path),
+      closePrevious: () => fileAccess.close(previous.handleId),
+    );
   }
 
   Future<void> release(String documentKey) async {
