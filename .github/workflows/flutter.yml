@@ -88,6 +88,10 @@ jobs:
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
     # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: macos-latest
     needs: ios
@@ -108,8 +112,10 @@ jobs:
         with:
           workspaces: app/rust
       - name: Boot simulator
+        env:
+          SIMULATOR_FAMILY: ${{ matrix.device }}
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,os,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(os.environ['SIMULATOR_FAMILY'])))")
           echo "UDID=$UDID" >> $GITHUB_ENV
           xcrun simctl boot "$UDID" || true
           # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
@@ -119,28 +125,55 @@ jobs:
       # 1回15分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
       - name: Integration tests (iOS simulator, with hang guard)
         run: |
+          collect_screenshots() {
+            local container
+            container=$(xcrun simctl get_app_container "$UDID" jp.pdfnoapp.app data) || return
+            mkdir -p "$RUNNER_TEMP/screenshots/attempt-$1"
+            cp "$container"/Library/Caches/m1-screenshots/*.png "$RUNNER_TEMP/screenshots/attempt-$1/"
+          }
+
           for attempt in 1 2; do
             echo "::group::attempt $attempt"
-            if perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test -d "$UDID" --reporter expanded; then
-              echo "::endgroup::"; exit 0
-            fi
+            status=0
+            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test -d "$UDID" --no-uninstall --reporter expanded || status=$?
+            collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
             echo "::endgroup::"
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
             echo "::warning::iOS integration attempt $attempt failed or hung"
             xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
             tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
-            pkill -f xcodebuild || true
-            xcrun simctl shutdown "$UDID" || true
-            xcrun simctl boot "$UDID" || true
-            xcrun simctl bootstatus "$UDID" -b
+            if [ "$attempt" -eq 1 ]; then
+              pkill -f xcodebuild || true
+              xcrun simctl shutdown "$UDID" || true
+              xcrun simctl boot "$UDID" || true
+              xcrun simctl bootstatus "$UDID" -b
+            fi
           done
           exit 1
-      - if: failure()
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-simulator-logs
+          name: ios-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots/**/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-logs-${{ matrix.device }}
           path: ${{ runner.temp }}/sim-*.log
           if-no-files-found: ignore
   android-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            profile: ''
+          - device: tablet
+            profile: Nexus 7
     # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: ubuntu-latest
     needs: android
@@ -173,6 +206,22 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
+          profile: ${{ matrix.profile }}
           disable-animations: true
           working-directory: app
-          script: flutter test integration_test --reporter expanded
+          # The action runs each script line independently. Keep the test and
+          # collection in one shell and propagate the test exit code afterward.
+          script: >-
+            status=0;
+            flutter test integration_test --no-uninstall --reporter expanded || status=$?;
+            mkdir -p "$RUNNER_TEMP/screenshots";
+            adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
+            tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
+            exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
