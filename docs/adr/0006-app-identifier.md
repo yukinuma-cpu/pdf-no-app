@@ -8,7 +8,8 @@ P03 の雛形は暫定 `io.github.yukinumacpu.pdf_no_app` を使っていた。�
 
 ## 決定
 - Android `applicationId` / `namespace` と iOS `PRODUCT_BUNDLE_IDENTIFIER` を `jp.pdfnoapp.app` に統一する。iOS テストターゲットは `jp.pdfnoapp.app.RunnerTests`。
-- 変更可能に保つため、識別子の正本を 1 か所（`app/android/app/build.gradle.kts` の `appId` 定数と `app/ios/Flutter/AppIdentity.xcconfig`）に寄せ、`tool/rename_app_id.md` に変更手順を残す。Kotlin パッケージ名（ソースのディレクトリ）は applicationId と独立して変更できるため、識別子変更でソースを動かさずに済む構成にする。
+- 変更可能に保つため、`tool/set_app_id.py <新ID>` で Android の namespace/applicationId、Kotlin パッケージ（ディレクトリ移動含む）、iOS の PRODUCT_BUNDLE_IDENTIFIER（RunnerTests 含む）を一括変更できるようにした。
+- 表示名は Android `android:label`、iOS `CFBundleDisplayName`/`CFBundleName` を「PDFのアプリ」とする。
 
 ## 利用可否の確認（2026-12-09、公開情報のみ）
 | 確認先 | 結果 | 備考 |
