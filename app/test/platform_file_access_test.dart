@@ -1,0 +1,154 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/platform/file_access.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger = binding.defaultBinaryMessenger;
+  const channel = MethodChannel('pdfnoapp/file_access');
+  const access = FileAccess();
+  const key = 'content://provider/document/123';
+
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('encodes every channel call and decodes typed responses', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'pickPdfs' => [
+          {'documentKey': key, 'displayName': 'a.pdf', 'size': 42},
+          {'documentKey': 'other', 'displayName': 'b.pdf'},
+        ],
+        'openForRead' => {'path': '/proc/self/fd/19', 'handleId': 'handle'},
+        'isAccessible' => true,
+        'persistedDocumentKeys' => [key],
+        _ => null,
+      };
+    });
+
+    final picked = await access.pickPdfs(multiple: false);
+    expect(picked.first.documentKey, key);
+    expect(picked.first.displayName, 'a.pdf');
+    expect(picked.first.size, 42);
+    expect(picked.last.size, isNull);
+    await access.pickPdfs();
+    final opened = await access.openForRead(key);
+    expect(opened.path, '/proc/self/fd/19');
+    expect(opened.handleId, 'handle');
+    await access.close(opened.handleId);
+    expect(await access.isAccessible(key), isTrue);
+    await access.writeBack(key, '/tmp/work.pdf');
+    await access.recoverWriteBack(key);
+    expect(await access.persistedDocumentKeys(), [key]);
+    await access.forget(key);
+
+    expect(calls.map((call) => [call.method, call.arguments]), [
+      [
+        'pickPdfs',
+        {'multiple': false},
+      ],
+      [
+        'pickPdfs',
+        {'multiple': true},
+      ],
+      [
+        'openForRead',
+        {'documentKey': key},
+      ],
+      [
+        'close',
+        {'handleId': 'handle'},
+      ],
+      [
+        'isAccessible',
+        {'documentKey': key},
+      ],
+      [
+        'writeBack',
+        {'documentKey': key, 'sourcePath': '/tmp/work.pdf'},
+      ],
+      [
+        'recoverWriteBack',
+        {'documentKey': key},
+      ],
+      ['persistedDocumentKeys', null],
+      [
+        'forget',
+        {'documentKey': key},
+      ],
+    ]);
+  });
+
+  for (final code in [
+    'permission_lost',
+    'not_found',
+    'io_error',
+    'verify_failed',
+    'cancelled',
+  ]) {
+    test('preserves the native $code error', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: code, message: 'Native message');
+      });
+      final result = switch (code) {
+        'cancelled' => access.pickPdfs(),
+        'verify_failed' => access.writeBack(key, '/tmp/work.pdf'),
+        _ => access.openForRead(key),
+      };
+      await expectLater(
+        result,
+        throwsA(
+          isA<PlatformException>()
+              .having((error) => error.code, 'code', code)
+              .having((error) => error.message, 'message', 'Native message'),
+        ),
+      );
+    });
+  }
+
+  test(
+    'fake models selection, independent handles, saves and forgetting',
+    () async {
+      final fake = FakeFileAccess()
+        ..nextSelection = const [
+          PickedDocument(documentKey: key, displayName: 'a.pdf'),
+          PickedDocument(documentKey: 'other', displayName: 'b.pdf'),
+        ]
+        ..selectionPaths[key] = '/original.pdf'
+        ..files['/original.pdf'] = Uint8List.fromList([1])
+        ..files['/source.pdf'] = Uint8List.fromList([2, 3]);
+
+      expect(await fake.pickPdfs(multiple: false), hasLength(1));
+      expect(await fake.persistedDocumentKeys(), [key]);
+      expect(await fake.isAccessible(key), isTrue);
+      final first = await fake.openForRead(key);
+      final second = await fake.openForRead(key);
+      expect(first.path, '/original.pdf');
+      expect(second.handleId, isNot(first.handleId));
+      await fake.close(first.handleId);
+      await fake.close(first.handleId);
+      expect(fake.openHandles.keys, [second.handleId]);
+
+      await fake.writeBack(key, '/source.pdf');
+      fake.files['/source.pdf']![0] = 0;
+      expect(fake.files[first.path], [2, 3]);
+      await fake.recoverWriteBack(key);
+      fake.files.remove(first.path);
+      expect(await fake.isAccessible(key), isFalse);
+      await expectLater(fake.openForRead(key), throwsA(hasCode('not_found')));
+      await fake.close(second.handleId);
+      await fake.forget(key);
+      expect(await fake.persistedDocumentKeys(), isEmpty);
+      await expectLater(
+        fake.openForRead(key),
+        throwsA(hasCode('permission_lost')),
+      );
+      await expectLater(fake.pickPdfs(), throwsA(hasCode('cancelled')));
+    },
+  );
+}
+
+Matcher hasCode(String code) =>
+    isA<PlatformException>().having((error) => error.code, 'code', code);
