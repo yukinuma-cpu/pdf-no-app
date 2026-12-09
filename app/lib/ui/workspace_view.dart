@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../documents/workspace_documents.dart';
+import '../home/settings_store.dart';
 import '../workspace/workspace.dart';
+import 'reader_toolbar.dart';
 
-/// タブ・分割・フローティングを表示するワークスペース画面（P03/P04 の試作）。
+/// タブ・分割・フローティングを表示するワークスペース画面。
 /// この画面には広告を表示しない（D-002）。
 class WorkspacePage extends StatefulWidget {
   const WorkspacePage({
@@ -15,12 +20,16 @@ class WorkspacePage extends StatefulWidget {
     required this.ids,
     required this.documents,
     required this.onChanged,
+    required this.display,
+    required this.onDisplayChanged,
   });
 
   final Workspace initial;
   final IdGen ids;
   final WorkspaceDocuments documents;
   final ValueChanged<Workspace> onChanged;
+  final ValueNotifier<DisplaySettings> display;
+  final Future<void> Function(DisplaySettings) onDisplayChanged;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -28,6 +37,41 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
+  final _readers = <String, ReaderActions>{};
+  bool _fullScreen = false;
+  Future<void> _systemUiChange = Future.value();
+
+  void _toggleFullScreen() {
+    FocusScope.of(context).unfocus();
+    setState(() => _fullScreen = !_fullScreen);
+    _setSystemUi(_fullScreen);
+  }
+
+  void _setSystemUi(bool immersive) {
+    _systemUiChange = _systemUiChange
+        .then((_) async {
+          await SystemChrome.setEnabledSystemUIMode(
+            immersive ? SystemUiMode.immersive : SystemUiMode.edgeToEdge,
+          );
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            // Keep dispatch order without waiting for the optional native reply.
+            unawaited(
+              const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
+                  .invokeMethod<void>('setImmersive', immersive)
+                  .catchError(
+                    (Object error) => debugPrint('system UI: $error'),
+                  ),
+            );
+          }
+        })
+        .catchError((Object error) => debugPrint('system UI: $error'));
+  }
+
+  @override
+  void dispose() {
+    if (_fullScreen) _setSystemUi(false);
+    super.dispose();
+  }
 
   void _set(Workspace w) {
     setState(() => _w = w);
@@ -42,8 +86,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
     _set(next);
   }
 
-  Future<void> _close(ViewState view) async {
-    final next = _w.closeView(view.id);
+  Future<void> _close(String id) async {
+    final view = _w.allViews.where((view) => view.id == id).firstOrNull;
+    if (view == null) return;
+    final next = _w.closeView(id);
     final closing = widget.documents.close(
       view,
       last: !next.openDocumentKeys.contains(view.documentKey),
@@ -61,57 +107,195 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }
 
-  void _pageChanged(String id, int page) {
-    if (!mounted) return;
-    _set(_w.updateView(id, (view) => view.copyWith(page: page)));
+  void _positionChanged(ViewState view) {
+    if (!mounted || !_w.visibleViewIds.contains(view.id)) return;
+    _w = _w.updateView(view.id, (_) => view);
+    widget.onChanged(_w);
+    widget.documents.schedulePosition(
+      view,
+      onError: () {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('閲覧位置を保存できませんでした。')));
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('ワークスペース'),
-        actions: [
-          IconButton(
-            tooltip: '左右に分割',
-            icon: const Icon(Icons.vertical_split),
-            onPressed: () =>
-                _addViews(_w.splitFocused(SplitAxis.horizontal, widget.ids)),
+    final visible = _w.visibleViewIds;
+    final focused = _w.groupById(_w.focusedGroupId)?.active;
+    final reader = focused == null || !visible.contains(focused.id)
+        ? null
+        : _readers[focused.id];
+    return PopScope<void>(
+      canPop: !_fullScreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _fullScreen) _toggleFullScreen();
+      },
+      child: Scaffold(
+        appBar: _fullScreen
+            ? null
+            : AppBar(
+                title: const Text('ワークスペース', overflow: TextOverflow.ellipsis),
+                actions: [
+                  IconButton(
+                    tooltip: '全画面',
+                    icon: const Icon(Icons.fullscreen),
+                    onPressed: _toggleFullScreen,
+                  ),
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: 'ワークスペースの表示と操作',
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.splitFocused(SplitAxis.horizontal, widget.ids),
+                        ),
+                        child: const Text('左右に分割'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.splitFocused(SplitAxis.vertical, widget.ids),
+                        ),
+                        child: const Text('上下に分割'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.addFloating(focused?.documentKey, widget.ids),
+                        ),
+                        child: const Text('フローティングで開く'),
+                      ),
+                      for (final window in _w.floats.where(
+                        (window) => window.minimized,
+                      ))
+                        PopupMenuItem(
+                          value: () => _set(
+                            _w
+                                .updateFloating(
+                                  window.group.id,
+                                  (f) => f.copyWith(minimized: false),
+                                )
+                                .bringToFront(window.group.id),
+                          ),
+                          child: Text(
+                            'フローティングを復元: ${window.group.active == null ? '空のウィンドウ' : widget.documents.title(window.group.active!.documentKey)}',
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: _showDisplaySettings,
+                        child: const Text('表示設定'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+        body: SafeArea(
+          top: !_fullScreen,
+          bottom: !_fullScreen,
+          child: Column(
+            children: [
+              if (!_fullScreen && reader != null)
+                ReaderToolbar(key: ValueKey(focused!.id), reader: reader),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => Stack(
+                    children: [
+                      Positioned.fill(child: _pane(_w.root, visible)),
+                      for (final f in _w.floats)
+                        if (!f.minimized) _floating(f, box.biggest, visible),
+                      if (_fullScreen)
+                        PositionedDirectional(
+                          end: 12,
+                          bottom: 12,
+                          child: SafeArea(
+                            child: IconButton.filledTonal(
+                              tooltip: '全画面を終了',
+                              icon: const Icon(Icons.fullscreen_exit),
+                              onPressed: _toggleFullScreen,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: '上下に分割',
-            icon: const Icon(Icons.horizontal_split),
-            onPressed: () =>
-                _addViews(_w.splitFocused(SplitAxis.vertical, widget.ids)),
-          ),
-          IconButton(
-            tooltip: 'フローティングで開く',
-            icon: const Icon(Icons.picture_in_picture),
-            onPressed: () {
-              final key = _w.groupById(_w.focusedGroupId)?.active?.documentKey;
-              _addViews(_w.addFloating(key, widget.ids));
-            },
-          ),
-        ],
-      ),
-      body: LayoutBuilder(
-        builder: (context, box) => Stack(
-          children: [
-            Positioned.fill(child: _pane(_w.root)),
-            for (final f in _w.floats)
-              if (!f.minimized) _floating(f, box.biggest),
-          ],
         ),
       ),
     );
   }
 
-  Widget _pane(PaneNode n) => switch (n) {
-    TabGroup() => _tabGroup(n),
-    Split() => _split(n),
+  void _showDisplaySettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: ValueListenableBuilder(
+          valueListenable: widget.display,
+          builder: (context, settings, _) {
+            Future<void> save(DisplaySettings next) async {
+              try {
+                await widget.onDisplayChanged(next);
+              } catch (_) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('表示設定を保存できませんでした。')),
+                );
+              }
+            }
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('表示設定', style: Theme.of(context).textTheme.titleLarge),
+                  DropdownButton<AppTheme>(
+                    isExpanded: true,
+                    value: settings.theme,
+                    items: const [
+                      DropdownMenuItem(
+                        value: AppTheme.system,
+                        child: Text('システム'),
+                      ),
+                      DropdownMenuItem(
+                        value: AppTheme.light,
+                        child: Text('ライト'),
+                      ),
+                      DropdownMenuItem(
+                        value: AppTheme.dark,
+                        child: Text('ダーク'),
+                      ),
+                    ],
+                    onChanged: (theme) {
+                      if (theme != null) save(settings.copyWith(theme: theme));
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('ページ色を反転'),
+                    value: settings.invertPages,
+                    onChanged: (invert) =>
+                        save(settings.copyWith(invertPages: invert)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _pane(PaneNode n, Set<String> visible) => switch (n) {
+    TabGroup() => _tabGroup(n, visible),
+    Split() => _split(n, visible),
   };
 
-  Widget _split(Split s) {
+  Widget _split(Split s, Set<String> visible) {
     final horizontal = s.axis == SplitAxis.horizontal;
     return LayoutBuilder(
       builder: (context, box) {
@@ -132,13 +316,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
           ),
         );
         final children = [
-          SizedBox(
-            width: horizontal ? a - 4 : null,
-            height: horizontal ? null : a - 4,
-            child: _pane(s.first),
-          ),
+          if (!_fullScreen)
+            SizedBox(
+              width: horizontal ? a - 4 : null,
+              height: horizontal ? null : a - 4,
+              child: _pane(s.first, visible),
+            ),
           divider,
-          Expanded(child: _pane(s.second)),
+          Expanded(child: _pane(s.second, visible)),
         ];
         return horizontal
             ? Row(children: children)
@@ -147,7 +332,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     );
   }
 
-  Widget _tabGroup(TabGroup g) {
+  Widget _tabGroup(TabGroup g, Set<String> visible) {
     final focused = g.id == _w.focusedGroupId;
     final active = g.active;
     final scheme = Theme.of(context).colorScheme;
@@ -170,19 +355,38 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     label: widget.documents.title(g.tabs[i].documentKey),
                     selected: i == g.activeIndex,
                     onTap: () => _set(_w.activateTab(g.id, i)),
-                    onClose: () => _close(g.tabs[i]),
+                    onClose: () => _close(g.tabs[i].id),
                   ),
               ],
             ),
           ),
           Expanded(
-            child: active == null
+            child: active == null || !visible.contains(active.id)
                 ? const Center(child: Text('タブがありません'))
-                : _DocumentView(
-                    key: ValueKey(active.id),
-                    view: active,
-                    path: widget.documents.path(active),
-                    onPageChanged: (page) => _pageChanged(active.id, page),
+                : Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) {
+                      if (focused) return;
+                      _set(
+                        _w.floats.any((f) => f.group.id == g.id)
+                            ? _w.bringToFront(g.id)
+                            : _w.activateTab(g.id, g.activeIndex),
+                      );
+                    },
+                    child: _DocumentView(
+                      key: ValueKey(active.id),
+                      view: active,
+                      path: widget.documents.path(active),
+                      display: widget.display,
+                      onPositionChanged: _positionChanged,
+                      onReady: (reader) =>
+                          setState(() => _readers[active.id] = reader),
+                      onDetach: (reader) {
+                        if (identical(_readers[active.id], reader)) {
+                          _readers.remove(active.id);
+                        }
+                      },
+                    ),
                   ),
           ),
         ],
@@ -190,59 +394,64 @@ class _WorkspacePageState extends State<WorkspacePage> {
     );
   }
 
-  Widget _floating(FloatingWindow f, Size area) {
+  Widget _floating(FloatingWindow f, Size area, Set<String> visible) {
+    final maxX = math.max(0.0, area.width - f.width);
+    final maxY = math.max(0.0, area.height - f.height);
     return Positioned(
-      left: f.x,
-      top: f.y,
-      width: f.width,
-      height: f.height,
+      key: ValueKey(f.group.id),
+      left: f.x.clamp(0, maxX),
+      top: f.y.clamp(0, maxY),
+      width: math.min(f.width, area.width),
+      height: math.min(f.height, area.height),
       child: Material(
         elevation: 8,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
-            GestureDetector(
-              onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
-              onPanUpdate: (d) => _set(
-                _w.updateFloating(
-                  f.group.id,
-                  (fw) => fw.copyWith(
-                    x: (fw.x + d.delta.dx).clamp(
-                      0,
-                      math.max(0, area.width - 80),
-                    ),
-                    y: (fw.y + d.delta.dy).clamp(
-                      0,
-                      math.max(0, area.height - 40),
+            if (!_fullScreen)
+              GestureDetector(
+                onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
+                onPanUpdate: (d) => _set(
+                  _w.updateFloating(
+                    f.group.id,
+                    (fw) => fw.copyWith(
+                      x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(0, maxX),
+                      y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(0, maxY),
                     ),
                   ),
                 ),
-              ),
-              child: Container(
-                height: 28,
-                color: Theme.of(context).colorScheme.secondaryContainer,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 8),
-                    const Icon(Icons.drag_indicator, size: 16),
-                    const Spacer(),
-                    IconButton(
-                      iconSize: 16,
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.minimize),
-                      onPressed: () => _set(
-                        _w.updateFloating(
-                          f.group.id,
-                          (fw) => fw.copyWith(minimized: true),
-                        ),
+                child: Container(
+                  height: 28,
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 8),
+                      const Icon(Icons.drag_indicator, size: 16),
+                      const Spacer(),
+                      IconButton(
+                        iconSize: 16,
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.minimize),
+                        onPressed: () {
+                          final next = _w.updateFloating(
+                            f.group.id,
+                            (fw) => fw.copyWith(minimized: true),
+                          );
+                          final group = next.allGroups.firstWhere(
+                            (g) =>
+                                g.active != null &&
+                                next.visibleViewIds.contains(g.active!.id),
+                            orElse: () => next.allGroups.first,
+                          );
+                          _set(next.copyWith(focusedGroupId: group.id));
+                        },
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(child: _tabGroup(f.group)),
+            Expanded(child: _tabGroup(f.group, visible)),
           ],
         ),
       ),
@@ -271,30 +480,232 @@ class _TabChip extends StatelessWidget {
         selected: selected,
         onPressed: onTap,
         onDeleted: onClose,
+        deleteButtonTooltipMessage: 'タブを閉じる',
       ),
     );
   }
 }
 
-/// 1 ビュー分の PDF 表示。同じ documentKey の PdfDocumentRef は pdfrx 側で共有される
-/// （PdfDocumentRefKey が同一のため）。ページ・倍率はビューごとに独立。
-class _DocumentView extends StatelessWidget {
+/// 表示中のビューだけがコントローラーと描画キャッシュを所有する。
+class _DocumentView extends StatefulWidget {
   const _DocumentView({
     super.key,
     required this.view,
     required this.path,
-    required this.onPageChanged,
+    required this.display,
+    required this.onPositionChanged,
+    required this.onReady,
+    required this.onDetach,
   });
+
   final ViewState view;
   final Future<String> path;
+  final ValueListenable<DisplaySettings> display;
+  final ValueChanged<ViewState> onPositionChanged;
+  final ValueChanged<ReaderActions> onReady;
+  final ValueChanged<ReaderActions> onDetach;
 
-  /// 0 始まりのページ番号を通知する（ビューごとの状態として保存）。
-  final ValueChanged<int> onPageChanged;
+  @override
+  State<_DocumentView> createState() => _DocumentViewState();
+}
+
+const _invertedPages = ColorFilter.matrix([
+  -1,
+  0,
+  0,
+  0,
+  255,
+  0,
+  -1,
+  0,
+  0,
+  255,
+  0,
+  0,
+  -1,
+  0,
+  255,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
+const _originalPages = ColorFilter.matrix([
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
+
+class _DocumentViewState extends State<_DocumentView> {
+  final _controller = PdfViewerController();
+  late final _reader = _PdfReader(_controller, widget.display);
+  late final _initialPage = widget.view.page + 1;
+  late final _params = PdfViewerParams(
+    onViewerReady: _ready,
+    onPageChanged: (_) => _queuePosition(),
+    errorBannerBuilder: (_, _, _, _) =>
+        const Center(child: Text('PDFを読み込めませんでした。')),
+    textSelectionParams: const PdfTextSelectionParams(),
+    customizeContextMenuItems: (_, items) {
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final label = switch (item.type) {
+          ContextMenuButtonType.copy => 'コピー',
+          ContextMenuButtonType.selectAll => 'すべて選択',
+          _ => item.label,
+        };
+        items[i] = ContextMenuButtonItem(
+          onPressed: item.onPressed,
+          type: item.type,
+          label: label,
+        );
+      }
+    },
+    linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _openLink),
+    pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
+  );
+  bool _restoring = true;
+  bool _positionQueued = false;
+  ViewState? _lastReported;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_queuePosition);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DocumentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final view = widget.view;
+    if (identical(view, _lastReported) ||
+        (view.page == oldWidget.view.page &&
+            view.savedZoom == oldWidget.view.savedZoom)) {
+      return;
+    }
+    _lastReported = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_restoring && identical(view, widget.view)) {
+        unawaited(_restore(view, jump: true));
+      }
+    });
+  }
+
+  Future<void> _ready(PdfDocument _, PdfViewerController controller) async {
+    await _restore(widget.view);
+    if (mounted && controller.isReady) widget.onReady(_reader);
+  }
+
+  Future<void> _restore(ViewState view, {bool jump = false}) async {
+    if (!_controller.isReady) return;
+    _restoring = true;
+    try {
+      if (jump && _controller.pageCount > 0) {
+        await _controller.goToPage(
+          pageNumber: view.page + 1,
+          duration: Duration.zero,
+        );
+      }
+      final zoom = view.savedZoom;
+      if (mounted &&
+          _controller.isReady &&
+          zoom != null &&
+          zoom.isFinite &&
+          zoom > 0 &&
+          (zoom - _controller.currentZoom).abs() > 0.001) {
+        await _controller.setZoom(
+          _controller.centerPosition,
+          zoom,
+          duration: Duration.zero,
+        );
+      }
+    } finally {
+      _restoring = false;
+      _queuePosition();
+    }
+  }
+
+  void _queuePosition() {
+    if (!mounted || _restoring || _positionQueued) return;
+    _positionQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _positionQueued = false;
+      if (!mounted || _restoring || !_controller.isReady) return;
+      final page = _controller.pageNumber;
+      final zoom = _controller.currentZoom;
+      if (page == null || !zoom.isFinite || zoom <= 0) return;
+      final previous = _lastReported ?? widget.view;
+      if (page - 1 != previous.page ||
+          previous.savedZoom == null ||
+          (zoom - previous.zoom).abs() > 0.001) {
+        final updated = widget.view.copyWith(page: page - 1, zoom: zoom);
+        _lastReported = updated;
+        widget.onPositionChanged(updated);
+      }
+      _reader.refreshPage();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _openLink(PdfLink link) {
+    if (link.dest != null && _controller.isReady) {
+      unawaited(_controller.goToDest(link.dest));
+      return;
+    }
+    final url = link.url;
+    if (url == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('外部リンク'),
+        content: SelectableText(url.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('閉じる'),
+          ),
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: url.toString()));
+              Navigator.pop(context);
+            },
+            child: const Text('リンクをコピー'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.onDetach(_reader);
+    _controller.removeListener(_queuePosition);
+    _reader.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder(
-      future: path,
+      future: widget.path,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Center(child: Text('PDFを読み込めませんでした。'));
@@ -303,18 +714,148 @@ class _DocumentView extends StatelessWidget {
         if (localPath == null) {
           return const Center(child: CircularProgressIndicator());
         }
-        return PdfViewer.file(
-          localPath,
-          initialPageNumber: view.page + 1,
-          params: PdfViewerParams(
-            onPageChanged: (pageNumber) {
-              if (pageNumber != null && pageNumber - 1 != view.page) {
-                onPageChanged(pageNumber - 1);
-              }
-            },
+        return ValueListenableBuilder(
+          valueListenable: widget.display,
+          child: PdfViewer.file(
+            localPath,
+            controller: _controller,
+            initialPageNumber: _initialPage,
+            params: _params,
+          ),
+          builder: (context, display, child) => ColorFiltered(
+            colorFilter: display.invertPages ? _invertedPages : _originalPages,
+            child: child,
           ),
         );
       },
     );
+  }
+}
+
+class _PdfReader extends ChangeNotifier implements ReaderActions {
+  _PdfReader(this.controller, this.display) {
+    searcher.addListener(notifyListeners);
+  }
+
+  final PdfViewerController controller;
+  final ValueListenable<DisplaySettings> display;
+  late final PdfTextSearcher searcher = PdfTextSearcher(
+    controller,
+    // A text-only ensureVisible can leave the previous page dominant after
+    // the search controls close and the viewport grows.
+    onNavigateToMatch: (controller, match) async {
+      if (controller.pageNumber != match.pageNumber) {
+        await controller.goToPage(
+          pageNumber: match.pageNumber,
+          anchor: PdfPageAnchor.center,
+        );
+      }
+      final index = searcher.currentIndex;
+      if (!_ready ||
+          index == null ||
+          !identical(searcher.matches[index], match)) {
+        return;
+      }
+      final bounds = controller.calcRectForRectInsidePage(
+        pageNumber: match.pageNumber,
+        rect: match.bounds,
+      );
+      final visible = controller.visibleRect;
+      if (!visible.contains(bounds.topLeft) ||
+          !visible.contains(bounds.bottomRight)) {
+        await controller.ensureVisible(bounds, margin: 50);
+      }
+    },
+  );
+  int _reportedPage = 0;
+  int _reportedCount = 0;
+  bool _disposed = false;
+
+  bool get _ready => !_disposed && controller.isReady;
+
+  @override
+  int get page => _ready ? controller.pageNumber ?? 1 : 1;
+
+  @override
+  int get pageCount => _ready ? controller.pageCount : 0;
+
+  void refreshPage() {
+    if (_reportedPage == page && _reportedCount == pageCount) return;
+    _reportedPage = page;
+    _reportedCount = pageCount;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> goToPage(int page) async {
+    if (_ready) await controller.goToPage(pageNumber: page);
+  }
+
+  @override
+  String get matchCount {
+    final count = searcher.matches.length;
+    if (searcher.isSearching) return '検索中（$count件）';
+    final index = searcher.currentIndex;
+    return index == null ? '$count件' : '${index + 1} / $count 件';
+  }
+
+  @override
+  bool get hasMatches => searcher.matches.isNotEmpty;
+
+  @override
+  void search(String query) {
+    if (!_ready) return;
+    if (query.trim().isEmpty) {
+      searcher.resetTextSearch();
+    } else {
+      searcher.startTextSearch(query.trim());
+    }
+  }
+
+  @override
+  Future<void> moveMatch({required bool forward}) async {
+    if (!_ready) return;
+    if (forward) {
+      await searcher.goToNextMatch();
+    } else {
+      await searcher.goToPrevMatch();
+    }
+  }
+
+  ReaderOutlineEntry _outlineEntry(PdfOutlineNode node) => ReaderOutlineEntry(
+    node.title,
+    node.children.map(_outlineEntry).toList(),
+    navigate: node.dest == null
+        ? null
+        : () {
+            if (_ready) unawaited(controller.goToDest(node.dest));
+          },
+  );
+
+  @override
+  Future<List<ReaderOutlineEntry>> loadOutline() async {
+    if (!_ready) return [];
+    final nodes = await controller.useDocument((doc) => doc.loadOutline());
+    return nodes?.map(_outlineEntry).toList() ?? [];
+  }
+
+  @override
+  Widget thumbnail(int page) {
+    if (!_ready) return const SizedBox.shrink();
+    final preview = PdfPageView(
+      document: controller.document,
+      pageNumber: page,
+      maximumDpi: 36,
+    );
+    return display.value.invertPages
+        ? ColorFiltered(colorFilter: _invertedPages, child: preview)
+        : preview;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    searcher.dispose();
+    super.dispose();
   }
 }

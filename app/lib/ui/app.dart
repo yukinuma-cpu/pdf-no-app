@@ -9,37 +9,90 @@ import '../history/history_page.dart';
 import '../history/history_repository.dart';
 import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
+import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../workspace/workspace.dart';
 import 'workspace_view.dart';
 
-class PdfNoApp extends StatelessWidget {
+class PdfNoApp extends StatefulWidget {
   const PdfNoApp({super.key, required this.services});
 
   final AppServices services;
 
   @override
+  State<PdfNoApp> createState() => _PdfNoAppState();
+}
+
+class _PdfNoAppState extends State<PdfNoApp> {
+  final _display = ValueNotifier(const DisplaySettings());
+  Future<void> _saving = Future.value();
+  bool _changed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.services.settings.loadDisplaySettings().then((settings) {
+      if (mounted && !_changed) _display.value = settings;
+    }, onError: (Object error) => debugPrint('display settings: $error'));
+  }
+
+  Future<void> _saveDisplay(DisplaySettings settings) {
+    _changed = true;
+    _display.value = settings;
+    final store = widget.services.settings;
+    final next = _saving.then((_) => store.saveDisplaySettings(settings));
+    _saving = next.catchError((Object _) {});
+    return next;
+  }
+
+  @override
+  void dispose() {
+    _display.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'PDFのアプリ',
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF2F6FDE),
-        useMaterial3: true,
+    return ValueListenableBuilder(
+      valueListenable: _display,
+      builder: (context, settings, home) => MaterialApp(
+        title: 'PDFのアプリ',
+        theme: ThemeData(
+          colorSchemeSeed: const Color(0xFF2F6FDE),
+          useMaterial3: true,
+        ),
+        darkTheme: ThemeData(
+          colorSchemeSeed: const Color(0xFF2F6FDE),
+          brightness: Brightness.dark,
+          useMaterial3: true,
+        ),
+        themeMode: switch (settings.theme) {
+          AppTheme.system => ThemeMode.system,
+          AppTheme.light => ThemeMode.light,
+          AppTheme.dark => ThemeMode.dark,
+        },
+        home: home,
       ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF2F6FDE),
-        brightness: Brightness.dark,
-        useMaterial3: true,
+      child: HomePage(
+        services: widget.services,
+        display: _display,
+        onDisplayChanged: _saveDisplay,
       ),
-      home: HomePage(services: services),
     );
   }
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.services});
+  const HomePage({
+    super.key,
+    required this.services,
+    required this.display,
+    required this.onDisplayChanged,
+  });
 
   final AppServices services;
+  final ValueNotifier<DisplaySettings> display;
+  final Future<void> Function(DisplaySettings) onDisplayChanged;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -171,6 +224,8 @@ class _HomePageState extends State<HomePage> {
           initial: _workspace,
           ids: _ids,
           documents: _documents,
+          display: widget.display,
+          onDisplayChanged: widget.onDisplayChanged,
           onChanged: (workspace) => _workspace = workspace,
         ),
       ),

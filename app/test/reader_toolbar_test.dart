@@ -1,0 +1,137 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/ui/reader_toolbar.dart';
+
+class _Reader extends ChangeNotifier implements ReaderActions {
+  @override
+  int page = 1;
+  @override
+  int pageCount = 300;
+  String query = '';
+  bool? movedForward;
+  final builtThumbnails = <int>{};
+  List<ReaderOutlineEntry> outline = [];
+
+  @override
+  Future<void> goToPage(int page) async {
+    this.page = page;
+    notifyListeners();
+  }
+
+  @override
+  bool get hasMatches => query.isNotEmpty;
+
+  @override
+  String get matchCount => hasMatches ? '1 / 2 件' : '0件';
+
+  @override
+  void search(String query) {
+    this.query = query;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> moveMatch({required bool forward}) async {
+    movedForward = forward;
+  }
+
+  @override
+  Future<List<ReaderOutlineEntry>> loadOutline() async => outline;
+
+  @override
+  Widget thumbnail(int page) {
+    builtThumbnails.add(page);
+    return Text('プレビュー $page');
+  }
+}
+
+void main() {
+  late _Reader reader;
+  setUp(() => reader = _Reader());
+
+  Future<void> showToolbar(WidgetTester tester) => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(body: ReaderToolbar(reader: reader)),
+    ),
+  );
+
+  testWidgets('page jump validates input and updates the indicator', (
+    tester,
+  ) async {
+    await showToolbar(tester);
+    await tester.tap(find.text('1 / 300'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '301');
+    await tester.tap(find.text('移動'));
+    await tester.pumpAndSettle();
+    expect(find.text('ページ番号が範囲外です'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '12');
+    await tester.tap(find.text('移動'));
+    await tester.pumpAndSettle();
+    expect(find.text('12 / 300'), findsOneWidget);
+  });
+
+  testWidgets('search reports count, moves in both directions and clears', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await showToolbar(tester);
+    await tester.tap(find.byTooltip('テキスト検索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'page 2');
+    await tester.pumpAndSettle();
+    expect(reader.query, 'page 2');
+    expect(find.text('1 / 2 件'), findsOneWidget);
+    await tester.tap(find.byTooltip('次の一致'));
+    expect(reader.movedForward, isTrue);
+    await tester.tap(find.byTooltip('前の一致'));
+    expect(reader.movedForward, isFalse);
+    await tester.tap(find.byTooltip('検索を閉じる'));
+    await tester.pumpAndSettle();
+    expect(reader.query, isEmpty);
+  });
+
+  testWidgets('outline shows empty state and navigates nested entries', (
+    tester,
+  ) async {
+    await showToolbar(tester);
+    await tester.tap(find.byTooltip('目次'));
+    await tester.pumpAndSettle();
+    expect(find.text('目次はありません'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    reader.outline = [
+      ReaderOutlineEntry('章', [
+        ReaderOutlineEntry('節', [], navigate: () => reader.goToPage(7)),
+      ]),
+    ];
+    await tester.tap(find.byTooltip('目次'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('節'));
+    await tester.pumpAndSettle();
+    expect(find.text('7 / 300'), findsOneWidget);
+  });
+
+  testWidgets('thumbnail grid builds on demand and selects a page', (
+    tester,
+  ) async {
+    await showToolbar(tester);
+    await tester.tap(find.byTooltip('サムネイル'));
+    await tester.pumpAndSettle();
+    expect(reader.builtThumbnails, contains(2));
+    expect(reader.builtThumbnails, isNot(contains(300)));
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == '1ページ' &&
+            widget.properties.selected == true,
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('プレビュー 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 300'), findsOneWidget);
+  });
+}

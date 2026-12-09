@@ -15,17 +15,20 @@ class ViewState {
     required this.id,
     required this.documentKey,
     this.page = 0,
-    this.zoom = 1.0,
+    double? zoom,
     this.scrollX = 0,
     this.scrollY = 0,
-  });
+  }) : savedZoom = zoom;
 
   final String id;
 
   /// プラットフォーム層で正規化した文書識別子。同じキーは同じ DocumentSession を共有する。
   final String documentKey;
   final int page;
-  final double zoom;
+
+  /// 未表示のビューでは、ビューアが画面に合わせた初期倍率を選ぶ。
+  final double? savedZoom;
+  double get zoom => savedZoom ?? 1.0;
   final double scrollX;
   final double scrollY;
 
@@ -38,7 +41,7 @@ class ViewState {
     id: id,
     documentKey: documentKey,
     page: page ?? this.page,
-    zoom: zoom ?? this.zoom,
+    zoom: zoom ?? savedZoom,
     scrollX: scrollX ?? this.scrollX,
     scrollY: scrollY ?? this.scrollY,
   );
@@ -47,7 +50,7 @@ class ViewState {
     'id': id,
     'doc': documentKey,
     'page': page,
-    'zoom': zoom,
+    if (savedZoom != null) 'zoom': savedZoom,
     'sx': scrollX,
     'sy': scrollY,
   };
@@ -56,7 +59,7 @@ class ViewState {
     id: j['id']! as String,
     documentKey: j['doc']! as String,
     page: (j['page'] as num?)?.toInt() ?? 0,
-    zoom: (j['zoom'] as num?)?.toDouble() ?? 1.0,
+    zoom: (j['zoom'] as num?)?.toDouble(),
     scrollX: (j['sx'] as num?)?.toDouble() ?? 0,
     scrollY: (j['sy'] as num?)?.toDouble() ?? 0,
   );
@@ -263,8 +266,18 @@ class Workspace {
   // ---- 操作 ----
 
   /// フォーカス中のタブ群に文書を新しいタブとして開く。
-  Workspace openDocument(String documentKey, IdGen ids, {int page = 0}) {
-    final view = ViewState(id: ids(), documentKey: documentKey, page: page);
+  Workspace openDocument(
+    String documentKey,
+    IdGen ids, {
+    int page = 0,
+    double? zoom,
+  }) {
+    final view = ViewState(
+      id: ids(),
+      documentKey: documentKey,
+      page: page,
+      zoom: zoom,
+    );
     return _updateGroup(
       focusedGroupId,
       (g) => g.copyWith(tabs: [...g.tabs, view], activeIndex: g.tabs.length),

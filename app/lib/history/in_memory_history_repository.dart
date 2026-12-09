@@ -70,6 +70,23 @@ class InMemoryHistoryRepository implements HistoryRepository {
   }
 
   @override
+  Future<void> savePosition({
+    required int openId,
+    required int lastPage,
+    required double lastZoom,
+  }) async {
+    if (!lastZoom.isFinite || lastZoom <= 0) {
+      throw ArgumentError.value(lastZoom, 'lastZoom');
+    }
+    final open = _opens[openId];
+    if (!_enabled || open == null || open.closed) return;
+    _documents[open.key]!.position = ReadingPosition(
+      page: lastPage,
+      zoom: lastZoom,
+    );
+  }
+
+  @override
   Future<ReadingPosition?> readingPosition({required String docKey}) async =>
       _documents[docKey]?.position;
 
