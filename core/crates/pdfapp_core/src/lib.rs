@@ -5,5 +5,6 @@
 
 pub mod editor;
 pub mod history;
+pub mod recovery;
 pub mod session;
 pub mod storage;

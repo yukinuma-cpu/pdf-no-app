@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `indices`, `with_editor`
+// These functions are ignored because they are not marked as `pub`: `edit_error`, `indices`, `path_string`, `with_editor`, `workspace_for_path`, `workspace_path`
 
 Future<void> mergePdfs({required List<String> paths, required String output}) =>
     RustLib.instance.api.crateApiEditorApiMergePdfs(
@@ -15,8 +15,38 @@ Future<void> mergePdfs({required List<String> paths, required String output}) =>
       output: output,
     );
 
+/// Use the same app-private workspace supplied when opening an editor.
+Future<List<PendingPdfEdit>> recoverPdfSaves({String? workspace}) =>
+    RustLib.instance.api.crateApiEditorApiRecoverPdfSaves(workspace: workspace);
+
+Future<void> discardRecoveredPdf({
+  String? workspace,
+  required String candidatePath,
+}) => RustLib.instance.api.crateApiEditorApiDiscardRecoveredPdf(
+  workspace: workspace,
+  candidatePath: candidatePath,
+);
+
+Future<int> validatePdf({required String path}) =>
+    RustLib.instance.api.crateApiEditorApiValidatePdf(path: path);
+
+Future<bool> pdfHasDigitalSignature({required String path}) =>
+    RustLib.instance.api.crateApiEditorApiPdfHasDigitalSignature(path: path);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<EditorSession>>
 abstract class EditorSession implements RustOpaqueInterface {
+  static Future<EditorSession> createBlank({
+    required double width,
+    required double height,
+    required int pageCount,
+    required String workspace,
+  }) => RustLib.instance.api.crateApiEditorApiEditorSessionCreateBlank(
+    width: width,
+    height: height,
+    pageCount: pageCount,
+    workspace: workspace,
+  );
+
   Future<void> delete({required List<int> pages});
 
   Future<void> extract({required List<int> pages, required String path});
@@ -26,6 +56,14 @@ abstract class EditorSession implements RustOpaqueInterface {
   static Future<EditorSession> open({required String path}) =>
       RustLib.instance.api.crateApiEditorApiEditorSessionOpen(path: path);
 
+  static Future<EditorSession> openIn({
+    required String path,
+    String? workspace,
+  }) => RustLib.instance.api.crateApiEditorApiEditorSessionOpenIn(
+    path: path,
+    workspace: workspace,
+  );
+
   Future<int> pageCount();
 
   Future<void> reorder({required List<int> order});
@@ -33,4 +71,22 @@ abstract class EditorSession implements RustOpaqueInterface {
   Future<void> rotate({required List<int> pages, required int degrees});
 
   Future<void> save({required String path});
+}
+
+class PendingPdfEdit {
+  final String targetPath;
+  final String candidatePath;
+
+  const PendingPdfEdit({required this.targetPath, required this.candidatePath});
+
+  @override
+  int get hashCode => targetPath.hashCode ^ candidatePath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendingPdfEdit &&
+          runtimeType == other.runtimeType &&
+          targetPath == other.targetPath &&
+          candidatePath == other.candidatePath;
 }

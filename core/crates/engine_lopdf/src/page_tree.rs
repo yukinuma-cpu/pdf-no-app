@@ -204,7 +204,12 @@ fn checked_rotation(value: &Object) -> Result<i64, EditError> {
 
 fn validate_references(document: &Document) -> Result<(), EditError> {
     let mut seen = HashSet::new();
-    let mut pending: Vec<_> = document.trailer.iter().map(|(_, value)| value).collect();
+    let mut pending: Vec<_> = document
+        .trailer
+        .iter()
+        .map(|(_, value)| value)
+        .chain(document.objects.values())
+        .collect();
     while let Some(object) = pending.pop() {
         match object {
             Object::Reference(id) if seen.insert(*id) => {

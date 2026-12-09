@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 /// 保存処理のエラー。
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
+    #[error("save journal: {0}")]
+    Journal(#[from] io::Error),
     #[error("I/O error at stage {stage:?}: {source}")]
     Io {
         stage: SaveStage,
@@ -114,7 +116,7 @@ fn check(f: &mut dyn FaultInjector, stage: SaveStage) -> Result<(), SaveError> {
 }
 
 /// ディレクトリエントリの永続化（rename の永続化）。Windows では不要かつ不可のため何もしない。
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         File::open(dir)?.sync_all()?;
@@ -124,6 +126,17 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
         let _ = dir;
     }
     Ok(())
+}
+
+/// Replace a file with a sibling on the same filesystem.
+pub(crate) fn replace(temp: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(temp, target)?;
+    sync_dir(
+        target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )
 }
 
 /// 原本を保護しつつ `target` に新しい内容を保存する。
@@ -186,8 +199,7 @@ where
     }
 
     check(fault, SaveStage::ReplaceOriginal)?;
-    fs::rename(&paths.temp, &paths.target).map_err(io_err(SaveStage::ReplaceOriginal))?;
-    sync_dir(dir).map_err(io_err(SaveStage::ReplaceOriginal))?;
+    replace(&paths.temp, &paths.target).map_err(io_err(SaveStage::ReplaceOriginal))?;
 
     if had_original {
         check(fault, SaveStage::RemoveBackup)?;

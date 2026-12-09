@@ -590,3 +590,178 @@ fn in_place_edits_preserve_document_and_clean_deleted_targets() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn blank_document_has_requested_dimensions_and_count() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("blank.pdf");
+    let mut editor = LopdfEditor::new_blank(595.5, 842.25, 3)?;
+    let saved = round_trip(&mut editor, &path)?;
+    assert_eq!(engine_lopdf::validate(&path)?, 3);
+    for &id in saved.get_pages().values() {
+        let page = saved.get_dictionary(id)?;
+        let media_box = page.get(b"MediaBox")?.as_array()?;
+        assert_eq!(media_box[2].as_float()?, 595.5);
+        assert_eq!(media_box[3].as_float()?, 842.25);
+        assert!(!page.has(b"Contents"));
+    }
+    assert!(matches!(
+        LopdfEditor::new_blank(1., 1., 0),
+        Err(EditError::EmptyDocument)
+    ));
+    assert!(matches!(
+        LopdfEditor::new_blank(f32::NAN, 1., 1),
+        Err(EditError::InvalidSize)
+    ));
+    Ok(())
+}
+
+#[test]
+fn signed_document_is_detectable_and_cannot_open_for_editing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("signed.pdf");
+    let mut document = fixture(&[100], "Helvetica");
+    let signature = document.add_object(dictionary! {
+        "Type" => "Sig", "ByteRange" => vec![Object::from(0), 12.into(), 24.into(), 10.into()],
+    });
+    let field = document.add_object(dictionary! { "FT" => "Sig", "V" => signature });
+    document.catalog_mut()?.set(
+        "AcroForm",
+        dictionary! { "Fields" => vec![Object::Reference(field)] },
+    );
+    let original = bytes(&mut document)?;
+    std::fs::write(&path, &original)?;
+    assert!(engine_lopdf::has_digital_signature(&path)?);
+    assert_eq!(engine_lopdf::validate(&path)?, 1);
+    assert!(matches!(
+        LopdfEditor::open(&path),
+        Err(EditError::DigitallySigned)
+    ));
+    assert_eq!(std::fs::read(path)?, original);
+    Ok(())
+}
+
+#[test]
+fn semantic_validation_blocks_save_before_replacing_original() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source.pdf");
+    let target = dir.path().join("target.pdf");
+    let workspace = dir.path().join("workspace");
+    let original = bytes(&mut fixture(&[100], "Helvetica"))?;
+    std::fs::write(&target, &original)?;
+
+    for broken in ["outline", "link", "name", "form", "unreachable reference"] {
+        let mut document = fixture(&[100], "Helvetica");
+        let absent_name = Object::string_literal("no such destination");
+        let page = document.get_pages()[&1];
+        match broken {
+            "outline" => {
+                let outline = document.add_object(dictionary! { "Dest" => absent_name });
+                document
+                    .catalog_mut()?
+                    .set("Outlines", dictionary! { "First" => outline });
+            }
+            "link" => {
+                let link =
+                    document.add_object(dictionary! { "Subtype" => "Link", "Dest" => absent_name });
+                document
+                    .get_dictionary_mut(page)?
+                    .set("Annots", vec![Object::Reference(link)]);
+            }
+            "name" => {
+                let orphan = document.add_object(dictionary! { "Type" => "Page" });
+                document.catalog_mut()?.set("Dests", dictionary! { "orphan" => vec![Object::Reference(orphan), Object::Name(b"Fit".to_vec())] });
+            }
+            "form" => {
+                let not_a_field = document.add_object(7);
+                document.catalog_mut()?.set(
+                    "AcroForm",
+                    dictionary! { "Fields" => vec![Object::Reference(not_a_field)] },
+                );
+            }
+            _ => {
+                document.add_object(dictionary! { "Unused" => Object::Reference((9999, 0)) });
+            }
+        }
+        std::fs::write(&source, bytes(&mut document)?)?;
+        assert!(
+            matches!(
+                engine_lopdf::validate(&source),
+                Err(EditError::InvalidPdf(_))
+            ),
+            "{broken}"
+        );
+        if broken != "unreachable reference" {
+            let mut editor = LopdfEditor::open_in(&source, &workspace)?;
+            assert!(
+                matches!(
+                    editor.save(&target),
+                    Err(EditError::Save(pdfapp_core::storage::SaveError::Verify(_)))
+                ),
+                "{broken}"
+            );
+        }
+        assert_eq!(std::fs::read(&target)?, original);
+        assert!(pdfapp_core::recovery::recover_pending(&workspace)?.is_empty());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the P01 PDFium 8125 Windows DLL in the sibling pdf-no-app-oss checkout"]
+fn pdfium_opens_verified_output() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("verified.pdf");
+    let mut editor = LopdfEditor::new_blank(595.5, 842.25, 3)?;
+    editor.save(&path)?;
+    assert_eq!(engine_lopdf::validate(&path)?, 3);
+    let dll = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../pdf-no-app-oss/bin/pdfium-8125/bin/pdfium.dll")
+        .canonicalize()?;
+    // Run the optional PDFium smoke test in its own process.
+    let status = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r#"
+$ErrorActionPreference = 'Stop'
+$dll = $env:PDFAPP_TEST_PDFIUM
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PdfiumSmoke {
+    [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern void FPDF_InitLibrary();
+    [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr FPDF_LoadMemDocument(IntPtr data, int size, IntPtr password);
+    [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDF_GetPageCount(IntPtr document);
+    [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern void FPDF_CloseDocument(IntPtr document);
+    [DllImport(@"$dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern void FPDF_DestroyLibrary();
+}
+"@
+$pdf = [IO.File]::ReadAllBytes($env:PDFAPP_TEST_INPUT)
+$pinned = [Runtime.InteropServices.GCHandle]::Alloc($pdf, [Runtime.InteropServices.GCHandleType]::Pinned)
+[PdfiumSmoke]::FPDF_InitLibrary()
+try {
+    $doc = [PdfiumSmoke]::FPDF_LoadMemDocument($pinned.AddrOfPinnedObject(), $pdf.Length, [IntPtr]::Zero)
+    if ($doc -eq [IntPtr]::Zero) { throw 'PDFium could not open the output' }
+    try {
+        if ([PdfiumSmoke]::FPDF_GetPageCount($doc) -ne 3) { throw 'Unexpected PDFium page count' }
+    } finally { [PdfiumSmoke]::FPDF_CloseDocument($doc) }
+} finally {
+    [PdfiumSmoke]::FPDF_DestroyLibrary()
+    $pinned.Free()
+}
+"#,
+        ])
+        .env("PDFAPP_TEST_INPUT", &path)
+        .env("PDFAPP_TEST_PDFIUM", dll)
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
