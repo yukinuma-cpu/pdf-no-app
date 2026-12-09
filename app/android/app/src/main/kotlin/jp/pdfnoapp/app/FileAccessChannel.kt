@@ -1,4 +1,4 @@
-package io.github.yukinumacpu.pdf_no_app
+package jp.pdfnoapp.app
 
 import android.app.Activity
 import android.content.Intent

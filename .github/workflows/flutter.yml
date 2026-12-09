@@ -6,6 +6,9 @@ on:
   pull_request:
     paths: ["app/**", "core/**", ".github/workflows/flutter.yml"]
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 env:
@@ -107,8 +110,34 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
           echo "UDID=$UDID" >> $GITHUB_ENV
           xcrun simctl boot "$UDID" || true
+          # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
+          xcrun simctl bootstatus "$UDID" -b
       - run: flutter pub get
-      - run: flutter test integration_test -d "$UDID" --reporter expanded
+      # iOS シミュレータでは「Xcode build done」の後にアプリ接続待ちでハングすることがある（2026-12-09 に2回発生）。
+      # 1回20分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
+      - name: Integration tests (iOS simulator, with hang guard)
+        run: |
+          for attempt in 1 2; do
+            echo "::group::attempt $attempt"
+            if perl -e 'alarm shift; exec @ARGV' 1200 flutter test integration_test -d "$UDID" --reporter expanded; then
+              echo "::endgroup::"; exit 0
+            fi
+            echo "::endgroup::"
+            echo "::warning::iOS integration attempt $attempt failed or hung"
+            xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
+            tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
+            pkill -f xcodebuild || true
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl boot "$UDID" || true
+            xcrun simctl bootstatus "$UDID" -b
+          done
+          exit 1
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-logs
+          path: ${{ runner.temp }}/sim-*.log
+          if-no-files-found: ignore
   android-integration:
     # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: ubuntu-latest
