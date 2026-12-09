@@ -165,16 +165,20 @@ jobs:
         with:
           workspaces: app/rust
       - run: flutter pub get
-      # 実機向け XCTest パッケージ。署名なしで作り、Test Lab が受け付けるかを確認する。
+      # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
+      # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
+      # アドホック署名（-）で作る。
       - run: flutter build ios --config-only --release --no-codesign "$ENTRY"
-      - name: xcodebuild build-for-testing (iphoneos, unsigned)
+      - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
         working-directory: app/ios
         run: |
           xcodebuild build-for-testing \
             -workspace Runner.xcworkspace -scheme Runner \
             -xcconfig Flutter/Release.xcconfig -configuration Release \
             -derivedDataPath ../build/ios_integ -sdk iphoneos \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
             | tail -40
           test "${PIPESTATUS[0]}" -eq 0
       - name: Package
