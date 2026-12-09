@@ -11,6 +11,7 @@ import 'legal/licenses.dart';
 import 'platform/file_access.dart';
 import 'src/rust/frb_generated.dart';
 import 'ui/app.dart';
+import 'workspace/workspace_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -32,6 +33,7 @@ Future<void> main() async {
     history: history,
     fileAccess: const FileAccess(),
     settings: JsonSettingsStore(File('${support.path}/home_layout.json')),
+    workspaceStore: JsonWorkspaceStore(File('${support.path}/workspace.json')),
   );
   runApp(PdfNoApp(services: services));
 }

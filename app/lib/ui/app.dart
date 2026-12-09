@@ -12,6 +12,7 @@ import '../home/home_layout.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../workspace/workspace.dart';
+import '../workspace/workspace_store.dart';
 import 'workspace_view.dart';
 
 class PdfNoApp extends StatefulWidget {
@@ -98,10 +99,22 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
-  final IdGen _ids = counterIdGen('id');
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  final IdGen _nextId = counterIdGen('id');
+  final _restoredIds = <String>{};
+  String _ids() {
+    var id = _nextId();
+    while (_restoredIds.contains(id)) {
+      id = _nextId();
+    }
+    return id;
+  }
+
   late Workspace _workspace = Workspace.empty(_ids);
   late final _documents = WorkspaceDocuments(widget.services);
+  WorkspaceAutosave? _autosave;
+  bool _restoring = false;
+  bool _canResume = false;
   late Future<HomeLayout> _layout;
   late Future<List<RecentDocument>> _recent;
   bool _opening = false;
@@ -113,16 +126,97 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _layout = widget.services.settings.loadHomeLayout();
     _recent = _history.recentDocuments(limit: 8);
+    final store = widget.services.workspaceStore;
+    if (store != null) {
+      _autosave = WorkspaceAutosave(
+        store: store,
+        onError: (error) => debugPrint('workspace save: $error'),
+      );
+      WidgetsBinding.instance.addObserver(this);
+      _restoring = true;
+      unawaited(_restoreWorkspace(store));
+    }
+  }
+
+  Future<void> _restoreWorkspace(JsonWorkspaceStore store) async {
+    final snapshot = await store.load();
+    if (!mounted) return;
+    if (snapshot == null || snapshot.workspace.allViews.isEmpty) {
+      setState(() => _restoring = false);
+      return;
+    }
+    var autoRestore = false;
+    try {
+      autoRestore = await widget.services.settings.loadAutoRestoreWorkspace();
+    } catch (error) {
+      debugPrint('workspace startup setting: $error');
+    }
+    if (!mounted) return;
+    final result = await _documents.restore(snapshot);
+    if (!mounted) {
+      _releaseViews(result.workspace);
+      return;
+    }
+    _restoredIds
+      ..addAll(result.workspace.nodeIds)
+      ..addAll(result.workspace.allViews.map((view) => view.id));
+    setState(() {
+      _workspace = result.workspace;
+      _restoring = false;
+      _canResume = _workspace.allViews.isNotEmpty;
+      _recent = _history.recentDocuments(limit: 8);
+    });
+    if (result.unavailable.isNotEmpty) {
+      _saveWorkspace();
+      _notice(
+        '${result.unavailable.length} 件の文書を開けませんでした。\n'
+        '${result.unavailable.join('、')}',
+      );
+    }
+    if (autoRestore && _canResume) await _showWorkspace();
+  }
+
+  bool get _inBackground => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.paused || AppLifecycleState.detached => true,
+    _ => false,
+  };
+
+  void _saveWorkspace() {
+    final autosave = _autosave;
+    if (autosave == null) return;
+    autosave.schedule(
+      WorkspaceSnapshot(_workspace, {
+        for (final key in _workspace.openDocumentKeys)
+          key: _documents.title(key),
+      }),
+    );
+    if (_inBackground) unawaited(autosave.flush());
+  }
+
+  void _workspaceChanged(Workspace workspace) {
+    _workspace = workspace;
+    _saveWorkspace();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_inBackground) unawaited(_autosave?.flush());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_autosave?.flush());
+    _releaseViews(_workspace);
+    super.dispose();
+  }
+
+  void _releaseViews(Workspace workspace) {
     final keys = <String>{};
-    for (final view in _workspace.allViews.toList().reversed) {
+    for (final view in workspace.allViews.toList().reversed) {
       final cleanup = _documents.remove(view, last: keys.add(view.documentKey));
       unawaited(cleanup().catchError((Object _) {}));
     }
-    super.dispose();
   }
 
   void _refreshRecent() {
@@ -144,7 +238,7 @@ class _HomePageState extends State<HomePage> {
     Future<List<PickedDocument>> Function() selection, {
     required bool restore,
   }) async {
-    if (_opening) return;
+    if (_opening || _restoring) return;
     setState(() => _opening = true);
     try {
       var opened = false;
@@ -169,7 +263,7 @@ class _HomePageState extends State<HomePage> {
             )();
             return;
           }
-          _workspace = next;
+          _workspaceChanged(next);
           opened = true;
         } on PlatformException catch (error) {
           _fileError(error);
@@ -218,6 +312,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _showWorkspace() async {
+    setState(() => _canResume = false);
+    await _documents.recordRestored(_workspace);
+    if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => WorkspacePage(
@@ -226,7 +323,7 @@ class _HomePageState extends State<HomePage> {
           documents: _documents,
           display: widget.display,
           onDisplayChanged: widget.onDisplayChanged,
-          onChanged: (workspace) => _workspace = workspace,
+          onChanged: _workspaceChanged,
         ),
       ),
     );
@@ -250,12 +347,15 @@ class _HomePageState extends State<HomePage> {
   Future<void> _customize() async {
     try {
       final layout = await _layout;
+      final autoRestore = await widget.services.settings
+          .loadAutoRestoreWorkspace();
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => HomeCustomizePage(
             initial: layout,
             settings: widget.services.settings,
+            autoRestoreWorkspace: autoRestore,
           ),
         ),
       );
@@ -354,22 +454,22 @@ class _HomePageState extends State<HomePage> {
   Widget _item(HomeItemType item) => switch (item) {
     HomeItemType.openFiles => FilledButton.icon(
       key: const Key('open-files'),
-      onPressed: _opening ? null : _pick,
+      onPressed: _opening || _restoring ? null : _pick,
       icon: const Icon(Icons.folder_open),
       label: const Text('PDFを開く（複数選択可）'),
     ),
     HomeItemType.recentFiles => _recentFiles(),
     HomeItemType.favorites => OutlinedButton.icon(
-      onPressed: () => _showHistory(favorites: true),
+      onPressed: _restoring ? null : () => _showHistory(favorites: true),
       icon: const Icon(Icons.star_border),
       label: const Text('お気に入り'),
     ),
     HomeItemType.historyTimeline => OutlinedButton(
-      onPressed: _showHistory,
+      onPressed: _restoring ? null : _showHistory,
       child: const Text('履歴のタイムライン'),
     ),
     HomeItemType.historyCalendar => OutlinedButton(
-      onPressed: () => _showHistory(tab: 1),
+      onPressed: _restoring ? null : () => _showHistory(tab: 1),
       child: const Text('履歴のカレンダー'),
     ),
     _ => const SizedBox.shrink(),
@@ -384,22 +484,24 @@ class _HomePageState extends State<HomePage> {
         actions: [
           IconButton(
             tooltip: '履歴',
-            onPressed: _showHistory,
+            onPressed: _restoring ? null : _showHistory,
             icon: const Icon(Icons.history),
           ),
           IconButton(
             tooltip: 'ホームをカスタマイズ',
-            onPressed: _customize,
+            onPressed: _restoring ? null : _customize,
             icon: const Icon(Icons.tune),
           ),
           IconButton(
             tooltip: 'ライセンス',
-            onPressed: () => showLicensePage(
-              context: context,
-              applicationName: 'PDFのアプリ',
-              applicationLegalese:
-                  'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
-            ),
+            onPressed: _restoring
+                ? null
+                : () => showLicensePage(
+                    context: context,
+                    applicationName: 'PDFのアプリ',
+                    applicationLegalese:
+                        'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
+                  ),
             icon: const Icon(Icons.info_outline),
           ),
         ],
@@ -418,7 +520,11 @@ class _HomePageState extends State<HomePage> {
                     OutlinedButton.icon(
                       onPressed: _opening ? null : _showWorkspace,
                       icon: const Icon(Icons.tab),
-                      label: Text('ワークスペースに戻る（$count タブ）'),
+                      label: Text(
+                        _canResume
+                            ? '続きから（$count タブ）'
+                            : 'ワークスペースに戻る（$count タブ）',
+                      ),
                     ),
                   for (final item
                       in (snapshot.data ?? HomeLayout.defaults).items.where(
