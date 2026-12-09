@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import io.flutter.plugin.common.BinaryMessenger
@@ -475,7 +476,12 @@ internal class FileAccessChannel(
     }
 
     private fun syncDirectory(directory: File) {
-        val fd = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        val fd = try {
+            Os.open(directory.path, OsConstants.O_RDONLY, 0)
+        } catch (_: ErrnoException) {
+            // The staged files are already synced. Directory sync is best effort if open fails.
+            return
+        }
         try {
             Os.fsync(fd)
         } finally {
