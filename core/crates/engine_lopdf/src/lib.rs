@@ -2,14 +2,15 @@
 
 mod page_removal;
 mod page_tree;
+mod validation;
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId};
 use pdfapp_core::editor::{BlankPageSize, EditError, PdfEditor};
-use pdfapp_core::storage;
+use pdfapp_core::recovery;
 
 use page_tree::{PageTree, INHERITED};
 
@@ -21,15 +22,37 @@ pub struct LopdfEditor {
     document: Document,
     root: ObjectId,
     pages: Vec<ObjectId>,
+    workspace: PathBuf,
 }
 
 impl LopdfEditor {
     pub fn open(path: &Path) -> Result<Self, EditError> {
-        Self::from_bytes(&fs::read(path)?)
+        Self::open_in(path, &recovery::default_workspace())
+    }
+
+    pub fn open_in(path: &Path, workspace: &Path) -> Result<Self, EditError> {
+        let bytes = recovery::read_working_copy(workspace, path)?;
+        let mut editor = Self::from_bytes(&bytes)?;
+        editor.workspace = workspace.to_path_buf();
+        Ok(editor)
+    }
+
+    pub fn new_blank_in(
+        width: f32,
+        height: f32,
+        page_count: usize,
+        workspace: &Path,
+    ) -> Result<Self, EditError> {
+        let mut editor = Self::new_blank(width, height, page_count)?;
+        editor.workspace = workspace.to_path_buf();
+        Ok(editor)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, EditError> {
         let mut document = load(bytes)?;
+        if validation::digitally_signed(&document) {
+            return Err(EditError::DigitallySigned);
+        }
         let tree = PageTree::read(&document)?;
         let root = tree.root;
         let mut pages = Vec::with_capacity(tree.pages.len());
@@ -54,6 +77,7 @@ impl LopdfEditor {
             document,
             root,
             pages,
+            workspace: recovery::default_workspace(),
         })
     }
 
@@ -87,16 +111,12 @@ impl LopdfEditor {
 
     fn copy_pages<'a>(
         sources: impl IntoIterator<Item = (&'a Self, Vec<ObjectId>)>,
+        workspace: Option<PathBuf>,
     ) -> Result<Self, EditError> {
-        let mut document = Document::with_version("1.5");
-        let root = document.add_object(dictionary! { "Type" => "Pages" });
-        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
-        document.trailer.set("Root", catalog);
-        let mut output = Self {
-            document,
-            root,
-            pages: Vec::new(),
-        };
+        let mut output = Self::empty();
+        if let Some(workspace) = workspace {
+            output.workspace = workspace;
+        }
         let mut pages = Vec::new();
         for (source, selection) in sources {
             output.include_pages(source, selection, &mut pages)?;
@@ -106,6 +126,19 @@ impl LopdfEditor {
         }
         output.set_pages(pages)?;
         Ok(output)
+    }
+
+    fn empty() -> Self {
+        let mut document = Document::with_version("1.5");
+        let root = document.add_object(dictionary! { "Type" => "Pages" });
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
+        document.trailer.set("Root", catalog);
+        Self {
+            document,
+            root,
+            pages: Vec::new(),
+            workspace: recovery::default_workspace(),
+        }
     }
 
     fn include_pages(
@@ -203,6 +236,24 @@ impl LopdfEditor {
 }
 
 impl PdfEditor for LopdfEditor {
+    fn new_blank(width: f32, height: f32, page_count: usize) -> Result<Self, EditError> {
+        if page_count == 0 {
+            return Err(EditError::EmptyDocument);
+        }
+        if page_count > u32::MAX as usize - 4 {
+            return Err(invalid("PDF object number limit reached"));
+        }
+        let mut editor = Self::empty();
+        let mut pages = Vec::new();
+        for _ in 0..page_count {
+            pages.push(add_object(
+                &mut editor.document,
+                blank_page(editor.root, width, height)?.into(),
+            )?);
+        }
+        editor.set_pages(pages)?;
+        Ok(editor)
+    }
     fn page_count(&self) -> usize {
         self.pages.len()
     }
@@ -270,13 +321,7 @@ impl PdfEditor for LopdfEditor {
         };
         match size {
             BlankPageSize::Points { width, height } => {
-                if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-                    return Err(EditError::InvalidSize);
-                }
-                page.set(
-                    "MediaBox",
-                    vec![0.into(), 0.into(), width.into(), height.into()],
-                );
+                page = blank_page(self.root, width, height)?;
             }
             BlankPageSize::MatchAdjacent => {
                 let adjacent = self
@@ -302,7 +347,10 @@ impl PdfEditor for LopdfEditor {
     }
 
     fn extract_pages(&self, pages: &[usize]) -> Result<Self, EditError> {
-        Self::copy_pages([(self, self.selected(pages)?)])
+        Self::copy_pages(
+            [(self, self.selected(pages)?)],
+            Some(self.workspace.clone()),
+        )
     }
 
     fn merge(documents: &[&Self]) -> Result<Self, EditError> {
@@ -310,29 +358,49 @@ impl PdfEditor for LopdfEditor {
             documents
                 .iter()
                 .map(|&source| (source, source.pages.clone())),
+            documents.first().map(|source| source.workspace.clone()),
         )
     }
 
     fn save(&mut self, target: &Path) -> Result<(), EditError> {
         let count = self.pages.len();
-        storage::atomic_save(
+        recovery::save(
+            &self.workspace,
             target,
             |file| self.document.save_to(file),
             |path| {
-                let check = || -> Result<(), EditError> {
-                    let document = load(&fs::read(path)?)?;
-                    if PageTree::read(&document)?.pages.len() != count {
-                        return Err(invalid("page count changed while saving"));
-                    }
-                    Ok(())
-                };
-                check().map_err(|err| err.to_string())
+                let saved_count = validate(path).map_err(|err| err.to_string())?;
+                if saved_count != count {
+                    return Err("page count changed while saving".to_owned());
+                }
+                Ok(())
             },
         )?;
         Ok(())
     }
 }
 
+/// Strictly reparse a PDF and validate its page tree and internal references.
+pub fn validate(path: &Path) -> Result<usize, EditError> {
+    validation::validate(&load(&fs::read(path)?)?)
+}
+
+/// Detect signature dictionaries without opening the PDF for editing.
+pub fn has_digital_signature(path: &Path) -> Result<bool, EditError> {
+    Ok(validation::digitally_signed(&load(&fs::read(path)?)?))
+}
+
+fn blank_page(root: ObjectId, width: f32, height: f32) -> Result<Dictionary, EditError> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(EditError::InvalidSize);
+    }
+    Ok(dictionary! {
+        "Type" => "Page",
+        "Parent" => root,
+        "Resources" => Dictionary::new(),
+        "MediaBox" => vec![Object::from(0), 0.into(), width.into(), height.into()],
+    })
+}
 fn load(bytes: &[u8]) -> Result<Document, EditError> {
     let options = LoadOptions {
         strict: true,
@@ -348,7 +416,45 @@ fn load(bytes: &[u8]) -> Result<Document, EditError> {
     if document.xref_recovery.is_some() {
         return Err(invalid("cross-reference table required repair"));
     }
+    validate_xref(bytes, &document)?;
     Ok(document)
+}
+
+fn validate_xref(bytes: &[u8], document: &Document) -> Result<(), EditError> {
+    use lopdf::xref::XrefEntry;
+    for (&number, entry) in &document.reference_table.entries {
+        let generation = match *entry {
+            XrefEntry::Normal { offset, generation } => {
+                let header = bytes
+                    .get(offset as usize..)
+                    .ok_or_else(|| invalid("xref offset outside the file"))?;
+                let mut tokens = header
+                    .split(|&byte| matches!(byte, 0 | 9 | 10 | 12 | 13 | 32))
+                    .filter(|token| !token.is_empty());
+                let mut integer = || {
+                    tokens
+                        .next()
+                        .and_then(|token| std::str::from_utf8(token).ok())?
+                        .parse::<u32>()
+                        .ok()
+                };
+                if integer() != Some(number) || integer() != Some(u32::from(generation)) {
+                    return Err(invalid(format!(
+                        "xref offset does not point to object {number} {generation}"
+                    )));
+                }
+                generation
+            }
+            XrefEntry::Compressed { .. } => 0,
+            XrefEntry::Free | XrefEntry::UnusableFree => continue,
+        };
+        if !document.objects.contains_key(&(number, generation)) {
+            return Err(invalid(format!(
+                "xref object {number} {generation} did not load"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn invalid(reason: impl std::fmt::Display) -> EditError {
