@@ -55,7 +55,7 @@
 ### 2.3 構造編集・生成・OCR（P02/P07/P08 関連）
 | 候補 | 要点 | 位置づけ（暫定） |
 |---|---|---|
-| lopdf 0.48.0 (MIT) | 純 Rust。xref/ページツリー再構築、追記保存、object/xref stream、RC4/AES 読み書き。C 依存なし。線形化出力は未実装（原文で確認） | **構造編集の第一候補** |
+| lopdf 0.48.0 (MIT) | 純 Rust。xref/ページツリー再構築、追記保存、object/xref stream、RC4/AES 読み書き。C 依存なし。線形化出力は未実装（原文で確認） | **構造編集に採用** |
 | qpdf 12.4.3 (Apache-2.0) | C++。復旧・線形化出力・fuzz/OSS-Fuzz。モバイルは静的ビルドが必要 | 破損修復・線形化のフォールバック（feature-gated） |
 | pdf_oxide 0.3.78 (MIT OR Apache-2.0) | フォーム fill、破壊的墨消し API、CJK サブセット。依存多い・unsafe 多め・CLA | フォーム/墨消しの比較候補 |
 | harumi 1.28.0 (MIT OR Apache-2.0) | lopdf ベース。日本語のレイアウト保持置換、不可視テキスト追加 | 既存文字編集（P07）・OCR レイヤーの候補 |
@@ -76,7 +76,7 @@
 | # | リポジトリ / SHA | 対象 | 再利用方法 | ライセンス | モバイル | 採用理由 | 検証結果 |
 |---|---|---|---|---|---|---|---|
 | R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 未検証（P01/P03） |
-| R2 | lopdf b3acd07 | `Document::load_mem/save_to`, `IncrementalDocument`, ページツリー操作 | 通常依存（`default-features=false`） | MIT | 純 Rust | 構造編集 | 未検証（P02） |
+| R2 | lopdf 0.48.0 | `Document::load_mem_with_options/save_to`、ページツリー操作 | `engine_lopdf` の通常依存（`default-features = false`） | MIT | 純 Rust | 構造編集 | P02 検証済み、ADR-0004 で採用 |
 | R3 | hayro bcb55ec | `hayro::render`, `hayro-write::extract_pages_to_pdf` | 比較評価用依存（lab） | MIT OR Apache-2.0 | 純 Rust | C 案評価 | 未検証（P01） |
 | R4 | pdfium-render 96a0c47 | `Pdfium::bind_to_library`, 描画・注釈 API | 比較評価用依存（lab） | MIT OR Apache-2.0 | 要バイナリ | B 案評価 | 未検証（P01） |
 | R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 未検証（P03） |
