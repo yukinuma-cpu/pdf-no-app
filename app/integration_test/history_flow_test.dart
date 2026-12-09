@@ -78,6 +78,8 @@ void main() {
       tester,
       find.descendant(of: day, matching: find.widgetWithText(Badge, '1')),
     );
+    // タブ切替のアニメーション中は日付セルが画面外にあるため、タップ可能になるまで待つ。
+    await waitFor(tester, day.hitTestable());
     await tap(tester, day.hitTestable());
     final calendarList = find.byKey(const PageStorageKey('history-calendar'));
     final scrollable = find.descendant(

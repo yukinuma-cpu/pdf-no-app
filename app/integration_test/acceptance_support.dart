@@ -56,7 +56,9 @@ Future<bool> pumpUntil(
     final remaining = timeout - elapsed.elapsed;
     if (remaining <= Duration.zero) break;
     try {
-      await tester.pump(const Duration(milliseconds: 100)).timeout(remaining);
+      // pump 自体には timeout を掛けない。打ち切ると pump が裏で走り続け、
+      // 後続の expect と「Guarded function conflict」になる。
+      await tester.pump(const Duration(milliseconds: 100));
       final remainingAfterPump = timeout - elapsed.elapsed;
       if (remainingAfterPump <= Duration.zero) break;
       if (await Future.sync(done).timeout(remainingAfterPump)) return true;

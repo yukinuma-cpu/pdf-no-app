@@ -470,6 +470,9 @@ void main() {
         isTrue,
       );
       final [original, duplicate] = controllers();
+      // 狭い分割ペインでは複数ページが同時に見え、中央のページが 1 とは限らない。
+      // 独立性は「2 つ目の操作で 1 つ目のページが変わらないこと」で確認する。
+      final originalPage = original.pageNumber;
       await bounded(
         duplicate.goToPage(pageNumber: 3, duration: Duration.zero),
         'navigate only the second pane',
@@ -477,8 +480,9 @@ void main() {
       expect(
         await pumpUntil(
           tester,
-          'first pane at page 1 and second at page 3',
-          () => original.pageNumber == 1 && duplicate.pageNumber == 3,
+          'first pane unchanged and second at page 3',
+          () =>
+              original.pageNumber == originalPage && duplicate.pageNumber == 3,
         ),
         isTrue,
       );
@@ -495,7 +499,7 @@ void main() {
         await waitForViewers(2);
         await workspaceAction('フローティングを復元: split.pdf');
         await waitForViewers(3);
-        expect(original.pageNumber, 1);
+        expect(original.pageNumber, originalPage);
         expect(duplicate.pageNumber, 3);
       }
 
