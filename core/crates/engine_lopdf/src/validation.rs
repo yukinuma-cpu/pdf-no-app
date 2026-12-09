@@ -131,8 +131,11 @@ pub(crate) fn validate(document: &Document) -> Result<usize, EditError> {
     if let Some(form) = optional(document, catalog, b"AcroForm")? {
         validate_fields(document, &pages, form.as_dict().map_err(invalid)?)?;
     }
+    validate_page_labels(document, pages.len(), catalog)?;
     Ok(pages.len())
 }
+
+const MAX_TREE_NODES: usize = 65_536;
 
 struct Destinations<'a> {
     document: &'a Document,
@@ -157,14 +160,27 @@ impl<'a> Destinations<'a> {
             let names = names.as_dict().map_err(invalid)?;
             let mut pending: Vec<_> = names.get(b"Dests").into_iter().collect();
             let mut seen = HashSet::new();
+            let mut visited_nodes = 0usize;
             while let Some(node) = pending.pop() {
+                visited_nodes += 1;
+                if visited_nodes > MAX_TREE_NODES {
+                    return Err(invalid("destination name tree exceeds node limit"));
+                }
                 let (id, node) = document.dereference(node).map_err(invalid)?;
                 if id.is_some_and(|id| !seen.insert(id)) {
                     return Err(invalid("repeated or cyclic destination name tree node"));
                 }
                 let node = node.as_dict().map_err(invalid)?;
-                if let Some(kids) = optional(document, node, b"Kids")? {
-                    pending.extend(kids.as_array().map_err(invalid)?);
+                if let Ok(kids_raw) = node.get(b"Kids") {
+                    let (kids_id, kids) = document.dereference(kids_raw).map_err(invalid)?;
+                    if !kids.is_null() {
+                        if kids_id.is_some_and(|id| !seen.insert(id)) {
+                            return Err(invalid(
+                                "repeated or cyclic destination name tree Kids array",
+                            ));
+                        }
+                        pending.extend(kids.as_array().map_err(invalid)?);
+                    }
                 }
                 if let Some(names) = optional(document, node, b"Names")? {
                     let (pairs, remainder) = names.as_array().map_err(invalid)?.as_chunks::<2>();
@@ -271,6 +287,77 @@ fn validate_fields(
                 return Err(invalid(
                     "AcroForm calculation order refers to an unknown field",
                 ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_page_labels(
+    document: &Document,
+    page_count: usize,
+    catalog: &Dictionary,
+) -> Result<(), EditError> {
+    let Ok(root) = catalog.get(b"PageLabels") else {
+        return Ok(());
+    };
+    if resolve(document, root)?.is_null() {
+        return Ok(());
+    }
+    let mut pending = vec![root];
+    let mut seen = HashSet::new();
+    let mut keys = HashSet::new();
+    let mut visited_nodes = 0usize;
+    while let Some(node) = pending.pop() {
+        visited_nodes += 1;
+        if visited_nodes > MAX_TREE_NODES {
+            return Err(invalid("PageLabels number tree exceeds node limit"));
+        }
+        let (id, node) = document.dereference(node).map_err(invalid)?;
+        if id.is_some_and(|id| !seen.insert(id)) {
+            return Err(invalid("repeated or cyclic PageLabels number tree node"));
+        }
+        let node = node.as_dict().map_err(invalid)?;
+        if let Ok(kids_raw) = node.get(b"Kids") {
+            let (kids_id, kids) = document.dereference(kids_raw).map_err(invalid)?;
+            if !kids.is_null() {
+                if kids_id.is_some_and(|id| !seen.insert(id)) {
+                    return Err(invalid(
+                        "repeated or cyclic PageLabels number tree Kids array",
+                    ));
+                }
+                pending.extend(kids.as_array().map_err(invalid)?);
+            }
+        }
+        if let Some(nums) = optional(document, node, b"Nums")? {
+            let (pairs, remainder) = nums.as_array().map_err(invalid)?.as_chunks::<2>();
+            if !remainder.is_empty() {
+                return Err(invalid("incomplete PageLabels number tree pair"));
+            }
+            for [key, value] in pairs {
+                let raw_key = resolve(document, key)?.as_i64().map_err(invalid)?;
+                let index = usize::try_from(raw_key).map_err(invalid)?;
+                if index >= page_count {
+                    return Err(invalid("PageLabels start index is outside the page range"));
+                }
+                if !keys.insert(index) {
+                    return Err(invalid("duplicate PageLabels start index"));
+                }
+                let dict = resolve(document, value)?.as_dict().map_err(invalid)?;
+                if let Some(style) = optional(document, dict, b"S")? {
+                    let style = style.as_name().map_err(invalid)?;
+                    if !matches!(style, b"D" | b"R" | b"r" | b"A" | b"a") {
+                        return Err(invalid("invalid PageLabels numbering style"));
+                    }
+                }
+                if let Some(prefix) = optional(document, dict, b"P")? {
+                    prefix.as_str().map_err(invalid)?;
+                }
+                if let Some(start) = optional(document, dict, b"St")? {
+                    if start.as_i64().map_err(invalid)? < 1 {
+                        return Err(invalid("PageLabels start value must be at least 1"));
+                    }
+                }
             }
         }
     }
