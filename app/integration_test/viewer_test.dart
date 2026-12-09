@@ -286,16 +286,24 @@ void main() {
         tester.widget<PdfViewer>(find.byType(PdfViewer)).controller!;
     final firstController = activeController();
     final selection = firstController.textSelectionDelegate;
-    await bounded(selection.selectAllText(), 'select PDF text');
-    expect(
-      await bounded(selection.copyTextSelection(), 'copy PDF text'),
-      isTrue,
-    );
-    final clipboard = await bounded(
-      Clipboard.getData(Clipboard.kTextPlain),
-      'read copied text',
-    );
-    expect(clipboard?.text, contains('Hello page 2'));
+    // ページ移動直後はテキスト層の読み込みが終わっておらず、選択が空になることが
+    // ある（Android タブレットのエミュレータで発生）。読み込みを待って取り直す。
+    String? copied;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await bounded(selection.selectAllText(), 'select PDF text');
+      expect(
+        await bounded(selection.copyTextSelection(), 'copy PDF text'),
+        isTrue,
+      );
+      copied = (await bounded(
+        Clipboard.getData(Clipboard.kTextPlain),
+        'read copied text',
+      ))?.text;
+      if (copied?.contains('Hello page 2') ?? false) break;
+      await bounded(selection.clearTextSelection(), 'clear selection');
+      await settle(tester);
+    }
+    expect(copied, contains('Hello page 2'));
     await bounded(selection.clearTextSelection(), 'clear selection');
     await bounded(
       firstController.goToPage(pageNumber: 3, duration: Duration.zero),
@@ -431,9 +439,25 @@ void main() {
       final screenshot = await screenshots(tester);
 
       Future<void> workspaceAction(String action) async {
-        await tap(tester, find.byTooltip('ワークスペースの表示と操作'));
-        // iPhone など縦が短い画面ではメニューがスクロールし、項目が画面外にある。
+        // 直前の操作の遷移中はタップが届かずメニューが開かないことがあるため、
+        // 項目が現れるまで開き直す（iPhone シミュレータで発生）。
         final label = find.text(action);
+        final menu = find.byTooltip('ワークスペースの表示と操作');
+        for (
+          var attempt = 0;
+          attempt < 3 && label.evaluate().isEmpty;
+          attempt++
+        ) {
+          await waitFor(tester, menu.hitTestable());
+          await tap(tester, menu.hitTestable());
+          await pumpUntil(
+            tester,
+            'open workspace menu for $action',
+            () => label.evaluate().isNotEmpty,
+            timeout: const Duration(seconds: 5),
+          );
+        }
+        // iPhone など縦が短い画面ではメニューがスクロールし、項目が画面外にある。
         await waitFor(tester, label);
         await bounded(tester.ensureVisible(label), 'scroll to $action');
         final item = label.hitTestable();
