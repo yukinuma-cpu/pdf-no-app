@@ -75,12 +75,13 @@
 
 | # | リポジトリ / SHA | 対象 | 再利用方法 | ライセンス | モバイル | 採用理由 | 検証結果 |
 |---|---|---|---|---|---|---|---|
-| R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 未検証（P01/P03） |
+| R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 採用（3.5.0）。M1 受入テストで Android/iOS のスマホ・タブレット表示・検索・選択を CI で確認、Firebase Test Lab の Android 実機（Robo）で起動確認 |
 | R2 | lopdf 0.48.0 | `Document::load_mem_with_options/save_to`、ページツリー操作 | `engine_lopdf` の通常依存（`default-features = false`） | MIT | 純 Rust | 構造編集 | P02 検証済み、ADR-0004 で採用 |
 | R3 | hayro bcb55ec | `hayro::render`, `hayro-write::extract_pages_to_pdf` | 比較評価用依存（lab） | MIT OR Apache-2.0 | 純 Rust | C 案評価 | 未検証（P01） |
 | R4 | pdfium-render 96a0c47 | `Pdfium::bind_to_library`, 描画・注釈 API | 比較評価用依存（lab） | MIT OR Apache-2.0 | 要バイナリ | B 案評価 | 未検証（P01） |
-| R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 未検証（P03） |
+| R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 採用（2.13.0）。P03 を CI と Firebase Test Lab の iPhone 実機（XCTest、2026-12-10）で確認 |
 | R6 | pdfcraft 479fb61 | `crates/redact`, `crates/render/src/text/{order,search}.rs` | 参照のみ | MIT OR Apache-2.0 | — | 墨消し・読み順の設計参照 | — |
 | R7 | Ferrous 4f35b71 | `rust/src/api/pdf.rs::render_pdf_page`, `PdfGpuImageCache` | 参照（必要時 MIT 表示付きで部分コピー） | MIT | Android | キャッシュ・世代管理の参照 | — |
 | R8 | pdfium-binaries af6beb5 | `steps/08-licenses.sh` | 参照（ライセンス収集手順） | MIT | — | NOTICE 生成 | — |
 | R9 | [path_provider 2.1.6](https://pub.dev/packages/path_provider/versions/2.1.6) | `getApplicationSupportDirectory` | 通常依存（既存の推移依存を同じバージョンで直接指定） | BSD-3-Clause | Android/iOS | 履歴 DB とホーム設定の保存先 | 実機での起動を CI で確認予定 |
+| R10 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
