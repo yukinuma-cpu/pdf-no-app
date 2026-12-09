@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/core_api.dart';
+import 'api/history_api.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -69,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1264760592;
+  int get rustContentHash => 1959430518;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -82,6 +83,90 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
 abstract class RustLibApi extends BaseApi {
   String crateApiCoreApiCoreInfo();
+
+  Future<int> crateApiHistoryApiHistoryApplyRetention({required int nowMs});
+
+  Future<List<CalendarDay>> crateApiHistoryApiHistoryCalendarMonth({
+    required int year,
+    required int month,
+  });
+
+  Future<void> crateApiHistoryApiHistoryClearAll();
+
+  Future<void> crateApiHistoryApiHistoryDeleteDocument({
+    required String docKey,
+  });
+
+  Future<void> crateApiHistoryApiHistoryDeleteOpen({required int openId});
+
+  Future<void> crateApiHistoryApiHistoryDeleteRange({
+    required int fromMs,
+    required int toMs,
+  });
+
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryEntriesOnDay({
+    required int year,
+    required int month,
+    required int day,
+  });
+
+  Future<void> crateApiHistoryApiHistoryOpen({required String dbPath});
+
+  Future<ReadingPosition?> crateApiHistoryApiHistoryReadingPosition({
+    required String docKey,
+  });
+
+  Future<List<RecentDocumentDto>> crateApiHistoryApiHistoryRecentDocuments({
+    required int limit,
+  });
+
+  Future<void> crateApiHistoryApiHistoryRecordClose({
+    required int openId,
+    required int nowMs,
+    required int lastPage,
+    required double lastZoom,
+  });
+
+  Future<int?> crateApiHistoryApiHistoryRecordOpen({
+    required String docKey,
+    required String displayName,
+    String? pathHint,
+    required int nowMs,
+    required int utcOffsetMin,
+  });
+
+  Future<bool> crateApiHistoryApiHistoryRecordingEnabled();
+
+  Future<int?> crateApiHistoryApiHistoryRetentionDays();
+
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistorySearch({
+    required String query,
+    required bool favoritesOnly,
+    int? fromMs,
+    int? toMs,
+    required int limit,
+  });
+
+  Future<void> crateApiHistoryApiHistorySetFavorite({
+    required String docKey,
+    required bool favorite,
+  });
+
+  Future<void> crateApiHistoryApiHistorySetRecordingEnabled({
+    required bool enabled,
+  });
+
+  Future<void> crateApiHistoryApiHistorySetRetentionDays({int? days});
+
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryTimeline({
+    required int limit,
+  });
+
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryTimelineAfter({
+    required int openId,
+    required int openedMs,
+    required int limit,
+  });
 
   Future<void> crateApiCoreApiInitApp();
 
@@ -130,6 +215,676 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "core_info", argNames: []);
 
   @override
+  Future<int> crateApiHistoryApiHistoryApplyRetention({required int nowMs}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_CastedPrimitive_i_64(nowMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_CastedPrimitive_u_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryApplyRetentionConstMeta,
+        argValues: [nowMs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryApplyRetentionConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_apply_retention",
+        argNames: ["nowMs"],
+      );
+
+  @override
+  Future<List<CalendarDay>> crateApiHistoryApiHistoryCalendarMonth({
+    required int year,
+    required int month,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(year, serializer);
+          sse_encode_u_32(month, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_calendar_day,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryCalendarMonthConstMeta,
+        argValues: [year, month],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryCalendarMonthConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_calendar_month",
+        argNames: ["year", "month"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistoryClearAll() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryClearAllConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryClearAllConstMeta =>
+      const TaskConstMeta(debugName: "history_clear_all", argNames: []);
+
+  @override
+  Future<void> crateApiHistoryApiHistoryDeleteDocument({
+    required String docKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(docKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryDeleteDocumentConstMeta,
+        argValues: [docKey],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryDeleteDocumentConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_delete_document",
+        argNames: ["docKey"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistoryDeleteOpen({required int openId}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_CastedPrimitive_i_64(openId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryDeleteOpenConstMeta,
+        argValues: [openId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryDeleteOpenConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_delete_open",
+        argNames: ["openId"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistoryDeleteRange({
+    required int fromMs,
+    required int toMs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_CastedPrimitive_i_64(fromMs, serializer);
+          sse_encode_CastedPrimitive_i_64(toMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryDeleteRangeConstMeta,
+        argValues: [fromMs, toMs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryDeleteRangeConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_delete_range",
+        argNames: ["fromMs", "toMs"],
+      );
+
+  @override
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryEntriesOnDay({
+    required int year,
+    required int month,
+    required int day,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(year, serializer);
+          sse_encode_u_32(month, serializer);
+          sse_encode_u_32(day, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_history_entry_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryEntriesOnDayConstMeta,
+        argValues: [year, month, day],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryEntriesOnDayConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_entries_on_day",
+        argNames: ["year", "month", "day"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistoryOpen({required String dbPath}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dbPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryOpenConstMeta,
+        argValues: [dbPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryOpenConstMeta =>
+      const TaskConstMeta(debugName: "history_open", argNames: ["dbPath"]);
+
+  @override
+  Future<ReadingPosition?> crateApiHistoryApiHistoryReadingPosition({
+    required String docKey,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(docKey, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_reading_position,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryReadingPositionConstMeta,
+        argValues: [docKey],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryReadingPositionConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_reading_position",
+        argNames: ["docKey"],
+      );
+
+  @override
+  Future<List<RecentDocumentDto>> crateApiHistoryApiHistoryRecentDocuments({
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_recent_document_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryRecentDocumentsConstMeta,
+        argValues: [limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryRecentDocumentsConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_recent_documents",
+        argNames: ["limit"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistoryRecordClose({
+    required int openId,
+    required int nowMs,
+    required int lastPage,
+    required double lastZoom,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_CastedPrimitive_i_64(openId, serializer);
+          sse_encode_CastedPrimitive_i_64(nowMs, serializer);
+          sse_encode_u_32(lastPage, serializer);
+          sse_encode_f_64(lastZoom, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryRecordCloseConstMeta,
+        argValues: [openId, nowMs, lastPage, lastZoom],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryRecordCloseConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_record_close",
+        argNames: ["openId", "nowMs", "lastPage", "lastZoom"],
+      );
+
+  @override
+  Future<int?> crateApiHistoryApiHistoryRecordOpen({
+    required String docKey,
+    required String displayName,
+    String? pathHint,
+    required int nowMs,
+    required int utcOffsetMin,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(docKey, serializer);
+          sse_encode_String(displayName, serializer);
+          sse_encode_opt_String(pathHint, serializer);
+          sse_encode_CastedPrimitive_i_64(nowMs, serializer);
+          sse_encode_i_32(utcOffsetMin, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_CastedPrimitive_i_64,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryRecordOpenConstMeta,
+        argValues: [docKey, displayName, pathHint, nowMs, utcOffsetMin],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryRecordOpenConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_record_open",
+        argNames: [
+          "docKey",
+          "displayName",
+          "pathHint",
+          "nowMs",
+          "utcOffsetMin",
+        ],
+      );
+
+  @override
+  Future<bool> crateApiHistoryApiHistoryRecordingEnabled() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryRecordingEnabledConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryRecordingEnabledConstMeta =>
+      const TaskConstMeta(debugName: "history_recording_enabled", argNames: []);
+
+  @override
+  Future<int?> crateApiHistoryApiHistoryRetentionDays() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_u_32,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryRetentionDaysConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryRetentionDaysConstMeta =>
+      const TaskConstMeta(debugName: "history_retention_days", argNames: []);
+
+  @override
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistorySearch({
+    required String query,
+    required bool favoritesOnly,
+    int? fromMs,
+    int? toMs,
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(query, serializer);
+          sse_encode_bool(favoritesOnly, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(fromMs, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(toMs, serializer);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_history_entry_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistorySearchConstMeta,
+        argValues: [query, favoritesOnly, fromMs, toMs, limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistorySearchConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_search",
+        argNames: ["query", "favoritesOnly", "fromMs", "toMs", "limit"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistorySetFavorite({
+    required String docKey,
+    required bool favorite,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(docKey, serializer);
+          sse_encode_bool(favorite, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistorySetFavoriteConstMeta,
+        argValues: [docKey, favorite],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistorySetFavoriteConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_set_favorite",
+        argNames: ["docKey", "favorite"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistorySetRecordingEnabled({
+    required bool enabled,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_bool(enabled, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistorySetRecordingEnabledConstMeta,
+        argValues: [enabled],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistorySetRecordingEnabledConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_set_recording_enabled",
+        argNames: ["enabled"],
+      );
+
+  @override
+  Future<void> crateApiHistoryApiHistorySetRetentionDays({int? days}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_opt_box_autoadd_u_32(days, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistorySetRetentionDaysConstMeta,
+        argValues: [days],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistorySetRetentionDaysConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_set_retention_days",
+        argNames: ["days"],
+      );
+
+  @override
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryTimeline({
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_history_entry_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryTimelineConstMeta,
+        argValues: [limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryTimelineConstMeta =>
+      const TaskConstMeta(debugName: "history_timeline", argNames: ["limit"]);
+
+  @override
+  Future<List<HistoryEntryDto>> crateApiHistoryApiHistoryTimelineAfter({
+    required int openId,
+    required int openedMs,
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_CastedPrimitive_i_64(openId, serializer);
+          sse_encode_CastedPrimitive_i_64(openedMs, serializer);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_history_entry_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHistoryApiHistoryTimelineAfterConstMeta,
+        argValues: [openId, openedMs, limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHistoryApiHistoryTimelineAfterConstMeta =>
+      const TaskConstMeta(
+        debugName: "history_timeline_after",
+        argNames: ["openId", "openedMs", "limit"],
+      );
+
+  @override
   Future<void> crateApiCoreApiInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -138,7 +893,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 22,
             port: port_,
           );
         },
@@ -166,7 +921,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 23,
             port: port_,
           );
         },
@@ -203,7 +958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 24,
             port: port_,
           );
         },
@@ -238,7 +993,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 25,
             port: port_,
           );
         },
@@ -260,9 +1015,102 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @protected
+  int dco_decode_CastedPrimitive_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError(
+      'Not implemented in this codec, please use the other one',
+    );
+  }
+
+  @protected
+  int dco_decode_CastedPrimitive_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError(
+      'Not implemented in this codec, please use the other one',
+    );
+  }
+
+  @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as String;
+  }
+
+  @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  ReadingPosition dco_decode_box_autoadd_reading_position(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_reading_position(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  CalendarDay dco_decode_calendar_day(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CalendarDay(
+      day: dco_decode_u_32(arr[0]),
+      count: dco_decode_CastedPrimitive_u_64(arr[1]),
+    );
+  }
+
+  @protected
+  double dco_decode_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  HistoryEntryDto dco_decode_history_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return HistoryEntryDto(
+      openId: dco_decode_CastedPrimitive_i_64(arr[0]),
+      docKey: dco_decode_String(arr[1]),
+      displayName: dco_decode_String(arr[2]),
+      openedMs: dco_decode_CastedPrimitive_i_64(arr[3]),
+      utcOffsetMinutes: dco_decode_i_32(arr[4]),
+      favorite: dco_decode_bool(arr[5]),
+      lastKnownPathHint: dco_decode_opt_String(arr[6]),
+    );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  List<CalendarDay> dco_decode_list_calendar_day(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_calendar_day).toList();
+  }
+
+  @protected
+  List<HistoryEntryDto> dco_decode_list_history_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_history_entry_dto).toList();
   }
 
   @protected
@@ -278,9 +1126,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RecentDocumentDto> dco_decode_list_recent_document_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_recent_document_dto).toList();
+  }
+
+  @protected
+  int? dco_decode_opt_CastedPrimitive_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_CastedPrimitive_i_64(raw);
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  ReadingPosition? dco_decode_opt_box_autoadd_reading_position(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_reading_position(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  ReadingPosition dco_decode_reading_position(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ReadingPosition(
+      page: dco_decode_u_32(arr[0]),
+      zoom: dco_decode_f_64(arr[1]),
+    );
+  }
+
+  @protected
+  RecentDocumentDto dco_decode_recent_document_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return RecentDocumentDto(
+      docKey: dco_decode_String(arr[0]),
+      displayName: dco_decode_String(arr[1]),
+      lastKnownPathHint: dco_decode_opt_String(arr[2]),
+      pageCount: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      favorite: dco_decode_bool(arr[4]),
+      lastPage: dco_decode_u_32(arr[5]),
+      lastZoom: dco_decode_f_64(arr[6]),
+      lastOpenedMs: dco_decode_CastedPrimitive_i_64(arr[7]),
+    );
+  }
+
+  @protected
   int dco_decode_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
+  }
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
   }
 
   @protected
@@ -296,10 +1210,117 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_CastedPrimitive_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_64(deserializer);
+    return inner.toInt();
+  }
+
+  @protected
+  int sse_decode_CastedPrimitive_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_u_64(deserializer);
+    return inner.toInt();
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
     return utf8.decoder.convert(inner);
+  }
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  ReadingPosition sse_decode_box_autoadd_reading_position(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_reading_position(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  CalendarDay sse_decode_calendar_day(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_day = sse_decode_u_32(deserializer);
+    var var_count = sse_decode_CastedPrimitive_u_64(deserializer);
+    return CalendarDay(day: var_day, count: var_count);
+  }
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  HistoryEntryDto sse_decode_history_entry_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_openId = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_docKey = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_String(deserializer);
+    var var_openedMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_utcOffsetMinutes = sse_decode_i_32(deserializer);
+    var var_favorite = sse_decode_bool(deserializer);
+    var var_lastKnownPathHint = sse_decode_opt_String(deserializer);
+    return HistoryEntryDto(
+      openId: var_openId,
+      docKey: var_docKey,
+      displayName: var_displayName,
+      openedMs: var_openedMs,
+      utcOffsetMinutes: var_utcOffsetMinutes,
+      favorite: var_favorite,
+      lastKnownPathHint: var_lastKnownPathHint,
+    );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  List<CalendarDay> sse_decode_list_calendar_day(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CalendarDay>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_calendar_day(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<HistoryEntryDto> sse_decode_list_history_entry_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <HistoryEntryDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_history_entry_dto(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -317,9 +1338,108 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RecentDocumentDto> sse_decode_list_recent_document_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RecentDocumentDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_recent_document_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  int? sse_decode_opt_CastedPrimitive_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_CastedPrimitive_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ReadingPosition? sse_decode_opt_box_autoadd_reading_position(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_reading_position(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ReadingPosition sse_decode_reading_position(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_page = sse_decode_u_32(deserializer);
+    var var_zoom = sse_decode_f_64(deserializer);
+    return ReadingPosition(page: var_page, zoom: var_zoom);
+  }
+
+  @protected
+  RecentDocumentDto sse_decode_recent_document_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_docKey = sse_decode_String(deserializer);
+    var var_displayName = sse_decode_String(deserializer);
+    var var_lastKnownPathHint = sse_decode_opt_String(deserializer);
+    var var_pageCount = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_favorite = sse_decode_bool(deserializer);
+    var var_lastPage = sse_decode_u_32(deserializer);
+    var var_lastZoom = sse_decode_f_64(deserializer);
+    var var_lastOpenedMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return RecentDocumentDto(
+      docKey: var_docKey,
+      displayName: var_displayName,
+      lastKnownPathHint: var_lastKnownPathHint,
+      pageCount: var_pageCount,
+      favorite: var_favorite,
+      lastPage: var_lastPage,
+      lastZoom: var_lastZoom,
+      lastOpenedMs: var_lastOpenedMs,
+    );
+  }
+
+  @protected
   int sse_decode_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint32();
+  }
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
@@ -334,21 +1454,106 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  void sse_encode_CastedPrimitive_i_64(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    sse_encode_i_64(sseEncodeCastedPrimitiveI64(self), serializer);
   }
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
+  void sse_encode_CastedPrimitive_u_64(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
+    sse_encode_u_64(sseEncodeCastedPrimitiveU64(self), serializer);
   }
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_reading_position(
+    ReadingPosition self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_reading_position(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_calendar_day(CalendarDay self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.day, serializer);
+    sse_encode_CastedPrimitive_u_64(self.count, serializer);
+  }
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_history_entry_dto(
+    HistoryEntryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_CastedPrimitive_i_64(self.openId, serializer);
+    sse_encode_String(self.docKey, serializer);
+    sse_encode_String(self.displayName, serializer);
+    sse_encode_CastedPrimitive_i_64(self.openedMs, serializer);
+    sse_encode_i_32(self.utcOffsetMinutes, serializer);
+    sse_encode_bool(self.favorite, serializer);
+    sse_encode_opt_String(self.lastKnownPathHint, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_list_calendar_day(
+    List<CalendarDay> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_calendar_day(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_history_entry_dto(
+    List<HistoryEntryDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_history_entry_dto(item, serializer);
+    }
   }
 
   @protected
@@ -374,9 +1579,99 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_recent_document_dto(
+    List<RecentDocumentDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_recent_document_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_CastedPrimitive_i_64(
+    int? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_CastedPrimitive_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_reading_position(
+    ReadingPosition? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_reading_position(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_reading_position(
+    ReadingPosition self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.page, serializer);
+    sse_encode_f_64(self.zoom, serializer);
+  }
+
+  @protected
+  void sse_encode_recent_document_dto(
+    RecentDocumentDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.docKey, serializer);
+    sse_encode_String(self.displayName, serializer);
+    sse_encode_opt_String(self.lastKnownPathHint, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.pageCount, serializer);
+    sse_encode_bool(self.favorite, serializer);
+    sse_encode_u_32(self.lastPage, serializer);
+    sse_encode_f_64(self.lastZoom, serializer);
+    sse_encode_CastedPrimitive_i_64(self.lastOpenedMs, serializer);
+  }
+
+  @protected
   void sse_encode_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint32(self);
+  }
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
   }
 
   @protected
@@ -388,17 +1683,5 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-  }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
-  }
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
   }
 }

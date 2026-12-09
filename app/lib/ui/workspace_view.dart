@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
+import '../documents/workspace_documents.dart';
 import '../workspace/workspace.dart';
 
 /// タブ・分割・フローティングを表示するワークスペース画面（P03/P04 の試作）。
@@ -10,11 +13,13 @@ class WorkspacePage extends StatefulWidget {
     super.key,
     required this.initial,
     required this.ids,
+    required this.documents,
     required this.onChanged,
   });
 
   final Workspace initial;
   final IdGen ids;
+  final WorkspaceDocuments documents;
   final ValueChanged<Workspace> onChanged;
 
   @override
@@ -29,6 +34,38 @@ class _WorkspacePageState extends State<WorkspacePage> {
     widget.onChanged(w);
   }
 
+  void _addViews(Workspace next) {
+    final existing = _w.allViews.map((view) => view.id).toSet();
+    for (final view in next.allViews) {
+      if (!existing.contains(view.id)) widget.documents.addShared(view);
+    }
+    _set(next);
+  }
+
+  Future<void> _close(ViewState view) async {
+    final next = _w.closeView(view.id);
+    final closing = widget.documents.close(
+      view,
+      last: !next.openDocumentKeys.contains(view.documentKey),
+      afterUnmount: WidgetsBinding.instance.endOfFrame,
+    );
+    _set(next);
+    try {
+      await closing;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('閲覧位置の保存またはファイルの解放に失敗しました。')),
+        );
+      }
+    }
+  }
+
+  void _pageChanged(String id, int page) {
+    if (!mounted) return;
+    _set(_w.updateView(id, (view) => view.copyWith(page: page)));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -39,20 +76,20 @@ class _WorkspacePageState extends State<WorkspacePage> {
             tooltip: '左右に分割',
             icon: const Icon(Icons.vertical_split),
             onPressed: () =>
-                _set(_w.splitFocused(SplitAxis.horizontal, widget.ids)),
+                _addViews(_w.splitFocused(SplitAxis.horizontal, widget.ids)),
           ),
           IconButton(
             tooltip: '上下に分割',
             icon: const Icon(Icons.horizontal_split),
             onPressed: () =>
-                _set(_w.splitFocused(SplitAxis.vertical, widget.ids)),
+                _addViews(_w.splitFocused(SplitAxis.vertical, widget.ids)),
           ),
           IconButton(
             tooltip: 'フローティングで開く',
             icon: const Icon(Icons.picture_in_picture),
             onPressed: () {
               final key = _w.groupById(_w.focusedGroupId)?.active?.documentKey;
-              _set(_w.addFloating(key, widget.ids));
+              _addViews(_w.addFloating(key, widget.ids));
             },
           ),
         ],
@@ -79,7 +116,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
     return LayoutBuilder(
       builder: (context, box) {
         final total = horizontal ? box.maxWidth : box.maxHeight;
-        final a = (total * s.ratio).clamp(48.0, total - 48.0);
+        if (total < 8) return const SizedBox.shrink();
+        final minimum = math.min(48.0, total / 2);
+        final a = (total * s.ratio).clamp(minimum, total - minimum);
         final divider = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanUpdate: (d) {
@@ -110,6 +149,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   Widget _tabGroup(TabGroup g) {
     final focused = g.id == _w.focusedGroupId;
+    final active = g.active;
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -127,26 +167,22 @@ class _WorkspacePageState extends State<WorkspacePage> {
               children: [
                 for (var i = 0; i < g.tabs.length; i++)
                   _TabChip(
-                    label: _title(g.tabs[i].documentKey),
+                    label: widget.documents.title(g.tabs[i].documentKey),
                     selected: i == g.activeIndex,
                     onTap: () => _set(_w.activateTab(g.id, i)),
-                    onClose: () => _set(_w.closeView(g.tabs[i].id)),
+                    onClose: () => _close(g.tabs[i]),
                   ),
               ],
             ),
           ),
           Expanded(
-            child: g.active == null
+            child: active == null
                 ? const Center(child: Text('タブがありません'))
                 : _DocumentView(
-                    key: ValueKey(g.active!.id),
-                    view: g.active!,
-                    onPageChanged: (page) => _set(
-                      _w.updateView(
-                        g.active!.id,
-                        (v) => v.copyWith(page: page),
-                      ),
-                    ),
+                    key: ValueKey(active.id),
+                    view: active,
+                    path: widget.documents.path(active),
+                    onPageChanged: (page) => _pageChanged(active.id, page),
                   ),
           ),
         ],
@@ -172,8 +208,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 _w.updateFloating(
                   f.group.id,
                   (fw) => fw.copyWith(
-                    x: (fw.x + d.delta.dx).clamp(0, area.width - 80),
-                    y: (fw.y + d.delta.dy).clamp(0, area.height - 40),
+                    x: (fw.x + d.delta.dx).clamp(
+                      0,
+                      math.max(0, area.width - 80),
+                    ),
+                    y: (fw.y + d.delta.dy).clamp(
+                      0,
+                      math.max(0, area.height - 40),
+                    ),
                   ),
                 ),
               ),
@@ -205,11 +247,6 @@ class _WorkspacePageState extends State<WorkspacePage> {
         ),
       ),
     );
-  }
-
-  static String _title(String key) {
-    final parts = key.split(RegExp(r'[\\/]'));
-    return parts.isEmpty ? key : parts.last;
   }
 }
 
@@ -245,25 +282,39 @@ class _DocumentView extends StatelessWidget {
   const _DocumentView({
     super.key,
     required this.view,
+    required this.path,
     required this.onPageChanged,
   });
   final ViewState view;
+  final Future<String> path;
 
   /// 0 始まりのページ番号を通知する（ビューごとの状態として保存）。
   final ValueChanged<int> onPageChanged;
 
   @override
   Widget build(BuildContext context) {
-    return PdfViewer.file(
-      view.documentKey,
-      initialPageNumber: view.page + 1,
-      params: PdfViewerParams(
-        onPageChanged: (pageNumber) {
-          if (pageNumber != null && pageNumber - 1 != view.page) {
-            onPageChanged(pageNumber - 1);
-          }
-        },
-      ),
+    return FutureBuilder(
+      future: path,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('PDFを読み込めませんでした。'));
+        }
+        final localPath = snapshot.data;
+        if (localPath == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return PdfViewer.file(
+          localPath,
+          initialPageNumber: view.page + 1,
+          params: PdfViewerParams(
+            onPageChanged: (pageNumber) {
+              if (pageNumber != null && pageNumber - 1 != view.page) {
+                onPageChanged(pageNumber - 1);
+              }
+            },
+          ),
+        );
+      },
     );
   }
 }

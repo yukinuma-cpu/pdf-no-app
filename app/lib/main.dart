@@ -1,11 +1,35 @@
-import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'app_services.dart';
+import 'history/history_repository.dart';
+import 'history/in_memory_history_repository.dart';
+import 'home/settings_store.dart';
+import 'platform/file_access.dart';
 import 'src/rust/frb_generated.dart';
 import 'ui/app.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
-  runApp(const PdfNoApp());
+  final support = await getApplicationSupportDirectory();
+  await support.create(recursive: true);
+  // 履歴 DB が開けない（破損・容量不足など）場合でも閲覧は続けられるよう、
+  // その起動中だけメモリ上の履歴に切り替える（DB ファイルは消さない）。
+  HistoryRepository history = const RustHistoryRepository();
+  try {
+    await history.open('${support.path}/history.sqlite3');
+    await history.applyRetention(nowMs: DateTime.now().millisecondsSinceEpoch);
+  } catch (error) {
+    debugPrint('history database unavailable: $error');
+    history = InMemoryHistoryRepository();
+  }
+  final services = AppServices(
+    history: history,
+    fileAccess: const FileAccess(),
+    settings: JsonSettingsStore(File('${support.path}/home_layout.json')),
+  );
+  runApp(PdfNoApp(services: services));
 }
