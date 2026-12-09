@@ -16,7 +16,6 @@ env:
   FLUTTER_CHANNEL: stable
 jobs:
   generate:
-    if: ${{ inputs.branch != 'main' && inputs.branch != 'develop' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
