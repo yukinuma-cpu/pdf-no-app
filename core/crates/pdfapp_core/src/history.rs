@@ -6,12 +6,17 @@ use std::path::Path;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, Connection, OptionalExtension, Params, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const DAY_MS: i64 = 86_400_000;
 const ENTRY_SELECT: &str = "SELECT o.id, d.doc_key, d.display_name, o.opened_ms,
     o.utc_offset_minutes, d.favorite, d.last_known_path_hint
     FROM opens o JOIN documents d ON d.id = o.document_id";
 const ENTRY_ORDER: &str = "ORDER BY o.opened_ms DESC, o.id DESC";
+
+const BOOKMARK_NAME_MAX_CHARS: usize = 256;
+const BOOKMARK_SELECT: &str = "SELECT b.id, b.doc_key, b.page, b.name, b.created_ms,
+    d.display_name FROM bookmarks b LEFT JOIN documents d ON d.doc_key = b.doc_key";
+const BOOKMARK_ORDER: &str = "ORDER BY b.created_ms DESC, b.id DESC";
 
 pub type OpenId = i64;
 
@@ -21,6 +26,10 @@ pub enum HistoryError {
     Database(#[from] rusqlite::Error),
     #[error("unsupported history schema version {0}")]
     UnsupportedSchema(i64),
+    #[error("bookmark page must be at least 1")]
+    InvalidBookmarkPage,
+    #[error("bookmark name must contain 1 to {BOOKMARK_NAME_MAX_CHARS} characters")]
+    InvalidBookmarkName,
     #[error("invalid calendar date")]
     InvalidDate,
     #[error("zoom must be finite and positive")]
@@ -38,6 +47,17 @@ pub struct HistoryEntry {
     pub utc_offset_minutes: i32,
     pub favorite: bool,
     pub last_known_path_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    pub id: i64,
+    pub doc_key: String,
+    /// One-based page number.
+    pub page: u32,
+    pub name: String,
+    pub created_ms: i64,
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -352,9 +372,65 @@ impl HistoryStore {
         Ok(())
     }
 
-    pub fn delete_document_history(&self, doc_key: &str) -> Result<(), HistoryError> {
+    pub fn add_bookmark(
+        &self,
+        doc_key: &str,
+        page: u32,
+        name: &str,
+        created_ms: i64,
+    ) -> Result<i64, HistoryError> {
+        if page == 0 {
+            return Err(HistoryError::InvalidBookmarkPage);
+        }
+        let name = bookmark_name(name)?;
+        Ok(self.conn.query_row(
+            "INSERT INTO bookmarks (doc_key, page, name, created_ms)
+             VALUES (?1, ?2, ?3, ?4) RETURNING id",
+            params![doc_key, page, name, created_ms],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn rename_bookmark(&self, id: i64, name: &str) -> Result<(), HistoryError> {
+        self.conn.execute(
+            "UPDATE bookmarks SET name = ?1 WHERE id = ?2",
+            params![bookmark_name(name)?, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> Result<(), HistoryError> {
         self.conn
-            .execute("DELETE FROM documents WHERE doc_key = ?1", [doc_key])?;
+            .execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn list_bookmarks(&self, doc_key: Option<&str>) -> Result<Vec<Bookmark>, HistoryError> {
+        let filter = match doc_key {
+            Some(_) => "WHERE b.doc_key = ?1",
+            None => "",
+        };
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{BOOKMARK_SELECT} {filter} {BOOKMARK_ORDER}"))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(doc_key), |row| {
+            Ok(Bookmark {
+                id: row.get(0)?,
+                doc_key: row.get(1)?,
+                page: row.get(2)?,
+                name: row.get(3)?,
+                created_ms: row.get(4)?,
+                display_name: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn delete_document_history(&self, doc_key: &str) -> Result<(), HistoryError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM documents WHERE doc_key = ?1", [doc_key])?;
+        tx.execute("DELETE FROM bookmarks WHERE doc_key = ?1", [doc_key])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -367,9 +443,12 @@ impl HistoryStore {
         Ok(())
     }
 
-    /// Clears history and remembered document state, preserving settings.
+    /// Clears history, bookmarks and remembered document state, preserving settings.
     pub fn clear_all(&self) -> Result<(), HistoryError> {
-        self.conn.execute("DELETE FROM documents", [])?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM documents", [])?;
+        tx.execute("DELETE FROM bookmarks", [])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -420,6 +499,16 @@ impl HistoryStore {
     }
 }
 
+fn bookmark_name(name: &str) -> Result<&str, HistoryError> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.chars().take(BOOKMARK_NAME_MAX_CHARS + 1).count() > BOOKMARK_NAME_MAX_CHARS
+    {
+        return Err(HistoryError::InvalidBookmarkName);
+    }
+    Ok(name)
+}
+
 fn read_setting<T: rusqlite::types::FromSql>(
     conn: &Connection,
     key: &str,
@@ -430,6 +519,39 @@ fn read_setting<T: rusqlite::types::FromSql>(
     .optional()
 }
 
+const SCHEMA_V1: &str = "CREATE TABLE documents (
+    id INTEGER PRIMARY KEY,
+    doc_key TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    last_known_path_hint TEXT,
+    page_count INTEGER,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    last_page INTEGER NOT NULL DEFAULT 0,
+    last_zoom REAL NOT NULL DEFAULT 1.0,
+    last_opened_ms INTEGER NOT NULL
+);
+CREATE TABLE opens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    opened_ms INTEGER NOT NULL,
+    utc_offset_minutes INTEGER NOT NULL,
+    page_at_open INTEGER NOT NULL,
+    duration_ms INTEGER
+);
+CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
+CREATE INDEX opens_time ON opens(opened_ms DESC, id DESC);
+CREATE INDEX opens_document_time ON opens(document_id, opened_ms DESC);
+CREATE INDEX documents_recent ON documents(last_opened_ms DESC, id DESC);
+CREATE TRIGGER update_document_after_open_delete AFTER DELETE ON opens
+WHEN EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id)
+BEGIN
+    DELETE FROM documents WHERE id = OLD.document_id
+        AND NOT EXISTS (SELECT 1 FROM opens WHERE document_id = OLD.document_id);
+    UPDATE documents SET last_opened_ms =
+        (SELECT MAX(opened_ms) FROM opens WHERE document_id = OLD.document_id)
+    WHERE id = OLD.document_id AND last_opened_ms = OLD.opened_ms;
+END;";
+
 fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -438,39 +560,19 @@ fn migrate(conn: &mut Connection) -> Result<(), HistoryError> {
     }
     while version < SCHEMA_VERSION {
         match version {
-            0 => tx.execute_batch(
-                "CREATE TABLE documents (
-                    id INTEGER PRIMARY KEY,
-                    doc_key TEXT NOT NULL UNIQUE,
-                    display_name TEXT NOT NULL,
-                    last_known_path_hint TEXT,
-                    page_count INTEGER,
-                    favorite INTEGER NOT NULL DEFAULT 0,
-                    last_page INTEGER NOT NULL DEFAULT 0,
-                    last_zoom REAL NOT NULL DEFAULT 1.0,
-                    last_opened_ms INTEGER NOT NULL
-                );
-                CREATE TABLE opens (
+            0 => tx.execute_batch(SCHEMA_V1)?,
+            // A bookmark is explicit user data. The history trigger may remove
+            // the document row when its last open expires.
+            1 => tx.execute_batch(
+                "CREATE TABLE bookmarks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-                    opened_ms INTEGER NOT NULL,
-                    utc_offset_minutes INTEGER NOT NULL,
-                    page_at_open INTEGER NOT NULL,
-                    duration_ms INTEGER
+                    doc_key TEXT NOT NULL,
+                    page INTEGER NOT NULL CHECK (page BETWEEN 1 AND 4294967295),
+                    name TEXT NOT NULL,
+                    created_ms INTEGER NOT NULL
                 );
-                CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
-                CREATE INDEX opens_time ON opens(opened_ms DESC, id DESC);
-                CREATE INDEX opens_document_time ON opens(document_id, opened_ms DESC);
-                CREATE INDEX documents_recent ON documents(last_opened_ms DESC, id DESC);
-                CREATE TRIGGER update_document_after_open_delete AFTER DELETE ON opens
-                WHEN EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id)
-                BEGIN
-                    DELETE FROM documents WHERE id = OLD.document_id
-                        AND NOT EXISTS (SELECT 1 FROM opens WHERE document_id = OLD.document_id);
-                    UPDATE documents SET last_opened_ms =
-                        (SELECT MAX(opened_ms) FROM opens WHERE document_id = OLD.document_id)
-                    WHERE id = OLD.document_id AND last_opened_ms = OLD.opened_ms;
-                END;",
+                CREATE INDEX bookmarks_time ON bookmarks(created_ms DESC, id DESC);
+                CREATE INDEX bookmarks_document_time ON bookmarks(doc_key, created_ms DESC, id DESC);",
             )?,
             _ => return Err(HistoryError::UnsupportedSchema(version)),
         }
@@ -784,8 +886,116 @@ mod tests {
         drop(store);
         assert!(matches!(
             HistoryStore::open(&path),
-            Err(HistoryError::UnsupportedSchema(2))
+            Err(HistoryError::UnsupportedSchema(version)) if version == SCHEMA_VERSION + 1
         ));
+    }
+
+    #[test]
+    fn migrates_v1_history_without_losing_data() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("v1.sqlite");
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(SCHEMA_V1)?;
+            conn.pragma_update(None, "user_version", 1)?;
+            conn.execute_batch(
+                "INSERT INTO documents (id, doc_key, display_name, last_opened_ms, last_page)
+                 VALUES (1, 'doc', 'Original', 42, 3);
+                 INSERT INTO opens (document_id, opened_ms, utc_offset_minutes, page_at_open)
+                 VALUES (1, 42, 540, 0);
+                 INSERT INTO settings VALUES ('recording_enabled', 0);",
+            )?;
+        }
+        let store = HistoryStore::open(&path)?;
+        assert_eq!(store.reading_position("doc")?, Some((3, 1.0)));
+        assert_eq!(store.timeline(None, 10)?[0].display_name, "Original");
+        assert!(!store.recording_enabled()?);
+        assert!(store.list_bookmarks(None)?.is_empty());
+        let id = store.add_bookmark("doc", 4, "Save", 100)?;
+        drop(store);
+
+        let reopened = HistoryStore::open(&path)?;
+        let row = &reopened.list_bookmarks(None)?[0];
+        assert_eq!(row.id, id);
+        assert_eq!(row.display_name.as_deref(), Some("Original"));
+        Ok(())
+    }
+
+    #[test]
+    fn bookmarks_crud_and_order() -> Result<(), HistoryError> {
+        let store = HistoryStore::open_in_memory()?;
+        let first = store.add_bookmark("a", 12, "first", 10)?;
+        let newer = store.add_bookmark("b", 2, "newer", 20)?;
+        let tied = store.add_bookmark("a", 12, "tied", 20)?;
+        let ids = |key| -> Result<Vec<_>, HistoryError> {
+            Ok(store
+                .list_bookmarks(key)?
+                .into_iter()
+                .map(|row| row.id)
+                .collect())
+        };
+        assert_eq!(ids(None)?, [tied, newer, first]);
+        assert_eq!(ids(Some("a"))?, [tied, first]);
+        store.rename_bookmark(tied, "  新しい名前  ")?;
+        assert_eq!(
+            store.list_bookmarks(Some("a"))?[0],
+            Bookmark {
+                id: tied,
+                doc_key: "a".into(),
+                page: 12,
+                name: "新しい名前".into(),
+                created_ms: 20,
+                display_name: None,
+            }
+        );
+        store.delete_bookmark(tied)?;
+        store.delete_bookmark(tied)?;
+        assert_eq!(ids(None)?, [newer, first]);
+        Ok(())
+    }
+
+    #[test]
+    fn bookmarks_follow_explicit_document_deletion() -> Result<(), HistoryError> {
+        let mut store = HistoryStore::open_in_memory()?;
+        store.record_open("a", "A", None, 10, 0)?;
+        store.add_bookmark("a", 12, "a", 10)?;
+        store.add_bookmark("b", 2, "b", 20)?;
+        store.set_retention_days(Some(1))?;
+        assert_eq!(store.apply_retention(2 * DAY_MS)?, 1);
+        assert_eq!(store.list_bookmarks(None)?.len(), 2);
+        store.delete_document_history("a")?;
+        assert!(store.list_bookmarks(Some("a"))?.is_empty());
+        assert_eq!(store.list_bookmarks(None)?.len(), 1);
+        store.clear_all()?;
+        assert!(store.list_bookmarks(None)?.is_empty());
+        assert_eq!(store.retention_days()?, Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_bookmark_inputs() -> Result<(), HistoryError> {
+        let store = HistoryStore::open_in_memory()?;
+        assert!(matches!(
+            store.add_bookmark("a", 0, "name", 10),
+            Err(HistoryError::InvalidBookmarkPage)
+        ));
+        let max_name = "界".repeat(BOOKMARK_NAME_MAX_CHARS);
+        let too_long = format!("{max_name}界");
+        let id = store.add_bookmark("a", u32::MAX, &max_name, 10)?;
+        for name in ["", "　 ", too_long.as_str()] {
+            assert!(matches!(
+                store.add_bookmark("a", 1, name, 10),
+                Err(HistoryError::InvalidBookmarkName)
+            ));
+            assert!(matches!(
+                store.rename_bookmark(id, name),
+                Err(HistoryError::InvalidBookmarkName)
+            ));
+        }
+        let rows = store.list_bookmarks(None)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, max_name);
+        Ok(())
     }
 
     #[test]

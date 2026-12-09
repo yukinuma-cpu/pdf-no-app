@@ -232,3 +232,50 @@ pub fn history_retention_days() -> Result<Option<u32>, String> {
 pub fn history_apply_retention(now_ms: i64) -> Result<u64, String> {
     with_store(|history| history.apply_retention(now_ms).map(|count| count as u64))
 }
+
+pub struct BookmarkDto {
+    pub id: i64,
+    pub doc_key: String,
+    pub page: u32,
+    pub name: String,
+    pub created_ms: i64,
+    pub display_name: Option<String>,
+}
+
+impl From<pdfapp_core::history::Bookmark> for BookmarkDto {
+    fn from(value: pdfapp_core::history::Bookmark) -> Self {
+        Self {
+            id: value.id,
+            doc_key: value.doc_key,
+            page: value.page,
+            name: value.name,
+            created_ms: value.created_ms,
+            display_name: value.display_name,
+        }
+    }
+}
+
+pub fn bookmark_add(
+    doc_key: String,
+    page: u32,
+    name: String,
+    created_ms: i64,
+) -> Result<i64, String> {
+    with_store(|history| history.add_bookmark(&doc_key, page, &name, created_ms))
+}
+
+pub fn bookmark_rename(id: i64, name: String) -> Result<(), String> {
+    with_store(|history| history.rename_bookmark(id, &name))
+}
+
+pub fn bookmark_delete(id: i64) -> Result<(), String> {
+    with_store(|history| history.delete_bookmark(id))
+}
+
+pub fn bookmark_list(doc_key: Option<String>) -> Result<Vec<BookmarkDto>, String> {
+    with_store(|history| {
+        history
+            .list_bookmarks(doc_key.as_deref())
+            .map(|rows| rows.into_iter().map(Into::into).collect())
+    })
+}
