@@ -2,7 +2,7 @@
 
 > 新しいセッションはここから読む。完了済み作業を繰り返さない。共有メモリ（重要事項のみ）は Notion「PDFアプリ開発構想」、正本はこのリポジトリ。
 
-最終更新: 2026-12-09（夜）
+最終更新: 2026-12-10
 
 ## 現在のフェーズ
 **M0 ほぼ完了 → M1（閲覧コア＋差別化UI）実装中**（[ROADMAP](ROADMAP.md)）。検証はクラウド CI のエミュレータ/シミュレータ中心（[ADR-0007](adr/0007-test-environment.md)）。
@@ -42,16 +42,25 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-1. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
-2. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
-3. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
-4. M2 残り: 抽出・結合でのリンク引き継ぎ、ページラベル再計算、M2 受入テスト整理。実機での保存・書き出し（RD 追加）
+並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
+1. M1 受入: `feat/m1-acceptance` の CI（Android スマホ/タブレット緑、iOS 再実行中）が全緑になったら develop へマージ → M1 完了判定 → develop を main へマージ（force push なし）
+2. PR レビューと統合: #1 印刷（Antigravity 修正中）、#2 書き戻し安全性（Codex が Android ビルド修正中）、#3 リンク引き継ぎ（Antigravity 修正中）、#4 Firebase Test Lab（iOS 実機の初回確認中）。C3 BrowserStack・C5 しおり・C6 フォルダ管理は Codex Cloud で実装中
+3. #1 統合後: 見開き表示（`app/lib/ui/` を触るため印刷 PR の後）、閲覧画面へのしおり追加ボタンの組み込み
+4. C1 統合後: C2（保存前の pdfrx 検証、起動時の復元確認 UI、署名付き PDF の警告）
+5. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す（C3 の androidTest ランナー統合後）
+6. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
+7. M3（注釈・手書き）の設計と PoC P05/P06
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
 - ドメイン `pdfnoapp.jp` は未登録の模様（取得するかはオーナー判断・費用発生）
 - APK に `libVkLayer_khronos_validation.so`（15MB, debug 用）。release ビルドでの有無を確認
 - 広告位置: Notion では「タイトル横のバナー優先」、P13 調査の暫定案は「AppBar 直下」。R1 前に実装案を比較してオーナーに確認
+
+## テスト環境（2026-12-10）
+- GitHub Actions: ビルド・単体・エミュレータ/シミュレータ統合
+- Firebase Test Lab（`pdf-app-testing`、Spark、WIF 認証）: Android/iOS 実機の自動テスト。2027-09-30 提供終了予定（[FIREBASE_TEST_LAB](FIREBASE_TEST_LAB.md)）
+- BrowserStack: Firebase で検証できない項目。App Automate は無料 100 分、App Live は 1 端末 2 分
 
 ## 最新コミット
 - develop: `f9d2f48`（閲覧ツール統合）
