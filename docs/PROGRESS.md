@@ -33,6 +33,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - [x] **M1 閲覧ツール**（ページジャンプ・テキスト検索・目次/PDF内リンク・サムネイル・テキスト選択コピー・全画面・テーマ システム/ライト/ダーク・ページ色反転）、閲覧位置の2秒デバウンス保存、**P04 非表示タブの休眠**。CI（widget/エミュレータ/シミュレータ統合テスト）緑
 - [x] **ワークスペースの保存・復元**（タブ・分割・フローティング・ページ/倍率・フォーカス。workspace.json に原子的保存、開けない文書は除外して通知、ホームに「続きから」、設定で自動復元。復元文書の履歴記録は実際に開いた時点）。CI 緑
 - [x] **M2 ページ編集 Rust 層**: `PdfEditor` trait（pdfapp_core）と `engine_lopdf`（lopdf 0.48.0）。回転・削除・並べ替え・白紙挿入・抽出・結合・原子的保存。削除等で Catalog/Info/AcroForm/しおり/注釈を保持し削除ページへの参照を除去。rust-core CI 緑（3 OS・deny・cross-mobile）
+- [x] **M2 ページ整理 UI**（選択・回転・削除・並べ替え・白紙挿入・抽出・Undo/Redo、原本変更検知つき上書き、別名保存、書き出し、PDF 結合）。FRB コード生成はクラウド（`.github/workflows/frb-codegen.yml`、作業ブランチで app/rust/src/api を変えて push すると生成物をコミット）。CI 緑
 
 ## 未検証（完了扱いにしない）
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）
@@ -44,7 +45,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 1. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
 2. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
 3. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
-4. M2（ページ編集）: FRB 公開とページ操作 UI（`feat/m2-page-ui`、Codex）。抽出・結合でのリンク引き継ぎ、ページラベル再計算は未対応
+4. M2 残り: 抽出・結合でのリンク引き継ぎ、ページラベル再計算、M2 受入テスト整理。実機での保存・書き出し（RD 追加）
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
