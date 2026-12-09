@@ -24,10 +24,10 @@ import UniformTypeIdentifiers
   }
 }
 
-private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
+final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   UIAdaptivePresentationControllerDelegate
 {
-  private struct AccessError: Error {
+  struct AccessError: Error {
     let code: String
     let message: String
 
@@ -37,9 +37,15 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     }
   }
 
-  private struct Fingerprint: Equatable {
+  struct Fingerprint: Equatable, Codable {
     let size: UInt64
-    let digest: SHA256.Digest
+    let sha256: String
+  }
+
+  private struct WriteBackMetadata: Codable {
+    let documentKey: String
+    let original: Fingerprint
+    let candidate: Fingerprint
   }
 
   private struct Access {
@@ -124,11 +130,13 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           let path = try self.string("sourcePath", in: arguments)
           try self.writeBack(key, sourcePath: path, expectedOriginal: arguments["expectedOriginal"] as? String)
         case "forget":
+          try self.requireResolved(key)
           if !key.hasPrefix("file:") {
             self.defaults.removeObject(forKey: try self.storageKey(key))
           }
+        case "recoverWriteBack":
+          return try self.hasPendingWrite(key) ? "needs_review" : nil
         default:
-          // Coordinated replacement has no SAF backup to recover.
           break
         }
         return nil
@@ -337,7 +345,7 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return ["path": access.url.path, "handleId": handle]
   }
 
-  private func fingerprint(_ url: URL) throws -> Fingerprint {
+  static func fingerprint(_ url: URL) throws -> Fingerprint {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var size: UInt64 = 0
@@ -346,28 +354,71 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       digest.update(data: data)
       size += UInt64(data.count)
     }
-    return Fingerprint(size: size, digest: digest.finalize())
+    return Fingerprint(size: size, sha256: hex(digest.finalize()))
+  }
+
+  private static func hex(_ digest: SHA256.Digest) -> String {
+    digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func writeBackSupport() throws -> URL {
+    try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                  appropriateFor: nil, create: true)
+  }
+
+  private func backupDirectory(_ key: String, in support: URL) -> URL {
+    let id = Self.hex(SHA256.hash(data: Data(key.utf8)))
+    return support.appendingPathComponent("writeback-" + id, isDirectory: true)
+  }
+
+  private func hasPendingWrite(_ key: String) throws -> Bool {
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
+    let metadataURL = directory.appendingPathComponent("metadata.json")
+    if let data = try? Data(contentsOf: metadataURL),
+      let metadata = try? JSONDecoder().decode(WriteBackMetadata.self, from: data),
+      metadata.documentKey == key {
+      return true
+    }
+    // A missing or damaged manifest cannot authorize clearing a known backup.
+    if files.fileExists(atPath: directory.path) { return true }
+    // Legacy UUID directories have no key. Keep access while any legacy original remains.
+    return try files.contentsOfDirectory(at: support, includingPropertiesForKeys: nil).contains { url in
+      let name = url.lastPathComponent
+      return name.hasPrefix("writeback-") &&
+        UUID(uuidString: String(name.dropFirst("writeback-".count))) != nil &&
+        files.fileExists(atPath: url.appendingPathComponent("original.pdf").path)
+    }
+  }
+
+  private func requireResolved(_ key: String) throws {
+    if try hasPendingWrite(key) {
+      throw AccessError("needs_review", "The PDF and its write-back backup need review")
+    }
   }
 
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
+    try requireResolved(key)
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
     let source = try appFile(URL(fileURLWithPath: sourcePath))
     try checkFile(source)
     let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
-    let expected = try base.map { try fingerprint($0) }
-    let candidate = try fingerprint(source)
+    let expected = try base.map { try Self.fingerprint($0) }
+    let candidate = try Self.fingerprint(source)
     let access = try acquire(key)
     defer { access.close() }
     if !access.scoped {
-      try save(access.url, source: source, expected: expected, candidate: candidate, coordinated: false)
+      try save(access.url, key: key, source: source, expected: expected, candidate: candidate,
+               coordinated: false)
       return
     }
     var coordinationError: NSError?
     var replaceError: Error?
-    NSFileCoordinator().coordinate(writingItemAt: access.url, options: .forReplacing,
+    NSFileCoordinator().coordinate(writingItemAt: access.url, options: [],
                                    error: &coordinationError) { url in
       do {
-        try self.save(url, source: source, expected: expected, candidate: candidate, coordinated: true)
+        try self.save(url, key: key, source: source, expected: expected, candidate: candidate,
+                      coordinated: true)
       } catch {
         replaceError = error
       }
@@ -376,19 +427,17 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private func save(
-    _ original: URL, source: URL, expected: Fingerprint?, candidate: Fingerprint,
+    _ original: URL, key: String, source: URL, expected: Fingerprint?, candidate: Fingerprint,
     coordinated: Bool
   ) throws {
     try checkFile(original)
-    let before = try fingerprint(original)
+    let before = try Self.fingerprint(original)
     if let expected = expected, before != expected {
       throw AccessError("original_changed", "The original PDF changed during editing")
     }
 
-    let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                appropriateFor: nil, create: true)
-    var backupDirectory = support.appendingPathComponent("writeback-" + UUID().uuidString,
-                                                         isDirectory: true)
+    let support = try writeBackSupport()
+    var backupDirectory = self.backupDirectory(key, in: support)
     try files.createDirectory(at: backupDirectory, withIntermediateDirectories: false)
     let backup = backupDirectory.appendingPathComponent("original.pdf")
     var keepBackup = false
@@ -400,45 +449,89 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try backupDirectory.setResourceValues(values)
     try files.copyItem(at: original, to: backup)
     try synchronize(backup)
-    guard try fingerprint(backup) == before else {
+    guard try Self.fingerprint(backup) == before else {
       throw AccessError("original_changed", "The original PDF changed during editing")
     }
+    let metadataURL = backupDirectory.appendingPathComponent("metadata.json")
+    let metadata = WriteBackMetadata(documentKey: key, original: before, candidate: candidate)
+    try JSONEncoder().encode(metadata).write(to: metadataURL, options: .atomic)
+    try synchronize(metadataURL)
+    try synchronize(backupDirectory, directory: true)
+    try synchronize(support, directory: true)
 
     var replacementStarted = false
-    var destination = original
     do {
-      destination = try replace(original, with: source, expected: candidate, coordinated: coordinated) {
-        guard try self.fingerprint(original) == before else {
-          throw AccessError("original_changed", "The original PDF changed during editing")
+      try Self.replaceAndVerify(
+        original, before: before, candidate: candidate,
+        backupName: backupDirectory.lastPathComponent,
+        replacementStarted: { replacementStarted },
+        replace: {
+          try self.replace(original, with: source, expected: candidate, coordinated: coordinated) {
+            guard try Self.fingerprint(original) == before else {
+              throw AccessError("original_changed", "The original PDF changed during editing")
+            }
+            replacementStarted = true
+          }
+        },
+        verify: { try Self.verifySaved($0, expected: candidate) },
+        rollback: {
+          let restored = try self.replace(original, with: backup, expected: before,
+                                          coordinated: coordinated) {
+            guard try Self.fingerprint(original) == candidate else {
+              throw AccessError("original_changed", "The PDF changed before rollback")
+            }
+          }
+          try Self.verifySaved(restored, expected: before)
         }
-        replacementStarted = true
-      }
-      try verifySaved(destination, expected: candidate)
+      )
+    } catch let error as AccessError where error.code == "needs_review" {
+      keepBackup = true
+      throw error
+    }
+  }
+
+  static func replaceAndVerify(
+    _ original: URL, before: Fingerprint, candidate: Fingerprint, backupName: String,
+    replacementStarted: () -> Bool, replace: () throws -> URL, verify: (URL) throws -> Void,
+    rollback: () throws -> Void
+  ) throws {
+    let destination: URL
+    do {
+      destination = try replace()
     } catch {
       let writeError = error
-      if replacementStarted && (try? fingerprint(destination)) != before {
-        do {
-          let restored = try replace(destination, with: backup, expected: before, coordinated: coordinated,
-                                     restoring: true) {}
-          try verifySaved(restored, expected: before)
-        } catch {
-          keepBackup = true
-          let code = (writeError as? AccessError)?.code ?? "io_error"
-          throw AccessError(code, "Write-back and rollback failed. Backup kept in " +
-                            backupDirectory.lastPathComponent)
-        }
+      guard replacementStarted() else { throw writeError }
+      let current = try? fingerprint(original)
+      if current == before { throw writeError }
+      guard current == candidate else {
+        throw AccessError("needs_review", "Replacement failed. Backup kept in " + backupName)
+      }
+      do {
+        try rollback()
+      } catch {
+        throw AccessError("needs_review", "Rollback failed. Backup kept in " + backupName)
       }
       throw writeError
     }
+    do {
+      try verify(destination)
+    } catch {
+      throw AccessError("needs_review", "Saved PDF could not be verified. Backup kept in " + backupName)
+    }
   }
 
-  private func synchronize(_ url: URL) throws {
-    let handle = try FileHandle(forWritingTo: url)
-    defer { try? handle.close() }
-    try handle.synchronize()
+  private func synchronize(_ url: URL, directory: Bool = false) throws {
+    let fd = Darwin.open(url.path, O_RDONLY)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { _ = Darwin.close(fd) }
+    if Darwin.fsync(fd) != 0 {
+      let failure = errno
+      if directory && (failure == EINVAL || failure == EROFS || failure == ENOTSUP) { return }
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure))
+    }
   }
 
-  private func verifySaved(_ url: URL, expected: Fingerprint) throws {
+  private static func verifySaved(_ url: URL, expected: Fingerprint) throws {
     guard (try? fingerprint(url)) == expected else {
       throw AccessError("verify_failed", "Saved bytes did not match the source")
     }
@@ -446,38 +539,22 @@ private final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func replace(
     _ original: URL, with source: URL, expected: Fingerprint, coordinated: Bool,
-    restoring: Bool = false, beforeReplace: () throws -> Void
+    beforeReplace: () throws -> Void
   ) throws -> URL {
-    let directory = original.deletingLastPathComponent()
+    let directory = coordinated
+      ? try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                      appropriateFor: original, create: true)
+      : original.deletingLastPathComponent()
     let name = ".writeback-" + UUID().uuidString + ".tmp"
-    var temporary = directory.appendingPathComponent(name)
-    var replacementDirectory: URL?
+    let temporary = directory.appendingPathComponent(name)
     defer {
-      if let replacementDirectory = replacementDirectory {
-        try? files.removeItem(at: replacementDirectory)
-      } else {
-        try? files.removeItem(at: temporary)
-      }
+      try? files.removeItem(at: coordinated ? directory : temporary)
     }
-    do {
-      try files.copyItem(at: source, to: temporary)
-    } catch {
-      guard coordinated else { throw error }
-      try? files.removeItem(at: temporary)
-      let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                  appropriateFor: original, create: true)
-      replacementDirectory = staging
-      temporary = staging.appendingPathComponent(name)
-      try files.copyItem(at: source, to: temporary)
-    }
+    try files.copyItem(at: source, to: temporary)
     try synchronize(temporary)
-    try verifySaved(temporary, expected: expected)
+    try Self.verifySaved(temporary, expected: expected)
     try beforeReplace()
     if coordinated {
-      if restoring && !files.fileExists(atPath: original.path) {
-        try files.moveItem(at: temporary, to: original)
-        return original
-      }
       return try files.replaceItemAt(original, withItemAt: temporary) ?? original
     }
     if rename(temporary.path, original.path) != 0 {

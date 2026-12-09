@@ -171,6 +171,15 @@ void main() {
     );
   });
 
+  test('preserves needs_review when native forget protects a backup', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'forget');
+      expect(call.arguments, {'documentKey': key});
+      throw PlatformException(code: 'needs_review');
+    });
+    await expectLater(access.forget(key), throwsA(hasCode('needs_review')));
+  });
+
   test('fake keeps content and access while recovery needs review', () async {
     final fake = FakeFileAccess()
       ..nextSelection = const [

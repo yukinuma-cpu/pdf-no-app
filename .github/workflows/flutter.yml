@@ -59,6 +59,9 @@ jobs:
           workspaces: app/rust
       - run: flutter pub get
       - run: flutter build apk --debug
+      - name: Android native unit tests (JUnit)
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: APK size per ABI
         run: ls -la build/app/outputs/flutter-apk/ && unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -E "\.so$" || true
       - uses: actions/upload-artifact@v4
@@ -85,6 +88,11 @@ jobs:
           workspaces: app/rust
       - run: flutter pub get
       - run: flutter build ios --simulator --debug --no-codesign
+      - name: iOS native unit tests (XCTest RunnerTests)
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug             -destination "id=$UDID" -only-testing:RunnerTests CODE_SIGNING_ALLOWED=NO | tail -40
+          exit ${PIPESTATUS[0]}
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:
