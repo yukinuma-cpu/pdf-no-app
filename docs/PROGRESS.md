@@ -36,6 +36,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - [x] **M2 ページ整理 UI**（選択・回転・削除・並べ替え・白紙挿入・抽出・Undo/Redo、原本変更検知つき上書き、別名保存、書き出し、PDF 結合）。FRB コード生成はクラウド（`.github/workflows/frb-codegen.yml`、作業ブランチで app/rust/src/api を変えて push すると生成物をコミット）。CI 緑
 
 ## 未検証（完了扱いにしない）
+- BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証。
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）
 - ファイルアクセスのピッカー経由操作・再起動後の再オープン・書き戻し（統合テストは file:// 経路のみ）
 - モバイルでの描画速度・メモリ（P01 はデスクトップ代理値）
