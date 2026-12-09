@@ -73,7 +73,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _refreshRecent() {
-    if (mounted) setState(() => _recent = _history.recentDocuments(limit: 8));
+    if (!mounted) return;
+    setState(() {
+      _recent = _history.recentDocuments(limit: 8);
+    });
   }
 
   Future<void> _pick({bool multiple = true, bool restore = false}) => _open(
@@ -205,7 +208,9 @@ class _HomePageState extends State<HomePage> {
       _notice('ホームの設定を読み込めませんでした。');
     }
     if (mounted) {
-      setState(() => _layout = widget.services.settings.loadHomeLayout());
+      setState(() {
+        _layout = widget.services.settings.loadHomeLayout();
+      });
     }
   }
 
