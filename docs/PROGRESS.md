@@ -40,10 +40,10 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-2. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
-4. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
-6. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
-7. M2（ページ編集）: lopdf アダプター crate（engine_lopdf）と PdfEditor trait、FRB 公開、ページ操作 UI
+1. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
+2. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
+3. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
+4. M2（ページ編集）: lopdf アダプター crate（engine_lopdf）と PdfEditor trait、FRB 公開、ページ操作 UI
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
