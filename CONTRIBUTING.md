@@ -1,7 +1,7 @@
 # CONTRIBUTING
 
-## 外部からのコントリビューション（現在）
-プロジェクトのライセンス（Source-Available 方向、[調査](docs/research/2026-12-09-project-license.md)）と寄稿契約（CLA）を整備中です。**整備が終わるまで外部からのプルリクエストは取り込めません。** Issue での不具合報告・提案は歓迎します。
+## 外部からのコントリビューション
+Issue・プルリクエストを歓迎します。提出されたコントリビューションは、Apache License 2.0 第5条に従い本プロジェクトと同じ Apache-2.0 で提供されたものとして扱います（別途の合意がない限り）。第三者のコードを含める場合は出典とライセンスを明記してください（[LICENSE_POLICY](docs/LICENSE_POLICY.md)）。「PDFのアプリ」の名称・ロゴ・アイコンの扱いは [TRADEMARKS.md](TRADEMARKS.md)。
 
 ## ブランチ
 - `main`: 検証済み統合状態 / `develop`: 日常の統合先
@@ -27,4 +27,4 @@
 [AGENTS.md](AGENTS.md) §4 を参照。
 
 ## ライセンス
-プロジェクトのライセンスが未決定のため、外部からのコード貢献は決定後に受け付けます。
+[Apache License 2.0](LICENSE)。サードパーティの表示は [NOTICE](NOTICE)。

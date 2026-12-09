@@ -2,9 +2,9 @@ name: flutter-app
 on:
   push:
     branches: [main, develop, "poc/**", "feat/**"]
-    paths: ["app/**", "core/**", ".github/workflows/flutter.yml"]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   pull_request:
-    paths: ["app/**", "core/**", ".github/workflows/flutter.yml"]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,6 +31,8 @@ jobs:
           workspaces: app/rust
       - run: flutter --version
       - run: flutter pub get
+      - name: Third-party license files are up to date
+        run: python3 ../tool/gen_third_party_licenses.py --check
       - run: dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not -path 'lib/src/rust/*') test integration_test
       - run: flutter analyze
       - run: flutter test

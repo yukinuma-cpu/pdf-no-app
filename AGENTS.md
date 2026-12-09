@@ -26,7 +26,7 @@
 
 ## 3. 絶対禁止
 - 秘密鍵・APIキー・署名証明書・`google-services.json`・個人情報・**利用者の実PDF**のコミット。
-- LICENSE ファイルの作成・変更（プロジェクトライセンスは Source-Available 方向で検討中・正式文面はオーナー最終確認待ち。D-006）。
+- LICENSE（Apache-2.0 原文）・NOTICE の無断変更、既存 OSS の著作権表示・ライセンス文の削除や改変（D-005、ADR-0008）。依存を追加・更新したら `python tool/gen_third_party_licenses.py` を実行して同梱ライセンス一覧を更新する。
 - GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
 - 外部ソースのコピーで出典・ライセンス記録を省くこと。
 - PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。

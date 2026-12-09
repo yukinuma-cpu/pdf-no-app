@@ -7,6 +7,7 @@ import 'app_services.dart';
 import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
+import 'legal/licenses.dart';
 import 'platform/file_access.dart';
 import 'src/rust/frb_generated.dart';
 import 'ui/app.dart';
@@ -14,6 +15,7 @@ import 'ui/app.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
+  registerAppLicenses();
   final support = await getApplicationSupportDirectory();
   await support.create(recursive: true);
   // 履歴 DB が開けない（破損・容量不足など）場合でも閲覧は続けられるよう、
