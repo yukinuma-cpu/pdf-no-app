@@ -1,0 +1,18 @@
+[package]
+name = "engine_lopdf"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Page editing adapter for pdfapp_core"
+
+[lints]
+workspace = true
+
+[dependencies]
+lopdf = { version = "=0.48.0", default-features = false }
+pdfapp_core = { path = "../pdfapp_core" }
+
+[dev-dependencies]
+tempfile = "3"
