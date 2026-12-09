@@ -35,7 +35,17 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 |---|---|---|---|
 | C2 | Codex Cloud | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 の完了（同じ委譲先で逐次） |
 | C3 | Codex Cloud | BrowserStack 実機テストの GitHub Actions（`.github/workflows/browserstack.yml`） | 実装中（2026-12-09 依頼） |
-| C4 | Codex Cloud | Firebase Test Lab の GitHub Actions（`.github/workflows/firebase-test-lab.yml`） | オーナーの Firebase プロジェクト作成と認証設定 |
+| C4 | Claude | Firebase Test Lab（`.github/workflows/firebase-test-lab.yml`、`app/ios/RunnerTests/`） | PR #4。Android 実機 2 台 Passed、iOS 実機は検証中 |
+| C5 | Codex Cloud | しおり `feat/bookmarks`（`core/crates/pdfapp_core` の履歴ストア、`app/rust/src/api/history_api.rs`、`app/lib/bookmarks/`、ホーム/履歴からの導線） | 実装中（2026-12-10 依頼） |
+| C6 | Codex Cloud | フォルダ管理 `feat/library-folders`（`app/lib/library/`、ホームからの導線） | 実装中（2026-12-10 依頼） |
+
+## テスト環境の方針（オーナー指示 2026-12-10）
+
+- GitHub Actions: 通常のビルド・単体テスト・統合テスト（エミュレータ/シミュレータ）
+- Firebase Test Lab: Android・iOS の実機自動テストを優先（Spark・課金なし）
+- BrowserStack: Firebase で検証できない項目（手動 UI 確認など）に使う
+- 無料枠・既存契約を優先し、ローカル PC で重い処理をしない
+- iOS 実機向けのビルド・署名・XCTest の要件を確認して記録する
 
 ## 実機テスト（BrowserStack・Firebase Test Lab）
 
