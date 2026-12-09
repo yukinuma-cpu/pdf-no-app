@@ -34,11 +34,13 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 | ID | 委譲先 | 内容 | 前提 |
 |---|---|---|---|
 | C2 | Codex Cloud | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 の完了（同じ委譲先で逐次） |
-| C3 | Codex Cloud | BrowserStack 実機テストの GitHub Actions（`.github/workflows/browserstack.yml`） | BrowserStack の利用枠の確認 |
+| C3 | Codex Cloud | BrowserStack 実機テストの GitHub Actions（`.github/workflows/browserstack.yml`） | 実装中（2026-12-09 依頼） |
+| C4 | Codex Cloud | Firebase Test Lab の GitHub Actions（`.github/workflows/firebase-test-lab.yml`） | オーナーの Firebase プロジェクト作成と認証設定 |
 
-## 実機テスト（BrowserStack）
+## 実機テスト（BrowserStack・Firebase Test Lab）
 
 - 通常の変更は既存 CI（エミュレータ・シミュレータ）で確認する。BrowserStack の実機テストは、主要機能の完成時とマイルストーン受入時に手動起動（workflow_dispatch）で実行する。
 - 認証情報（ユーザー名・アクセスキー）は GitHub Actions Secrets の `BROWSERSTACK_USERNAME` / `BROWSERSTACK_ACCESS_KEY` にだけ置く。リポジトリ・Notion・ログに出さない。
-- 状況（2026-12-09 確認）: アカウントは有効。有料プランの契約はなく、App Automate は未有効化（開始画面のみ）。無料枠の有効化はオーナー確認待ち。
+- BrowserStack の状況（2026-12-09 確認）: 学生特典は Live（Desktop & Mobile）と Automate（Desktop & Mobile、並列 1）の Extended Trial のみ。ネイティブアプリ用はフリープランで、App Automate は合計 100 分、App Live は 1 端末 2 分。受入時の最終確認にだけ使う。
+- Firebase Test Lab を併用する（オーナー提案 2026-12-09）。Android の実機・仮想端末テストは主に Test Lab で回し、BrowserStack の 100 分は iPhone・iPad と節目の確認に残す。無料の Spark プランの範囲だけを使い、課金（Blaze）を有効にしない。GitHub Actions からの認証は Workload Identity Federation を優先し、鍵ファイルを使う場合も Secrets にだけ置く。Spark の 1 日あたりの実行回数と、iOS テストに署名が要るかは未検証。
 - iOS 実機用のテストパッケージは署名済みビルドが必要な可能性があり、Apple Developer Program（有料）が前提になるかは未検証。
