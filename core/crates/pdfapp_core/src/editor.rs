@@ -8,6 +8,8 @@ use crate::storage::SaveError;
 pub enum EditError {
     #[error("encrypted PDFs cannot be edited")]
     Encrypted,
+    #[error("digitally signed PDFs cannot be edited or rewritten")]
+    DigitallySigned,
     #[error("invalid PDF: {0}")]
     InvalidPdf(String),
     #[error("page index {index} is out of range for {page_count} pages")]
@@ -39,6 +41,10 @@ pub enum BlankPageSize {
 /// Page indices are zero-based and refer to the current order. A failed edit
 /// leaves the page list and content unchanged.
 pub trait PdfEditor {
+    fn new_blank(width: f32, height: f32, page_count: usize) -> Result<Self, EditError>
+    where
+        Self: Sized;
+
     fn page_count(&self) -> usize;
 
     /// Add a signed clockwise rotation to each selected page.

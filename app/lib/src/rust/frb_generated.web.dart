@@ -69,6 +69,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CalendarDay dco_decode_calendar_day(dynamic raw);
 
   @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -88,6 +91,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HistoryEntryDto> dco_decode_list_history_entry_dto(dynamic raw);
+
+  @protected
+  List<PendingPdfEdit> dco_decode_list_pending_pdf_edit(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
@@ -115,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  PendingPdfEdit dco_decode_pending_pdf_edit(dynamic raw);
 
   @protected
   ReadingPosition dco_decode_reading_position(dynamic raw);
@@ -179,6 +188,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CalendarDay sse_decode_calendar_day(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
@@ -198,6 +210,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HistoryEntryDto> sse_decode_list_history_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PendingPdfEdit> sse_decode_list_pending_pdf_edit(
     SseDeserializer deserializer,
   );
 
@@ -231,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PendingPdfEdit sse_decode_pending_pdf_edit(SseDeserializer deserializer);
 
   @protected
   ReadingPosition sse_decode_reading_position(SseDeserializer deserializer);
@@ -301,6 +321,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_calendar_day(CalendarDay self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -327,6 +350,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_history_entry_dto(
     List<HistoryEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pending_pdf_edit(
+    List<PendingPdfEdit> self,
     SseSerializer serializer,
   );
 
@@ -371,6 +400,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pending_pdf_edit(
+    PendingPdfEdit self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_reading_position(

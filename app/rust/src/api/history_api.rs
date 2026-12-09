@@ -1,6 +1,8 @@
 use std::sync::{Mutex, OnceLock};
 
-use pdfapp_core::history::{HistoryEntry, HistoryError, HistoryFilter, HistoryStore, RecentDocument};
+use pdfapp_core::history::{
+    HistoryEntry, HistoryError, HistoryFilter, HistoryStore, RecentDocument,
+};
 
 static STORE: OnceLock<Mutex<Option<HistoryStore>>> = OnceLock::new();
 
@@ -136,7 +138,11 @@ pub fn history_timeline_after(
     opened_ms: i64,
     limit: u32,
 ) -> Result<Vec<HistoryEntryDto>, String> {
-    with_store(|history| history.timeline_after_key(opened_ms, open_id, limit).map(entries))
+    with_store(|history| {
+        history
+            .timeline_after_key(opened_ms, open_id, limit)
+            .map(entries)
+    })
 }
 
 pub fn history_calendar_month(year: i32, month: u32) -> Result<Vec<CalendarDay>, String> {
