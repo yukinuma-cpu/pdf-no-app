@@ -25,12 +25,20 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 | ID | 委譲先 | ブランチ | 所有範囲（このタスクだけが変更する） | 状態 |
 |---|---|---|---|---|
-| C1 | Codex Cloud | `feat/saf-recovery` | `app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt`、`app/ios/Runner/AppDelegate.swift`、`app/lib/platform/`、`app/integration_test/file_access_test.dart` | 委譲予定 |
-| A1 | Antigravity | `feat/print` | `app/lib/print/`（新規）、`app/lib/ui/reader_toolbar.dart`、`app/pubspec.yaml`、`app/test/print_*` | 委譲予定 |
+| C1 | Codex Cloud | `feat/saf-recovery` | `app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt`、`app/ios/Runner/AppDelegate.swift`、`app/lib/platform/`、`app/integration_test/file_access_test.dart` | 実装中 |
+| A1 | Antigravity | `feat/print` | `app/lib/print/`（新規）、`app/lib/ui/reader_toolbar.dart`、`app/pubspec.yaml`、`app/test/print_*` | PR #1 レビュー待ち |
+| A2 | Antigravity | `feat/preserve-links` | `core/crates/engine_lopdf/` | 実装中 |
 
 ## 待機中（前提のマージ待ち）
 
 | ID | 委譲先 | 内容 | 前提 |
 |---|---|---|---|
-| C2 | Codex Cloud | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | `feat/m2-safety` の develop マージ |
-| A2 | Antigravity | 抽出・結合での内部リンク／名前付き宛先の再マップ、ページラベルの再計算（`core/crates/engine_lopdf/`） | `feat/m2-safety` の develop マージ |
+| C2 | Codex Cloud | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 の完了（同じ委譲先で逐次） |
+| C3 | Codex Cloud | BrowserStack 実機テストの GitHub Actions（`.github/workflows/browserstack.yml`） | BrowserStack の利用枠の確認 |
+
+## 実機テスト（BrowserStack）
+
+- 通常の変更は既存 CI（エミュレータ・シミュレータ）で確認する。BrowserStack の実機テストは、主要機能の完成時とマイルストーン受入時に手動起動（workflow_dispatch）で実行する。
+- 認証情報（ユーザー名・アクセスキー）は GitHub Actions Secrets の `BROWSERSTACK_USERNAME` / `BROWSERSTACK_ACCESS_KEY` にだけ置く。リポジトリ・Notion・ログに出さない。
+- 状況（2026-12-09 確認）: アカウントは有効。有料プランの契約はなく、App Automate は未有効化（開始画面のみ）。無料枠の有効化はオーナー確認待ち。
+- iOS 実機用のテストパッケージは署名済みビルドが必要な可能性があり、Apple Developer Program（有料）が前提になるかは未検証。
