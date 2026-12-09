@@ -1,5 +1,8 @@
 # CONTRIBUTING
 
+## 外部からのコントリビューション（現在）
+プロジェクトのライセンス（Source-Available 方向、[調査](docs/research/2026-12-09-project-license.md)）と寄稿契約（CLA）を整備中です。**整備が終わるまで外部からのプルリクエストは取り込めません。** Issue での不具合報告・提案は歓迎します。
+
 ## ブランチ
 - `main`: 検証済み統合状態 / `develop`: 日常の統合先
 - 作業ブランチ: `feat/…`, `fix/…`, `poc/pNN-…`, `docs/…`, `ci/…`（[ADR-0002](docs/adr/0002-branching-and-ai-workflow.md)）
