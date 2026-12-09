@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.yukinumacpu.pdf_no_app"
+    namespace = "jp.pdfnoapp.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,8 +15,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "io.github.yukinumacpu.pdf_no_app"
+        // 識別子は ADR-0006。変更は tool/set_app_id.py で行う（ストア初回登録後は変更不可）。
+        applicationId = "jp.pdfnoapp.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
