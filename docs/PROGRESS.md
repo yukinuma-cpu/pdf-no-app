@@ -2,7 +2,7 @@
 
 > 新しいセッションはここから読む。完了済み作業を繰り返さない。共有メモリ（重要事項のみ）は Notion「PDFアプリ開発構想」、正本はこのリポジトリ。
 
-最終更新: 2026-12-09（夕方）
+最終更新: 2026-12-09（夜）
 
 ## 現在のフェーズ
 **M0 ほぼ完了 → M1（閲覧コア＋差別化UI）実装中**（[ROADMAP](ROADMAP.md)）。検証はクラウド CI のエミュレータ/シミュレータ中心（[ADR-0007](adr/0007-test-environment.md)）。
@@ -10,11 +10,11 @@
 ## ブランチ
 | ブランチ | 内容 | 状態 |
 |---|---|---|
-| `develop` | 統合先 | ファイルアクセス・識別子変更・履歴画面/ホーム実UI まで統合済み（CI 全ジョブ緑） |
-| `feat/viewer` | M1 閲覧機能（検索・目次・サムネ・テキスト選択・全画面・ダーク/反転）＋P04 非表示タブ休眠・位置の定期保存（Codex 実行中） | 実装中 |
+| `develop` | 統合先 | 閲覧ツール・ライセンスまで統合済み（CI 全ジョブ緑） |
+| `feat/workspace-restore` | ワークスペースの保存と次回起動時の復元（Codex） | 実装中 |
 | `main` | 検証済み統合 | Initial commit のまま（M1 完了時に develop をマージ予定） |
 
-worktree: `../pdf-no-app-viewer`（feat/viewer）。p01/p02/p03/history/files/histui は統合済みで削除可。
+worktree: `../pdf-no-app-wsrestore`（feat/workspace-restore）。p01/p02/p03/history/files/histui/viewer は統合済みで削除可。
 
 ## 完了
 - [x] リポジトリ・ドキュメント一式・ADR 0001〜0007
@@ -31,6 +31,8 @@ worktree: `../pdf-no-app-viewer`（feat/viewer）。p01/p02/p03/history/files/hi
 - [x] **履歴画面**（タイムライン・カレンダー・検索・お気に入り・削除・記録停止・保存期間）と **ホーム実UI**（複数選択→タブ一括オープン、最近のファイル、カスタマイズ画面）。履歴から開くと前回ページ復元。履歴 DB が開けない場合はメモリ履歴で継続。CI（widget/統合テスト）緑
 - [x] **ライセンス: Apache-2.0 採用**（オーナー決定、ADR-0008）。LICENSE・NOTICE・TRADEMARKS.md、サードパーティ一覧の自動生成（`tool/gen_third_party_licenses.py`、CI で最新性検査）、アプリ内「ライセンス」画面。独自ライセンス案・CLA は不採用として記録
 
+- [x] **M1 閲覧ツール**（ページジャンプ・テキスト検索・目次/PDF内リンク・サムネイル・テキスト選択コピー・全画面・テーマ システム/ライト/ダーク・ページ色反転）、閲覧位置の2秒デバウンス保存、**P04 非表示タブの休眠**。CI（widget/エミュレータ/シミュレータ統合テスト）緑
+
 ## 未検証（完了扱いにしない）
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）
 - ファイルアクセスのピッカー経由操作・再起動後の再オープン・書き戻し（統合テストは file:// 経路のみ）
@@ -38,10 +40,9 @@ worktree: `../pdf-no-app-viewer`（feat/viewer）。p01/p02/p03/history/files/hi
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-1. `feat/viewer`（Codex 実行中）のレビュー → CI → develop へ統合
+1. `feat/workspace-restore`（Codex）のレビュー → CI → develop へ統合
 2. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合
 4. CI に主要画面のスクリーンショット取得とアーティファクト保存、画面サイズ・OS バージョンのマトリクス（週次）
-5. ワークスペース（開いているタブ・分割）の保存と次回起動時の復元
 6. M1 受入テスト項目の整理（エミュレータ/シミュレータ）→ M1 完了判定 → main へマージ
 7. M2（ページ編集）: lopdf アダプター crate（engine_lopdf）と PdfEditor trait、FRB 公開、ページ操作 UI
 
@@ -52,4 +53,4 @@ worktree: `../pdf-no-app-viewer`（feat/viewer）。p01/p02/p03/history/files/hi
 - 広告位置: Notion では「タイトル横のバナー優先」、P13 調査の暫定案は「AppBar 直下」。R1 前に実装案を比較してオーナーに確認
 
 ## 最新コミット
-- develop: `4a7a56e`（履歴画面統合）以降
+- develop: `f9d2f48`（閲覧ツール統合）
