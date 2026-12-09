@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../app_services.dart';
 import '../platform/file_access.dart';
 import '../workspace/workspace.dart';
@@ -18,6 +20,8 @@ class WorkspaceDocuments {
   final _names = <String, String>{};
   final _sessions = <String, int?>{};
   final _closing = <String, Future<void>>{};
+  final _positionTimers = <String, Timer>{};
+  final _positionWrites = <String, Future<void>>{};
 
   String title(String key) => _names[key] ?? key;
   Future<String> path(ViewState view) => _reads[view.id]!.path;
@@ -50,6 +54,7 @@ class WorkspaceDocuments {
         key,
         () => id,
         page: position?.page ?? 0,
+        zoom: position?.zoom,
       );
       _sessions[key] = openId;
       _names[key] = document.displayName;
@@ -66,10 +71,41 @@ class WorkspaceDocuments {
     _reads[view.id] = _ViewRead(services.opener.acquire(key), _sessions[key]);
   }
 
+  void schedulePosition(ViewState view, {required void Function() onError}) {
+    final openId = _reads[view.id]?.openId;
+    if (openId == null) return;
+    final key = view.documentKey;
+    _positionTimers.remove(key)?.cancel();
+    _positionTimers[key] = Timer(const Duration(seconds: 2), () {
+      _positionTimers.remove(key);
+      final previous = _positionWrites[key] ?? Future<void>.value();
+      final write = previous
+          .then(
+            (_) => services.history.savePosition(
+              openId: openId,
+              lastPage: view.page,
+              lastZoom: view.zoom,
+            ),
+          )
+          .catchError((Object _) => onError());
+      _positionWrites[key] = write;
+      unawaited(
+        write.whenComplete(() {
+          if (identical(_positionWrites[key], write)) {
+            _positionWrites.remove(key);
+          }
+        }),
+      );
+    });
+  }
+
   /// Returns cleanup to run after the removed PDF viewer has unmounted.
   Future<void> Function() remove(ViewState view, {required bool last}) {
     final read = _reads.remove(view.id);
+    Future<void>? pendingPosition;
     if (last) {
+      _positionTimers.remove(view.documentKey)?.cancel();
+      pendingPosition = _positionWrites.remove(view.documentKey);
       _names.remove(view.documentKey);
       _sessions.remove(view.documentKey);
     }
@@ -79,6 +115,7 @@ class WorkspaceDocuments {
       await read.path;
       try {
         if (last && read.openId != null) {
+          await pendingPosition;
           await services.history.recordClose(
             openId: read.openId!,
             nowMs: closedAt,

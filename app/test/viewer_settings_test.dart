@@ -1,0 +1,129 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/documents/workspace_documents.dart';
+import 'package:pdf_no_app/history/in_memory_history_repository.dart';
+import 'package:pdf_no_app/home/home_layout.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/ui/workspace_view.dart';
+import 'package:pdf_no_app/workspace/workspace.dart';
+
+void main() {
+  test(
+    'display settings survive a new store and preserve legacy layout',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'display-settings',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/home_layout.json');
+      final settings = JsonSettingsStore(file);
+      await settings.saveHomeLayout(HomeLayout.defaults);
+      await settings.saveDisplaySettings(
+        const DisplaySettings(theme: AppTheme.dark, invertPages: true),
+      );
+      final restarted = JsonSettingsStore(file);
+      final display = await restarted.loadDisplaySettings();
+      expect(display.theme, AppTheme.dark);
+      expect(display.invertPages, isTrue);
+      expect(
+        (await restarted.loadHomeLayout()).items,
+        HomeLayout.defaults.items,
+      );
+    },
+  );
+
+  testWidgets('app applies the persisted theme on launch', (tester) async {
+    final settings = InMemorySettingsStore();
+    await settings.saveDisplaySettings(
+      const DisplaySettings(theme: AppTheme.dark),
+    );
+    await tester.pumpWidget(
+      PdfNoApp(
+        services: AppServices(
+          history: InMemoryHistoryRepository(),
+          fileAccess: FakeFileAccess(),
+          settings: settings,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.dark,
+    );
+  });
+
+  testWidgets('full-screen toggles chrome and back restores it', (
+    tester,
+  ) async {
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+          calls.add(call);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final display = ValueNotifier(const DisplaySettings());
+    final ids = counterIdGen();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => WorkspacePage(
+                    initial: Workspace.empty(ids),
+                    ids: ids,
+                    documents: WorkspaceDocuments(
+                      AppServices(
+                        history: InMemoryHistoryRepository(),
+                        fileAccess: FakeFileAccess(),
+                        settings: InMemorySettingsStore(),
+                      ),
+                    ),
+                    onChanged: (_) {},
+                    display: display,
+                    onDisplayChanged: (_) async {},
+                  ),
+                ),
+              ),
+              child: const Text('開く'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('全画面'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    expect(calls.last.arguments, 'SystemUiMode.immersive');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(calls.last.arguments, 'SystemUiMode.edgeToEdge');
+    await tester.tap(find.byTooltip('全画面'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('全画面を終了'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+  });
+}

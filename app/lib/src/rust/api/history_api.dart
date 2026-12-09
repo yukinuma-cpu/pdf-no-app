@@ -39,6 +39,16 @@ Future<void> historyRecordClose({
   lastZoom: lastZoom,
 );
 
+Future<void> historySavePosition({
+  required int openId,
+  required int lastPage,
+  required double lastZoom,
+}) => RustLib.instance.api.crateApiHistoryApiHistorySavePosition(
+  openId: openId,
+  lastPage: lastPage,
+  lastZoom: lastZoom,
+);
+
 Future<ReadingPosition?> historyReadingPosition({required String docKey}) =>
     RustLib.instance.api.crateApiHistoryApiHistoryReadingPosition(
       docKey: docKey,

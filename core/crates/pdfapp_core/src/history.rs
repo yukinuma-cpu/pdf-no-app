@@ -169,6 +169,25 @@ impl HistoryStore {
         Ok(())
     }
 
+    /// Checkpoint a live open without changing its duration.
+    pub fn save_position(
+        &mut self,
+        open_id: OpenId,
+        last_page: u32,
+        last_zoom: f64,
+    ) -> Result<(), HistoryError> {
+        if !last_zoom.is_finite() || last_zoom <= 0.0 {
+            return Err(HistoryError::InvalidZoom);
+        }
+        self.conn.execute(
+            "UPDATE documents SET last_page = ?1, last_zoom = ?2
+             WHERE id = (SELECT document_id FROM opens WHERE id = ?3 AND duration_ms IS NULL)
+               AND COALESCE((SELECT value FROM settings WHERE key = 'recording_enabled'), 1) != 0",
+            params![last_page, last_zoom, open_id],
+        )?;
+        Ok(())
+    }
+
     pub fn reading_position(&self, doc_key: &str) -> Result<Option<(u32, f64)>, HistoryError> {
         Ok(self
             .conn
@@ -507,12 +526,19 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(store.reading_position("a").unwrap(), Some((0, 1.0)));
+        store.save_position(first, 4, 1.5).unwrap();
+        assert_eq!(store.reading_position("a").unwrap(), Some((4, 1.5)));
+        store.set_recording_enabled(false).unwrap();
+        store.save_position(first, 5, 1.6).unwrap();
+        assert_eq!(store.reading_position("a").unwrap(), Some((4, 1.5)));
+        store.set_recording_enabled(true).unwrap();
         assert!(matches!(
             store.record_close(first, 20, 7, f64::NAN),
             Err(HistoryError::InvalidZoom)
         ));
         store.record_close(first, 25, 7, 2.0).unwrap();
         store.record_close(first, 26, 9, 3.0).unwrap();
+        store.save_position(first, 11, 4.0).unwrap();
         assert_eq!(store.reading_position("a").unwrap(), Some((7, 2.0)));
         store.set_favorite("a", true).unwrap();
         let second = record(&mut store, "a", "Renamed", 30, 540);

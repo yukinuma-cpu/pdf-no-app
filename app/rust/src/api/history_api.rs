@@ -115,6 +115,10 @@ pub fn history_record_close(
     with_store(|history| history.record_close(open_id, now_ms, last_page, last_zoom))
 }
 
+pub fn history_save_position(open_id: i64, last_page: u32, last_zoom: f64) -> Result<(), String> {
+    with_store(|history| history.save_position(open_id, last_page, last_zoom))
+}
+
 pub fn history_reading_position(doc_key: String) -> Result<Option<ReadingPosition>, String> {
     with_store(|history| {
         history

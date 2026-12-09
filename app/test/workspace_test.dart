@@ -66,13 +66,26 @@ void main() {
     'hidden tabs and minimized floats are not visible (sleep candidates)',
     () {
       var w = Workspace.empty(ids).openDocuments(['a.pdf', 'b.pdf'], ids);
+      final root = w.root as TabGroup;
+      final hidden = root.tabs.first;
+      w = w.updateView(hidden.id, (view) => view.copyWith(page: 7, zoom: 2));
+      w = w.splitFocused(SplitAxis.horizontal, ids);
+      final split = w.groupById(w.focusedGroupId)!.active!;
       w = w.addFloating('c.pdf', ids);
       final floatId = w.floats.single.group.id;
-      expect(w.visibleViewIds.length, 2); // b (active) + c
+      final floating = w.floats.single.group.active!;
+      expect(w.visibleViewIds, {root.active!.id, split.id, floating.id});
       w = w.updateFloating(floatId, (f) => f.copyWith(minimized: true));
-      expect(w.visibleViewIds.length, 1);
+      expect(w.visibleViewIds, {root.active!.id, split.id});
       // 非表示でも文書は開いたまま（セッションは保持、タイルのみ解放）
       expect(w.openDocumentKeys, {'a.pdf', 'b.pdf', 'c.pdf'});
+      w = w.activateTab(root.id, 0);
+      expect(w.visibleViewIds, {hidden.id, split.id});
+      final restored = w.groupById(root.id)!.active!;
+      expect(restored.page, 7);
+      expect(restored.zoom, 2);
+      w = w.updateFloating(floatId, (f) => f.copyWith(minimized: false));
+      expect(w.visibleViewIds, {hidden.id, split.id, floating.id});
     },
   );
 

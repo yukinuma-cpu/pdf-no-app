@@ -58,6 +58,11 @@ class ReadingPosition {
 }
 
 abstract interface class HistoryRepository {
+  Future<void> savePosition({
+    required int openId,
+    required int lastPage,
+    required double lastZoom,
+  });
   Future<void> open(String dbPath);
   Future<int?> recordOpen({
     required String docKey,
@@ -109,6 +114,17 @@ abstract interface class HistoryRepository {
 }
 
 class RustHistoryRepository implements HistoryRepository {
+  @override
+  Future<void> savePosition({
+    required int openId,
+    required int lastPage,
+    required double lastZoom,
+  }) => ffi.historySavePosition(
+    openId: openId,
+    lastPage: lastPage,
+    lastZoom: lastZoom,
+  );
+
   const RustHistoryRepository();
 
   @override
