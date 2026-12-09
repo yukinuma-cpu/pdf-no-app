@@ -25,3 +25,13 @@ Android の実機・仮想端末テストを Firebase Test Lab で行う。通�
 ## 今後
 
 - Flutter の integration_test を Test Lab の instrumentation テストとして流す（BrowserStack 用 CI のタスク C3 で追加される androidTest ランナーを共用する）。
+
+## 実行記録
+
+- 2026-12-10 初回（run 48345875932, `testlab/first-run`）: WIF 認証成功、Spark のまま実行。Robo テスト 3 分で 2 台とも Passed。
+  - スマホ: `yogi`（API 37、実機、ja_JP 縦）
+  - タブレット: `tangorpro`（Pixel Tablet、API 36、実機、ja_JP 縦）
+
+## 注意
+
+- gcloud の出力によると Firebase Test Lab は非推奨で、**2027-09-30 に完全終了**する。後継は Google Cloud の Developer Device Platform。ストア公開（M6）までは Test Lab を使い、移行は終了前に別タスクで行う（移行先の無料枠は未確認）。
