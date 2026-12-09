@@ -1,5 +1,7 @@
 //! lopdf implementation of the page editing boundary.
 
+mod navigation;
+mod page_labels;
 mod page_removal;
 mod page_tree;
 mod validation;
@@ -16,8 +18,9 @@ use page_tree::{PageTree, INHERITED};
 
 /// An editable PDF loaded into memory.
 ///
-/// In-place page edits preserve the surrounding document. Extraction and merge
-/// copy page content and resources into a new document.
+/// In-place page edits preserve the surrounding document and adjust PageLabels.
+/// Extraction and merge copy page content, resources, Link annotations, named
+/// destinations, and outlines for the included pages into a new document.
 pub struct LopdfEditor {
     document: Document,
     root: ObjectId,
@@ -118,13 +121,15 @@ impl LopdfEditor {
             output.workspace = workspace;
         }
         let mut pages = Vec::new();
+        let mut navigation = navigation::NavigationBuilder::new();
         for (source, selection) in sources {
-            output.include_pages(source, selection, &mut pages)?;
+            output.include_pages(source, selection, &mut pages, &mut navigation)?;
         }
         if pages.is_empty() {
             return Err(EditError::EmptyDocument);
         }
         output.set_pages(pages)?;
+        navigation.finish(&mut output.document)?;
         Ok(output)
     }
 
@@ -146,6 +151,7 @@ impl LopdfEditor {
         source: &Self,
         selection: Vec<ObjectId>,
         pages: &mut Vec<ObjectId>,
+        navigation: &mut navigation::NavigationBuilder,
     ) -> Result<(), EditError> {
         let version = source
             .document
@@ -162,12 +168,27 @@ impl LopdfEditor {
             self.document.version = version.to_owned();
         }
 
+        // Pre-allocate destination page IDs so links, named destinations, and
+        // outlines within this input can be remapped to their new targets.
+        let mut page_map = HashMap::with_capacity(selection.len());
+        let mut selected_pages = Vec::with_capacity(selection.len());
+        for old_id in selection {
+            let new_id = add_object(&mut self.document, Object::Null)?;
+            page_map.insert(old_id, new_id);
+            selected_pages.push((old_id, new_id));
+            pages.push(new_id);
+        }
+
         // Each input gets its own ID map. Keep resources in their page dictionaries,
         // and copy shared indirect objects only once per input.
         let mut ids = HashMap::new();
         let mut pending = Vec::new();
-        for id in selection {
-            let mut page = source.document.get_dictionary(id).map_err(invalid)?.clone();
+        for &(old_id, new_id) in &selected_pages {
+            let mut page = source
+                .document
+                .get_dictionary(old_id)
+                .map_err(invalid)?
+                .clone();
             for key in [
                 b"Parent".as_slice(),
                 b"Annots",
@@ -178,13 +199,21 @@ impl LopdfEditor {
                 page.remove(key);
             }
             let mut object = Object::Dictionary(page);
-            self.remap_references(&mut object, &mut ids, &mut pending)?;
+            remap_references(&mut self.document, &mut object, &mut ids, &mut pending)?;
             object
                 .as_dict_mut()
                 .map_err(invalid)?
                 .set("Parent", self.root);
-            pages.push(add_object(&mut self.document, object)?);
+            self.document.objects.insert(new_id, object);
         }
+        navigation.include_source(
+            &mut self.document,
+            &source.document,
+            &selected_pages,
+            &page_map,
+            &mut ids,
+            &mut pending,
+        )?;
         while let Some((old, new)) = pending.pop() {
             let mut object = source
                 .document
@@ -197,42 +226,40 @@ impl LopdfEditor {
                     "page resource refers to the source page tree or catalog",
                 ));
             }
-            self.remap_references(&mut object, &mut ids, &mut pending)?;
+            remap_references(&mut self.document, &mut object, &mut ids, &mut pending)?;
             self.document.objects.insert(new, object);
         }
         Ok(())
     }
+}
 
-    fn remap_references(
-        &mut self,
-        object: &mut Object,
-        ids: &mut HashMap<ObjectId, ObjectId>,
-        pending: &mut Vec<(ObjectId, ObjectId)>,
-    ) -> Result<(), EditError> {
-        let mut stack = vec![object];
-        while let Some(object) = stack.pop() {
-            match object {
-                Object::Reference(id) => {
-                    let new = match ids.entry(*id) {
-                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            let new = add_object(&mut self.document, Object::Null)?;
-                            pending.push((*id, new));
-                            *entry.insert(new)
-                        }
-                    };
-                    *id = new;
-                }
-                Object::Array(items) => stack.extend(items),
-                Object::Dictionary(dict) => stack.extend(dict.iter_mut().map(|(_, value)| value)),
-                Object::Stream(stream) => {
-                    stack.extend(stream.dict.iter_mut().map(|(_, value)| value))
-                }
-                _ => {}
+pub(crate) fn remap_references(
+    document: &mut Document,
+    object: &mut Object,
+    ids: &mut HashMap<ObjectId, ObjectId>,
+    pending: &mut Vec<(ObjectId, ObjectId)>,
+) -> Result<(), EditError> {
+    let mut stack = vec![object];
+    while let Some(object) = stack.pop() {
+        match object {
+            Object::Reference(id) => {
+                let new = match ids.entry(*id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let new = add_object(document, Object::Null)?;
+                        pending.push((*id, new));
+                        *entry.insert(new)
+                    }
+                };
+                *id = new;
             }
+            Object::Array(items) => stack.extend(items),
+            Object::Dictionary(dict) => stack.extend(dict.iter_mut().map(|(_, value)| value)),
+            Object::Stream(stream) => stack.extend(stream.dict.iter_mut().map(|(_, value)| value)),
+            _ => {}
         }
-        Ok(())
     }
+    Ok(())
 }
 
 impl PdfEditor for LopdfEditor {
@@ -278,6 +305,7 @@ impl PdfEditor for LopdfEditor {
                 .map_err(invalid)?
                 .set("Rotate", rotation);
         }
+        page_labels::adjust_for_rotate(&mut self.document, self.pages.len());
         Ok(())
     }
 
@@ -286,15 +314,18 @@ impl PdfEditor for LopdfEditor {
             return Ok(());
         }
         let removed: std::collections::HashSet<_> = self.selected(pages)?.into_iter().collect();
-        let retained = self
+        let old_len = self.pages.len();
+        let kept_indices: Vec<usize> = self
             .pages
             .iter()
-            .copied()
-            .filter(|id| !removed.contains(id))
+            .enumerate()
+            .filter_map(|(idx, id)| (!removed.contains(id)).then_some(idx))
             .collect();
-        if removed.len() == self.pages.len() {
+        let retained: Vec<ObjectId> = kept_indices.iter().map(|&idx| self.pages[idx]).collect();
+        if retained.is_empty() {
             return Err(EditError::EmptyDocument);
         }
+        page_labels::adjust_for_delete(&mut self.document, old_len, &kept_indices);
         page_removal::remove_page_references(&mut self.document, &self.pages, &removed);
         self.set_pages(retained)?;
         Ok(())
@@ -304,7 +335,11 @@ impl PdfEditor for LopdfEditor {
         if order.len() != self.pages.len() {
             return Err(EditError::InvalidOrder);
         }
-        self.set_pages(self.selected(order)?)
+        let reordered = self.selected(order)?;
+        let old_len = self.pages.len();
+        self.set_pages(reordered)?;
+        page_labels::adjust_for_reorder(&mut self.document, old_len, order);
+        Ok(())
     }
 
     fn insert_blank_page(&mut self, index: usize, size: BlankPageSize) -> Result<(), EditError> {
@@ -314,6 +349,7 @@ impl PdfEditor for LopdfEditor {
                 page_count: self.pages.len(),
             });
         }
+        let old_len = self.pages.len();
         let mut page = dictionary! {
             "Type" => "Page",
             "Parent" => self.root,
@@ -343,6 +379,7 @@ impl PdfEditor for LopdfEditor {
                 .map_err(invalid)?,
             &self.pages,
         );
+        page_labels::adjust_for_insert(&mut self.document, old_len, index);
         Ok(())
     }
 
@@ -473,7 +510,7 @@ fn set_kids(root: &mut Dictionary, pages: &[ObjectId]) {
     );
 }
 
-fn add_object(document: &mut Document, object: Object) -> Result<ObjectId, EditError> {
+pub(crate) fn add_object(document: &mut Document, object: Object) -> Result<ObjectId, EditError> {
     // Reserve space for the xref stream and its Size entry.
     if document.max_id >= u32::MAX - 2 {
         return Err(invalid("PDF object number limit reached"));
