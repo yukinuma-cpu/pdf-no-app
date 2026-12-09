@@ -16,10 +16,12 @@ class HomeCustomizePage extends StatefulWidget {
     super.key,
     required this.initial,
     required this.settings,
+    this.autoRestoreWorkspace = false,
   });
 
   final HomeLayout initial;
   final SettingsStore settings;
+  final bool autoRestoreWorkspace;
 
   @override
   State<HomeCustomizePage> createState() => _HomeCustomizePageState();
@@ -27,14 +29,15 @@ class HomeCustomizePage extends StatefulWidget {
 
 class _HomeCustomizePageState extends State<HomeCustomizePage> {
   late HomeLayout _layout = widget.initial;
+  late bool _autoRestoreWorkspace = widget.autoRestoreWorkspace;
   bool _saving = false;
 
-  Future<void> _update(HomeLayout next) async {
+  Future<void> _save(Future<void> Function() save, VoidCallback apply) async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      await widget.settings.saveHomeLayout(next);
-      if (mounted) setState(() => _layout = next);
+      await save();
+      if (mounted) setState(apply);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -44,6 +47,9 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  Future<void> _update(HomeLayout next) =>
+      _save(() => widget.settings.saveHomeLayout(next), () => _layout = next);
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +64,17 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
               constraints: const BoxConstraints(maxWidth: 720),
               child: ReorderableListView(
                 buildDefaultDragHandles: false,
+                header: SwitchListTile(
+                  title: const Text('起動時に前回のワークスペースを開く'),
+                  value: _autoRestoreWorkspace,
+                  onChanged: _saving
+                      ? null
+                      : (enabled) => _save(
+                          () =>
+                              widget.settings.saveAutoRestoreWorkspace(enabled),
+                          () => _autoRestoreWorkspace = enabled,
+                        ),
+                ),
                 onReorderItem: (oldIndex, newIndex) {
                   if (oldIndex == newIndex) return;
                   final old = _layout.items.indexOf(items[oldIndex]);

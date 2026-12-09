@@ -8,11 +8,13 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/history/history_repository.dart';
+import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 import 'package:pdf_no_app/src/rust/frb_generated.dart';
 import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/workspace/workspace_store.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 List<int> _samplePdf() {
@@ -70,9 +72,13 @@ void _logTimeout(String step) {
         ? '${controller.pageNumber} / ${controller.pageCount}, zoom=${controller.currentZoom}'
         : 'loading';
   }).toList();
+  final tabs = find.byType(InputChip).evaluate().map((element) {
+    final chip = element.widget as InputChip;
+    return '${(chip.label as Text).data} (selected=${chip.selected})';
+  }).toList();
   debugPrint(
     'Viewer timeout ($step): page labels=$pages, controllers=$viewers, '
-    'SnackBars=$snackBars',
+    'tabs=$tabs, SnackBars=$snackBars',
   );
 }
 
@@ -135,6 +141,95 @@ Future<void> _settle(WidgetTester tester) async {
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => _bounded(RustLib.init(), 'Rust initialization'));
+
+  testWidgets('restores the saved tabs and page after rebuilding the app', (
+    tester,
+  ) async {
+    final directory = await _bounded(
+      Directory.systemTemp.createTemp('workspace-restore'),
+      'create fixture directory',
+    );
+    addTearDown(
+      () => _bounded(directory.delete(recursive: true), 'delete fixtures'),
+    );
+    final bytes = Uint8List.fromList(_samplePdf());
+    final access = FakeFileAccess();
+    final selections = <PickedDocument>[];
+    for (final name in ['first.pdf', 'second.pdf']) {
+      final file = File('${directory.path}/$name');
+      await _bounded(file.writeAsBytes(bytes), 'write $name');
+      access.files[file.path] = bytes;
+      selections.add(
+        PickedDocument(documentKey: file.uri.toString(), displayName: name),
+      );
+    }
+    access.nextSelection = selections;
+    JsonWorkspaceStore store() =>
+        JsonWorkspaceStore(File('${directory.path}/workspace.json'));
+    PdfNoApp app() => PdfNoApp(
+      services: AppServices(
+        history: InMemoryHistoryRepository(),
+        fileAccess: access,
+        settings: InMemorySettingsStore(),
+        workspaceStore: store(),
+      ),
+    );
+    await _bounded(tester.pumpWidget(app()), 'mount app');
+    expect(
+      await _pumpUntil(tester, 'startup completes', () {
+        final button = find.byKey(const Key('open-files'));
+        return button.evaluate().isNotEmpty &&
+            tester.widget<FilledButton>(button).onPressed != null;
+      }),
+      isTrue,
+    );
+    await _tap(tester, find.byKey(const Key('open-files')));
+    await _waitFor(tester, find.text('1 / 3'));
+    await _settle(tester);
+    await _tap(tester, find.byTooltip('サムネイル'));
+    await _waitFor(tester, find.byKey(const Key('reader-thumbnails')));
+    await _settle(tester);
+    await _tap(tester, find.text('3'));
+    await _waitFor(tester, find.text('3 / 3'));
+    expect(
+      await _pumpUntil(tester, 'two tabs and page 3 saved', () async {
+        final snapshot = await store().load();
+        final views = snapshot?.workspace.allViews.toList();
+        return views?.length == 2 && views!.last.page == 2;
+      }),
+      isTrue,
+    );
+    await _bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount app');
+    expect(
+      await _pumpUntil(
+        tester,
+        'release old handles',
+        () => access.openHandles.isEmpty,
+      ),
+      isTrue,
+    );
+
+    await _bounded(tester.pumpWidget(app()), 'rebuild app');
+    final resume = find.text('続きから（2 タブ）');
+    await _waitFor(tester, resume);
+    await _tap(tester, resume);
+    await _waitFor(tester, find.text('3 / 3'));
+    expect(find.byType(InputChip), findsNWidgets(2));
+    await _tap(tester, find.text('first.pdf'));
+    await _waitFor(tester, find.text('1 / 3'));
+    await _bounded(
+      tester.pumpWidget(const SizedBox.shrink()),
+      'unmount restored app',
+    );
+    expect(
+      await _pumpUntil(
+        tester,
+        'release restored handles',
+        () => access.openHandles.isEmpty,
+      ),
+      isTrue,
+    );
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   testWidgets('workspace renders, searches and navigates a real PDF', (
     tester,

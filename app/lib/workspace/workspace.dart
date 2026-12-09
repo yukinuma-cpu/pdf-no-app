@@ -244,6 +244,21 @@ class Workspace {
   /// 全ビュー。
   Iterable<ViewState> get allViews => allGroups.expand((g) => g.tabs);
 
+  Iterable<String> get nodeIds sync* {
+    yield* _nodeIds(root);
+    for (final window in floats) {
+      yield window.group.id;
+    }
+  }
+
+  static Iterable<String> _nodeIds(PaneNode node) sync* {
+    yield node.id;
+    if (node is Split) {
+      yield* _nodeIds(node.first);
+      yield* _nodeIds(node.second);
+    }
+  }
+
   /// 開いている文書キー（DocumentSession を保持すべき集合）。
   Set<String> get openDocumentKeys => {for (final v in allViews) v.documentKey};
 

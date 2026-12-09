@@ -26,6 +26,8 @@ abstract interface class SettingsStore {
   Future<void> saveHomeLayout(HomeLayout layout);
   Future<DisplaySettings> loadDisplaySettings();
   Future<void> saveDisplaySettings(DisplaySettings settings);
+  Future<bool> loadAutoRestoreWorkspace();
+  Future<void> saveAutoRestoreWorkspace(bool enabled);
 }
 
 class JsonSettingsStore implements SettingsStore {
@@ -33,6 +35,22 @@ class JsonSettingsStore implements SettingsStore {
 
   final File file;
   File get _displayFile => File('${file.path}.display.json');
+  File get _startupFile => File('${file.path}.startup.json');
+
+  @override
+  Future<bool> loadAutoRestoreWorkspace() async {
+    try {
+      return jsonDecode(await _startupFile.readAsString()) == true;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> saveAutoRestoreWorkspace(bool enabled) =>
+      _write(_startupFile, enabled);
 
   @override
   Future<DisplaySettings> loadDisplaySettings() async {
@@ -88,6 +106,15 @@ class InMemorySettingsStore implements SettingsStore {
 
   HomeLayout layout;
   DisplaySettings display = const DisplaySettings();
+  bool _autoRestoreWorkspace = false;
+
+  @override
+  Future<bool> loadAutoRestoreWorkspace() async => _autoRestoreWorkspace;
+
+  @override
+  Future<void> saveAutoRestoreWorkspace(bool enabled) async {
+    _autoRestoreWorkspace = enabled;
+  }
 
   @override
   Future<DisplaySettings> loadDisplaySettings() async => display;

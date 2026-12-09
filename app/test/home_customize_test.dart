@@ -37,5 +37,10 @@ void main() {
     await tester.tap(find.text('最近のファイル'));
     await tester.pumpAndSettle();
     expect((await settings.loadHomeLayout()).items, HomeLayout.defaults.items);
+
+    expect(await settings.loadAutoRestoreWorkspace(), isFalse);
+    await tester.tap(find.text('起動時に前回のワークスペースを開く'));
+    await tester.pumpAndSettle();
+    expect(await settings.loadAutoRestoreWorkspace(), isTrue);
   });
 }
