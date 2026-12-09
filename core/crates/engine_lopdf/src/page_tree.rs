@@ -10,7 +10,6 @@ type Inherited<T> = [Option<T>; INHERITED.len()];
 
 pub(crate) struct PageTree {
     pub root: ObjectId,
-    pub branches: Vec<ObjectId>,
     pub pages: Vec<(ObjectId, Inherited<Object>)>,
 }
 
@@ -43,7 +42,6 @@ impl PageTree {
             .map_err(invalid)?;
         let mut tree = Self {
             root,
-            branches: Vec::new(),
             pages: Vec::new(),
         };
         let mut seen = HashSet::new();
@@ -101,7 +99,6 @@ impl PageTree {
                 .map_err(invalid)?
             {
                 b"Pages" => {
-                    tree.branches.push(id);
                     let kids = node
                         .get_deref(b"Kids", document)
                         .and_then(Object::as_array)
@@ -207,7 +204,7 @@ fn checked_rotation(value: &Object) -> Result<i64, EditError> {
 
 fn validate_references(document: &Document) -> Result<(), EditError> {
     let mut seen = HashSet::new();
-    let mut pending = vec![document.trailer.get(b"Root").map_err(invalid)?];
+    let mut pending: Vec<_> = document.trailer.iter().map(|(_, value)| value).collect();
     while let Some(object) = pending.pop() {
         match object {
             Object::Reference(id) if seen.insert(*id) => {

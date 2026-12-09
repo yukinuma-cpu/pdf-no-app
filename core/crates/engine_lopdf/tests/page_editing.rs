@@ -394,3 +394,199 @@ fn projected_documents_drop_navigation() -> TestResult {
         .has(b"Annots"));
     Ok(())
 }
+
+#[test]
+fn in_place_edits_preserve_document_and_clean_deleted_targets() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("rich.pdf");
+    let mut source = fixture(&[100, 200, 300], "Helvetica");
+    let pages = source.get_pages();
+    let [first, deleted, last] = [pages[&1], pages[&2], pages[&3]];
+    let dest = |page| vec![Object::Reference(page), Object::Name(b"Fit".to_vec())];
+    let info = source.add_object(dictionary! { "Title" => Object::string_literal("Original") });
+    source.trailer.set("Info", info);
+    let metadata = source.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        b"<metadata/>".to_vec(),
+    ));
+    let structure = source.add_object(dictionary! { "Type" => "StructTreeRoot" });
+
+    let outlines = source.new_object_id();
+    let keep_outline = source.new_object_id();
+    let lose_outline = source.new_object_id();
+    let deleted_action = source.add_object(dictionary! { "S" => "GoTo", "D" => dest(deleted) });
+    source.set_object(
+        keep_outline,
+        dictionary! {
+            "Title" => Object::string_literal("Keep"), "Parent" => outlines,
+            "Next" => lose_outline, "Dest" => dest(last),
+        },
+    );
+    source.set_object(
+        lose_outline,
+        dictionary! {
+            "Title" => Object::string_literal("Disable"), "Parent" => outlines,
+            "Prev" => keep_outline, "A" => deleted_action,
+        },
+    );
+    source.set_object(
+        outlines,
+        dictionary! {
+            "Type" => "Outlines", "First" => keep_outline, "Last" => lose_outline, "Count" => 2,
+        },
+    );
+
+    let annotation = |page| {
+        dictionary! {
+            "Type" => "Annot", "P" => page, "Rect" => vec![0.into(), 0.into(), 30.into(), 30.into()],
+        }
+    };
+    let mut keep_link = annotation(first);
+    keep_link.set("Subtype", "Link");
+    keep_link.set("Dest", dest(last));
+    let keep_link = source.add_object(keep_link);
+    let mut lose_link = annotation(first);
+    lose_link.set("Subtype", "Link");
+    lose_link.set("Dest", Object::string_literal("deleted"));
+    let lose_link = source.add_object(lose_link);
+    let mut dead_direct_link = annotation(first);
+    dead_direct_link.set("Subtype", "Link");
+    dead_direct_link.set("Dest", dest(deleted));
+    let dead_direct_link = source.add_object(dead_direct_link);
+
+    let parent = source.new_object_id();
+    let mut keep_widget = annotation(last);
+    keep_widget.set("Subtype", "Widget");
+    keep_widget.set("Parent", parent);
+    let keep_widget = source.add_object(keep_widget);
+    let mut lose_widget = annotation(deleted);
+    lose_widget.set("Subtype", "Widget");
+    lose_widget.set("Parent", parent);
+    let lose_widget = source.add_object(lose_widget);
+    let mut lose_field = annotation(deleted);
+    lose_field.set("Subtype", "Widget");
+    lose_field.set("FT", "Tx");
+    lose_field.set("T", Object::string_literal("Discarded"));
+    let lose_field = source.add_object(lose_field);
+    let kids = source.add_object(vec![
+        Object::Reference(keep_widget),
+        Object::Reference(lose_widget),
+    ]);
+    source.set_object(
+        parent,
+        dictionary! {
+            "FT" => "Tx", "T" => Object::string_literal("Shared"), "Kids" => kids,
+        },
+    );
+    let fields = source.add_object(vec![
+        Object::Reference(parent),
+        Object::Reference(lose_field),
+    ]);
+    let form = source.add_object(dictionary! { "Fields" => fields });
+
+    for (page, annots) in [
+        (first, vec![keep_link, lose_link, dead_direct_link]),
+        (deleted, vec![lose_widget, lose_field]),
+        (last, vec![keep_widget]),
+    ] {
+        source.get_dictionary_mut(page)?.set(
+            "Annots",
+            annots
+                .into_iter()
+                .map(Object::Reference)
+                .collect::<Vec<_>>(),
+        );
+    }
+    let name_leaf = source.add_object(dictionary! { "Names" => vec![
+        Object::string_literal("deleted"), dest(deleted).into(),
+        Object::string_literal("retained"), dictionary! { "D" => dest(last) }.into(),
+    ], "Limits" => vec![Object::string_literal("deleted"), Object::string_literal("retained")] });
+    let names = source.add_object(dictionary! {
+        "Dests" => dictionary! { "Kids" => vec![Object::Reference(name_leaf)] },
+        "JavaScript" => dictionary! { "Names" => Vec::<Object>::new() },
+    });
+    let catalog = source.catalog_mut()?;
+    catalog.set("Outlines", outlines);
+    catalog.set("AcroForm", form);
+    catalog.set("Metadata", metadata);
+    catalog.set("StructTreeRoot", structure);
+    catalog.set("Names", names);
+    catalog.set(
+        "Dests",
+        dictionary! { "old" => dest(deleted), "keep" => dest(last) },
+    );
+
+    let mut editor = LopdfEditor::from_bytes(&bytes(&mut source)?)?;
+    editor.rotate_pages(&[0], 90)?;
+    editor.insert_blank_page(3, BlankPageSize::MatchAdjacent)?;
+    editor.reorder_pages(&[2, 1, 0, 3])?;
+    let reordered = round_trip(&mut editor, &target)?;
+    assert_eq!(reordered.get_pages()[&1], last);
+    assert_eq!(reordered.trailer.get(b"Info")?.as_reference()?, info);
+    assert_eq!(reordered.catalog()?.get(b"AcroForm")?.as_reference()?, form);
+    assert_eq!(
+        reordered
+            .get_dictionary(lose_outline)?
+            .get(b"A")?
+            .as_reference()?,
+        deleted_action
+    );
+
+    editor.delete_pages(&[1])?;
+    let saved = round_trip(&mut editor, &target)?;
+    LopdfEditor::open(&target)?;
+    let saved_pages = saved.get_pages();
+    assert_eq!(saved_pages[&1], last);
+    assert_eq!(saved_pages[&2], first);
+    assert_eq!(
+        saved.get_dictionary(info)?.get(b"Title")?.as_str()?,
+        b"Original"
+    );
+    let catalog = saved.catalog()?;
+    assert_eq!(catalog.get(b"AcroForm")?.as_reference()?, form);
+    assert_eq!(catalog.get(b"Metadata")?.as_reference()?, metadata);
+    assert_eq!(catalog.get(b"StructTreeRoot")?.as_reference()?, structure);
+    assert_eq!(catalog.get(b"Outlines")?.as_reference()?, outlines);
+    for id in [keep_outline, keep_link] {
+        assert_eq!(
+            saved.get_dictionary(id)?.get(b"Dest")?.as_array()?[0],
+            Object::Reference(last)
+        );
+    }
+    assert!(!saved.get_dictionary(lose_outline)?.has(b"A"));
+    for id in [lose_link, dead_direct_link] {
+        assert!(!saved.get_dictionary(id)?.has(b"Dest"));
+    }
+    let retained_names = catalog.get_deref(b"Names", &saved)?.as_dict()?;
+    assert!(retained_names.has(b"JavaScript"));
+    let pairs = retained_names
+        .get(b"Dests")?
+        .as_dict()?
+        .get(b"Names")?
+        .as_array()?;
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(pairs[0].as_str()?, b"retained");
+    assert_eq!(pairs[1].as_dict()?.get(b"D")?.as_array()?, &dest(last));
+    let legacy = catalog.get_deref(b"Dests", &saved)?.as_dict()?;
+    assert!(!legacy.has(b"old"));
+    assert_eq!(legacy.get(b"keep")?.as_array()?, &dest(last));
+    assert_eq!(
+        saved.get_object(fields)?.as_array()?,
+        &[Object::Reference(parent)]
+    );
+    assert_eq!(
+        saved.get_object(kids)?.as_array()?,
+        &[Object::Reference(keep_widget)]
+    );
+    assert_eq!(
+        saved
+            .get_dictionary(keep_widget)?
+            .get(b"P")?
+            .as_reference()?,
+        last
+    );
+    for id in [deleted, deleted_action, lose_widget, lose_field] {
+        assert!(!saved.objects.contains_key(&id));
+    }
+    Ok(())
+}

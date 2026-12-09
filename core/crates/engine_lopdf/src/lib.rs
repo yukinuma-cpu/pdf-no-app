@@ -1,5 +1,6 @@
 //! lopdf implementation of the page editing boundary.
 
+mod page_removal;
 mod page_tree;
 
 use std::collections::HashMap;
@@ -14,8 +15,8 @@ use page_tree::{PageTree, INHERITED};
 
 /// An editable PDF loaded into memory.
 ///
-/// Deletion, extraction and merge rebuild a page-only document. They preserve
-/// page content and its resources and discard annotations and catalog metadata.
+/// In-place page edits preserve the surrounding document. Extraction and merge
+/// copy page content and resources into a new document.
 pub struct LopdfEditor {
     document: Document,
     root: ObjectId,
@@ -43,12 +44,6 @@ impl LopdfEditor {
             }
             page.set("Parent", root);
             pages.push(id);
-        }
-        // Old intermediate nodes are no longer part of the page tree.
-        for id in tree.branches {
-            if id != root {
-                document.objects.remove(&id);
-            }
         }
         let root_dict = document.get_dictionary_mut(root).map_err(invalid)?;
         for key in INHERITED {
@@ -246,7 +241,11 @@ impl PdfEditor for LopdfEditor {
             .copied()
             .filter(|id| !removed.contains(id))
             .collect();
-        *self = Self::copy_pages([(self as &Self, retained)])?;
+        if removed.len() == self.pages.len() {
+            return Err(EditError::EmptyDocument);
+        }
+        page_removal::remove_page_references(&mut self.document, &self.pages, &removed);
+        self.set_pages(retained)?;
         Ok(())
     }
 
