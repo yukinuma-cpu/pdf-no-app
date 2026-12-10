@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../bookmarks/bookmark_dialog.dart';
+import '../bookmarks/bookmark_repository.dart';
+import '../bookmarks/bookmarks_page.dart';
 import '../print/pdf_printer.dart';
 
-enum _ReaderMenuAction { print }
+enum _ReaderMenuAction { print, addBookmark, bookmarks }
 
 /// Viewer actions expose only data and callbacks to the toolbar.
 abstract interface class ReaderActions implements Listenable {
@@ -32,11 +35,13 @@ class ReaderToolbar extends StatefulWidget {
   const ReaderToolbar({
     super.key,
     required this.reader,
+    this.bookmarks,
     this.printDocument,
     this.printService = const PdfPrintService(),
   });
 
   final ReaderActions reader;
+  final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
 
@@ -50,30 +55,89 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
 
   ReaderActions get _reader => widget.reader;
 
+  Future<void> _addBookmark() async {
+    final bookmarks = widget.bookmarks!;
+    final id = await showAddBookmarkDialog(
+      context: context,
+      repository: bookmarks.repository,
+      docKey: bookmarks.docKey,
+      page: _reader.page,
+      onSaveError: () => _bookmarkNotice('しおりを追加できませんでした。'),
+    );
+    if (id != null) {
+      _bookmarkNotice('しおりを追加しました');
+    }
+  }
+
+  void _bookmarkNotice(String message) {
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _showBookmarks() async {
+    final bookmarks = widget.bookmarks!;
+    final reader = _reader;
+    final page = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (pageContext) => BookmarksPage(
+          repository: bookmarks.repository,
+          docKey: bookmarks.docKey,
+          onOpen: (bookmark) async {
+            Navigator.of(pageContext).pop(bookmark.page);
+          },
+        ),
+      ),
+    );
+    if (!mounted || page == null || !identical(reader, _reader)) {
+      return;
+    }
+    try {
+      await reader.goToPage(page);
+    } catch (_) {
+      _bookmarkNotice('しおりのページを開けませんでした。');
+    }
+  }
+
   @override
   void dispose() {
     final reader = _reader;
-    if (_searchOpen) scheduleMicrotask(() => reader.search(''));
+    if (_searchOpen) {
+      scheduleMicrotask(() => reader.search(''));
+    }
     super.dispose();
   }
 
   Future<void> _print() async {
     final source = widget.printDocument;
-    if (source == null || _printing) return;
-    setState(() => _printing = true);
+    if (source == null || _printing) {
+      return;
+    }
+    setState(() {
+      _printing = true;
+    });
     try {
       await widget.printService.printDocument(source);
     } on PdfPrintException catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
     } catch (error) {
       debugPrint('PDFの印刷: $error');
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(const SnackBar(content: Text('PDFを印刷できませんでした。')));
     } finally {
-      if (mounted) setState(() => _printing = false);
+      if (mounted) {
+        setState(() {
+          _printing = false;
+        });
+      }
     }
   }
 
@@ -83,7 +147,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       builder: (_) =>
           _PageJumpDialog(current: _reader.page, count: _reader.pageCount),
     );
-    if (mounted && page != null) await _reader.goToPage(page);
+    if (mounted && page != null) {
+      await _reader.goToPage(page);
+    }
   }
 
   void _outline() {
@@ -205,54 +271,94 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     return ListenableBuilder(
       listenable: _reader,
       builder: (context, _) {
-        if (_reader.pageCount == 0) return const SizedBox.shrink();
+        if (_reader.pageCount == 0) {
+          return const SizedBox.shrink();
+        }
         return Column(
           children: [
             SizedBox(
               height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  TextButton(
-                    onPressed: _jump,
-                    child: Text('${_reader.page} / ${_reader.pageCount}'),
-                  ),
-                  IconButton(
-                    tooltip: _searchOpen ? '検索を閉じる' : 'テキスト検索',
-                    icon: Icon(_searchOpen ? Icons.close : Icons.search),
-                    onPressed: () {
-                      setState(() => _searchOpen = !_searchOpen);
-                      if (!_searchOpen) _reader.search('');
-                    },
-                  ),
-                  IconButton(
-                    tooltip: '目次',
-                    onPressed: _outline,
-                    icon: const Icon(Icons.list),
-                  ),
-                  IconButton(
-                    tooltip: 'サムネイル',
-                    onPressed: _thumbnails,
-                    icon: const Icon(Icons.grid_view),
-                  ),
-                  if (widget.printDocument != null)
-                    PopupMenuButton<_ReaderMenuAction>(
-                      enabled: !_printing,
-                      tooltip: 'リーダーメニュー',
-                      onSelected: (action) {
-                        switch (action) {
-                          case _ReaderMenuAction.print:
-                            unawaited(_print());
-                        }
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.print,
-                          child: Text('印刷'),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final hasBookmarks = widget.bookmarks != null;
+                  final bookmarksInMenu =
+                      hasBookmarks && constraints.maxWidth < 400;
+                  return ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      TextButton(
+                        onPressed: _jump,
+                        child: Text('${_reader.page} / ${_reader.pageCount}'),
+                      ),
+                      IconButton(
+                        tooltip: _searchOpen ? '検索を閉じる' : 'テキスト検索',
+                        icon: Icon(_searchOpen ? Icons.close : Icons.search),
+                        onPressed: () {
+                          setState(() {
+                            _searchOpen = !_searchOpen;
+                          });
+                          if (!_searchOpen) {
+                            _reader.search('');
+                          }
+                        },
+                      ),
+                      IconButton(
+                        tooltip: '目次',
+                        onPressed: _outline,
+                        icon: const Icon(Icons.list),
+                      ),
+                      IconButton(
+                        tooltip: 'サムネイル',
+                        onPressed: _thumbnails,
+                        icon: const Icon(Icons.grid_view),
+                      ),
+                      if (hasBookmarks && !bookmarksInMenu) ...[
+                        IconButton(
+                          tooltip: 'しおりを追加',
+                          onPressed: _addBookmark,
+                          icon: const Icon(Icons.bookmark_add_outlined),
+                        ),
+                        IconButton(
+                          tooltip: 'しおり一覧',
+                          onPressed: _showBookmarks,
+                          icon: const Icon(Icons.bookmarks_outlined),
                         ),
                       ],
-                    ),
-                ],
+                      if (widget.printDocument != null || bookmarksInMenu)
+                        PopupMenuButton<_ReaderMenuAction>(
+                          enabled: !_printing,
+                          tooltip: 'リーダーメニュー',
+                          onSelected: (action) {
+                            switch (action) {
+                              case _ReaderMenuAction.print:
+                                unawaited(_print());
+                              case _ReaderMenuAction.addBookmark:
+                                unawaited(_addBookmark());
+                              case _ReaderMenuAction.bookmarks:
+                                unawaited(_showBookmarks());
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            if (widget.printDocument != null)
+                              const PopupMenuItem(
+                                value: _ReaderMenuAction.print,
+                                child: Text('印刷'),
+                              ),
+                            if (bookmarksInMenu) ...const [
+                              PopupMenuItem(
+                                value: _ReaderMenuAction.addBookmark,
+                                child: Text('しおりを追加'),
+                              ),
+                              PopupMenuItem(
+                                value: _ReaderMenuAction.bookmarks,
+                                child: Text('しおり一覧'),
+                              ),
+                            ],
+                          ],
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
             if (_searchOpen)
@@ -318,7 +424,9 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
   int? _page;
 
   void _submit() {
-    if (_form.currentState!.validate()) Navigator.pop(context, _page);
+    if (_form.currentState!.validate()) {
+      Navigator.pop(context, _page);
+    }
   }
 
   @override
