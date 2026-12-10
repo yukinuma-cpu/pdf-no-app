@@ -7,25 +7,31 @@ enum AppTheme { system, light, dark }
 
 enum PageLayoutMode { single, spread, spreadCover }
 
+enum BindingDirection { leftToRight, rightToLeft }
+
 class DisplaySettings {
   const DisplaySettings({
     this.theme = AppTheme.system,
     this.invertPages = false,
     this.pageLayout = PageLayoutMode.single,
+    this.bindingDirection = BindingDirection.leftToRight,
   });
 
   final AppTheme theme;
   final bool invertPages;
   final PageLayoutMode pageLayout;
+  final BindingDirection bindingDirection;
 
   DisplaySettings copyWith({
     AppTheme? theme,
     bool? invertPages,
     PageLayoutMode? pageLayout,
+    BindingDirection? bindingDirection,
   }) => DisplaySettings(
     theme: theme ?? this.theme,
     invertPages: invertPages ?? this.invertPages,
     pageLayout: pageLayout ?? this.pageLayout,
+    bindingDirection: bindingDirection ?? this.bindingDirection,
   );
 }
 
@@ -79,6 +85,10 @@ class JsonSettingsStore implements SettingsStore {
             (mode) => mode.name == data['pageLayout'],
             orElse: () => PageLayoutMode.single,
           ),
+          bindingDirection: BindingDirection.values.firstWhere(
+            (direction) => direction.name == data['bindingDirection'],
+            orElse: () => BindingDirection.leftToRight,
+          ),
         );
       }
     } on FormatException {
@@ -93,6 +103,7 @@ class JsonSettingsStore implements SettingsStore {
         'theme': settings.theme.name,
         'invertPages': settings.invertPages,
         'pageLayout': settings.pageLayout.name,
+        'bindingDirection': settings.bindingDirection.name,
       });
 
   @override

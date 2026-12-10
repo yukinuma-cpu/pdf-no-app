@@ -9,47 +9,59 @@ String pageLayoutLabel(PageLayoutMode mode) => switch (mode) {
   PageLayoutMode.spreadCover => '見開き（表紙単独）',
 };
 
+String bindingDirectionLabel(BindingDirection direction) => switch (direction) {
+  BindingDirection.leftToRight => '左綴じ',
+  BindingDirection.rightToLeft => '右綴じ',
+};
+
 /// Centers each row in the document. Paired pages share the taller page's
 /// height and keep their original aspect ratios. The gap also pads the edges.
 ({List<Rect> pageRects, Size documentSize}) spreadLayout(
   List<Size> pageSizes,
   PageLayoutMode mode, {
   double gap = 8,
+  BindingDirection bindingDirection = BindingDirection.leftToRight,
 }) {
   if (pageSizes.isEmpty) {
     return (pageRects: const [], documentSize: Size.zero);
   }
 
-  final rows = <({Size left, Size? right, double width})>[];
+  final rows = <({Size first, Size? second, double width})>[];
   var widest = 0.0;
   for (var index = 0; index < pageSizes.length;) {
-    var left = pageSizes[index++];
-    Size? right;
+    var first = pageSizes[index++];
+    Size? second;
     final pair =
         mode != PageLayoutMode.single &&
         !(mode == PageLayoutMode.spreadCover && index == 1) &&
         index < pageSizes.length;
     if (pair) {
-      right = pageSizes[index++];
-      final height = math.max(left.height, right.height);
-      left = Size(left.width * height / left.height, height);
-      right = Size(right.width * height / right.height, height);
+      second = pageSizes[index++];
+      final height = math.max(first.height, second.height);
+      first = Size(first.width * height / first.height, height);
+      second = Size(second.width * height / second.height, height);
     }
-    final width = left.width + (right == null ? 0 : gap + right.width);
+    final width = first.width + (second == null ? 0 : gap + second.width);
     widest = math.max(widest, width);
-    rows.add((left: left, right: right, width: width));
+    rows.add((first: first, second: second, width: width));
   }
 
   final rects = <Rect>[];
   var top = gap;
   for (final row in rows) {
     final x = gap + (widest - row.width) / 2;
-    rects.add(Offset(x, top) & row.left);
-    final right = row.right;
-    if (right != null) {
-      rects.add(Offset(x + row.left.width + gap, top) & right);
+    final second = row.second;
+    // Keep the rectangles indexed by PDF page number in both directions.
+    if (second == null) {
+      rects.add(Offset(x, top) & row.first);
+    } else if (bindingDirection == BindingDirection.rightToLeft) {
+      rects.add(Offset(x + second.width + gap, top) & row.first);
+      rects.add(Offset(x, top) & second);
+    } else {
+      rects.add(Offset(x, top) & row.first);
+      rects.add(Offset(x + row.first.width + gap, top) & second);
     }
-    top += row.left.height + gap;
+    top += row.first.height + gap;
   }
   return (pageRects: rects, documentSize: Size(widest + 2 * gap, top));
 }

@@ -351,6 +351,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       onAnnotations: () => _annotate(focused, reader.page - 1),
                       pageLayout: display.pageLayout,
                       onPageLayoutChanged: _setPageLayout,
+                      bindingDirection: display.bindingDirection,
+                      onBindingDirectionChanged: _setBindingDirection,
                       bookmarks: (
                         repository: widget.documents.services.bookmarks,
                         docKey: focused.documentKey,
@@ -400,8 +402,20 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (mode == settings.pageLayout) {
       return;
     }
+    await _saveDisplaySettings(settings.copyWith(pageLayout: mode));
+  }
+
+  Future<void> _setBindingDirection(BindingDirection direction) async {
+    final settings = widget.display.value;
+    if (direction == settings.bindingDirection) {
+      return;
+    }
+    await _saveDisplaySettings(settings.copyWith(bindingDirection: direction));
+  }
+
+  Future<void> _saveDisplaySettings(DisplaySettings settings) async {
     try {
-      await widget.onDisplayChanged(settings.copyWith(pageLayout: mode));
+      await widget.onDisplayChanged(settings);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -479,6 +493,26 @@ class _WorkspacePageState extends State<WorkspacePage> {
                         unawaited(_setPageLayout(mode));
                       }
                     },
+                  ),
+                  DropdownButton<BindingDirection>(
+                    isExpanded: true,
+                    value: settings.bindingDirection,
+                    items: [
+                      for (final direction in BindingDirection.values)
+                        DropdownMenuItem(
+                          value: direction,
+                          child: Text(
+                            '綴じ方向: ${bindingDirectionLabel(direction)}',
+                          ),
+                        ),
+                    ],
+                    onChanged: settings.pageLayout == PageLayoutMode.single
+                        ? null
+                        : (direction) {
+                            if (direction != null) {
+                              unawaited(_setBindingDirection(direction));
+                            }
+                          },
                   ),
                 ],
               ),
@@ -791,10 +825,11 @@ const _originalPages = ColorFilter.matrix([
 ]);
 
 class _SpreadPageLayout extends PdfPageLayoutStrategy {
-  const _SpreadPageLayout(this.mode);
+  const _SpreadPageLayout(this.mode, this.bindingDirection);
 
   static const _gap = 8.0;
   final PageLayoutMode mode;
+  final BindingDirection bindingDirection;
 
   @override
   PdfPageLayout resolve(PdfPageLayoutContext context) {
@@ -802,6 +837,7 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
       [for (final page in context.pages) Size(page.width, page.height)],
       mode,
       gap: _gap,
+      bindingDirection: bindingDirection,
     );
     return PdfPageLayout(
       pageLayouts: layout.pageRects,
@@ -814,10 +850,12 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
 
   @override
   bool operator ==(Object other) =>
-      other is _SpreadPageLayout && other.mode == mode;
+      other is _SpreadPageLayout &&
+      other.mode == mode &&
+      other.bindingDirection == bindingDirection;
 
   @override
-  int get hashCode => mode.hashCode;
+  int get hashCode => Object.hash(mode, bindingDirection);
 }
 
 class _DocumentViewState extends State<_DocumentView> {
@@ -825,12 +863,16 @@ class _DocumentViewState extends State<_DocumentView> {
   late final _reader = _PdfReader(_controller, widget.display);
   late final _initialPage = widget.view.page + 1;
   late var _layoutMode = widget.display.value.pageLayout;
-  late var _params = _createParams(_layoutMode);
+  late var _bindingDirection = widget.display.value.bindingDirection;
+  late var _params = _createParams(_layoutMode, _bindingDirection);
 
-  PdfViewerParams _createParams(PageLayoutMode mode) => PdfViewerParams(
+  PdfViewerParams _createParams(
+    PageLayoutMode mode,
+    BindingDirection bindingDirection,
+  ) => PdfViewerParams(
     layoutStrategy: mode == PageLayoutMode.single
         ? const SequentialPagesLayout()
-        : _SpreadPageLayout(mode),
+        : _SpreadPageLayout(mode, bindingDirection),
     sizeDelegateProvider: mode == PageLayoutMode.single
         ? null
         : PdfViewerSizeDelegateProviderLegacy(
@@ -922,13 +964,17 @@ class _DocumentViewState extends State<_DocumentView> {
     }
   }
 
-  void _updateLayout(PageLayoutMode mode) {
-    if (mode == _layoutMode) {
+  void _updateLayout(DisplaySettings display) {
+    final mode = display.pageLayout;
+    final direction = display.bindingDirection;
+    if (mode == _layoutMode &&
+        (mode == PageLayoutMode.single || direction == _bindingDirection)) {
       return;
     }
     final page = _controller.isReady ? _controller.pageNumber : null;
     _layoutMode = mode;
-    _params = _createParams(mode);
+    _bindingDirection = direction;
+    _params = _createParams(mode, direction);
     if (page == null || _layoutJumpPending) {
       return;
     }
@@ -1043,7 +1089,7 @@ class _DocumentViewState extends State<_DocumentView> {
         return ValueListenableBuilder<DisplaySettings>(
           valueListenable: widget.display,
           builder: (context, display, _) {
-            _updateLayout(display.pageLayout);
+            _updateLayout(display);
             return ColorFiltered(
               colorFilter: display.invertPages
                   ? _invertedPages
