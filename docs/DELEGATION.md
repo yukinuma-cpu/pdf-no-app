@@ -37,14 +37,16 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 | C3 | Codex | #8 BrowserStack | Claude | Secrets 登録後に初回実行 |
 | C6 | Codex | #9 フォルダ管理 | Antigravity | 指摘 5 件を Codex が修正 |
 | A3 | Antigravity | #10 注釈 Rust コア | Codex | 指摘 6 件を Antigravity が修正 |
+| C7 | Codex | #15 閲覧画面のしおり | Claude | |
+| C2 | Codex | #16 保存安全策 | Claude | テストのハングを Codex が修正 |
+| A4 | Antigravity | #17 注釈 FRB API | Claude | FRB の freezed 依存を避けるため Claude が DTO を平坦化 |
 
 ## 次に委譲するタスク
 
 | ID | 委譲先 | 内容 | 前提 |
 |---|---|---|---|
-| C2 | Codex | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 統合済み |
-| C7 | Codex | 閲覧画面のしおり追加ボタンと見開き表示（`app/lib/ui/`） | C5・A1 統合済み |
-| A4 | Antigravity | 注釈の FRB API（`app/rust/src/api/`）と Flutter UI の土台 | A3 統合済み |
+| A5 | Codex | M3 注釈 UI（`app/lib/annotations/` 新規、閲覧画面への接続） | A4 統合済み |
+| C8 | Codex | 見開き表示（`app/lib/ui/`） | C7 統合済み（同じファイルのため A5 と逐次） |
 
 ## テスト環境の方針（オーナー指示 2026-12-10）
 
