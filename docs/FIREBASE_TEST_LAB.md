@@ -40,6 +40,12 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
   - 経緯: 署名なし（`CODE_SIGNING_ALLOWED=NO`）では Test Lab が "Failed to sign the iOS application or test bundle" で失敗。Apple の証明書を使わないアドホック署名（`CODE_SIGN_IDENTITY=-`）で通った。**Apple Developer Program は Test Lab の iOS 実機テストには不要**。
   - `app/ios/RunnerTests/RunnerTests.swift` が `FLTIntegrationTestRunner` で Dart の integration_test を XCTest として実行する。
 
+- 2026-12-11 結合テスト（T1）初回（run 48599077301, `testlab/instr-annotations`）: iOS で 2 件失敗、Android は "Infrastructure error" で未実行。
+  - iOS 実機ではアプリのパスが `/private/var/...` になり、削除済みの app-local ファイルを `permission_lost` と誤判定していた（シミュレータでは出ない実バグ）。親ディレクトリまで realpath で解決するよう修正。
+  - 検索テストは入力が欄に届いたことを確認してから結果を待つ形に変更。
+  - Android は APK の作り方を Flutter 公式手順に揃え、Orchestrator・性能計測・動画を無効化。
+- 2026-12-11 再実行（run 48604186789）: **3 台とも Passed**。Android `yogi`（API 37）13 件・`tangorpro`（API 36）13 件、iPhone SE 3（iOS 26.3）の XCTest 1 件（all_test.dart 全体）。注釈 4 種の保存・再読込を実機で確認。
+
 ## iOS の制約
 
 - Test Lab の iOS 端末は 2026-12 時点で iPhone 16 Pro（iOS 18.3）と iPhone SE 3（iOS 18.4 / 26.3）のみ。**iPad はない**ため、iPad の実機確認は BrowserStack で行う。
