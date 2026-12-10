@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `annotation_error`, `base`, `convert_quads`, `with_doc`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`, `try_from`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<AnnotationSession>>
 abstract class AnnotationSession implements RustOpaqueInterface {
@@ -29,6 +29,9 @@ abstract class AnnotationSession implements RustOpaqueInterface {
 
   /// Return the number of pages in the opened PDF.
   Future<int> pageCount();
+
+  /// Read the visible box and clockwise rotation of a zero-based page.
+  Future<PageGeometryDto> pageGeometry({required int page});
 
   /// Atomically save the document to `path` with post-save validation.
   Future<void> save({required String path});
@@ -165,6 +168,25 @@ class ColorDto {
           r == other.r &&
           g == other.g &&
           b == other.b;
+}
+
+/// Effective CropBox in PDF user space and clockwise rotation in degrees.
+class PageGeometryDto {
+  final RectDto cropBox;
+  final int rotation;
+
+  const PageGeometryDto({required this.cropBox, required this.rotation});
+
+  @override
+  int get hashCode => cropBox.hashCode ^ rotation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PageGeometryDto &&
+          runtimeType == other.runtimeType &&
+          cropBox == other.cropBox &&
+          rotation == other.rotation;
 }
 
 /// 2D point in PDF user space.

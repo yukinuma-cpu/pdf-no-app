@@ -180,6 +180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  PageGeometryDto dco_decode_page_geometry_dto(dynamic raw);
+
+  @protected
   PendingPdfEdit dco_decode_pending_pdf_edit(dynamic raw);
 
   @protected
@@ -374,6 +377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PageGeometryDto sse_decode_page_geometry_dto(SseDeserializer deserializer);
 
   @protected
   PendingPdfEdit sse_decode_pending_pdf_edit(SseDeserializer deserializer);
@@ -613,6 +619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_page_geometry_dto(
+    PageGeometryDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_pending_pdf_edit(
