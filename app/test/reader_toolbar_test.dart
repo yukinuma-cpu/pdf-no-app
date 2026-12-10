@@ -94,6 +94,8 @@ void main() {
     testWidgets('binding direction menu follows ${mode.name} mode', (
       tester,
     ) async {
+      final settings = InMemorySettingsStore();
+      const documentKey = 'file:///first.pdf';
       var direction = BindingDirection.leftToRight;
       await tester.pumpWidget(
         MaterialApp(
@@ -104,7 +106,11 @@ void main() {
                 pageLayout: mode,
                 onPageLayoutChanged: (_) {},
                 bindingDirection: direction,
-                onBindingDirectionChanged: (next) {
+                onBindingDirectionChanged: (next) async {
+                  await settings.saveDocumentBindingDirection(
+                    documentKey,
+                    next,
+                  );
                   setState(() {
                     direction = next;
                   });
@@ -131,6 +137,10 @@ void main() {
       await tester.tap(right);
       await tester.pumpAndSettle();
       expect(direction, BindingDirection.rightToLeft);
+      expect(
+        await settings.loadDocumentBindingDirection(documentKey),
+        BindingDirection.rightToLeft,
+      );
 
       await tester.tap(menu);
       await tester.pumpAndSettle();

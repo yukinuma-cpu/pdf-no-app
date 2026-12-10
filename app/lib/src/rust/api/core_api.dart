@@ -28,3 +28,7 @@ Future<void> safeWriteFile({required String path, required List<int> bytes}) =>
 /// 起動時のクラッシュ復元（中断した保存の残骸を整理）。
 Future<String> recoverInterruptedSave({required String path}) =>
     RustLib.instance.api.crateApiCoreApiRecoverInterruptedSave(path: path);
+
+/// PDF の右綴じ指定を返す。指定がない場合や読めない場合は None。
+Future<String?> pdfReadingDirection({required String path}) =>
+    RustLib.instance.api.crateApiCoreApiPdfReadingDirection(path: path);
