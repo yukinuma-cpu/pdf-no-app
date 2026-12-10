@@ -42,13 +42,14 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 | A4 | Antigravity | #17 注釈 FRB API | Claude | FRB の freezed 依存を避けるため Claude が DTO を平坦化 |
 | A5 | Codex | #20 注釈 UI 最小版 | Claude | 署名付き PDF は開かない方針に Claude が変更 |
 | C8 | Codex | #21 見開き表示 | Claude | |
+| A6 | Codex | #24 FreeText の Noto Sans JP 埋め込み | Claude | 調査は Antigravity。CI で ttf-parser が RUSTSEC-2026-0192（保守終了）→ skrifa に置換 |
+| C9 | Codex | #25 注釈 UI: テキスト・ハイライト | Claude | テストのフェイクを Claude が修正 |
 
 ## 次に委譲するタスク
 
 | ID | 委譲先 | 内容 | 前提 |
 |---|---|---|---|
-| A6 | Antigravity | FreeText の日本語フォント埋め込み（注釈コア） | Claude が ADR で方針決定 |
-| C9 | Codex | 注釈 UI にハイライト・FreeText、原点ずれ・回転対応 | A6 |
+| C10 | Codex | 注釈の座標を CropBox 原点ずれ・回転ページに対応 | なし |
 
 ## テスト環境の方針（オーナー指示 2026-12-10）
 
