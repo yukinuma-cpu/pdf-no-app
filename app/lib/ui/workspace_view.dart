@@ -9,10 +9,11 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_flow.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
+import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
-import '../home/settings_store.dart';
 import '../workspace/workspace.dart';
+import 'page_layout.dart';
 import 'reader_toolbar.dart';
 
 /// タブ・分割・フローティングを表示するワークスペース画面。
@@ -342,18 +343,23 @@ class _WorkspacePageState extends State<WorkspacePage> {
               children: [
                 if (_fileAction) const LinearProgressIndicator(),
                 if (!_fullScreen && focused != null && reader != null)
-                  ReaderToolbar(
+                  ValueListenableBuilder<DisplaySettings>(
                     key: ValueKey(focused.id),
-                    reader: reader,
-                    onAnnotations: () => _annotate(focused, reader.page - 1),
-                    bookmarks: (
-                      repository: widget.documents.services.bookmarks,
-                      docKey: focused.documentKey,
-                    ),
-                    printDocument: PrintDocumentSource.fromFileAccess(
-                      fileAccess: widget.documents.services.fileAccess,
-                      documentKey: focused.documentKey,
-                      name: widget.documents.title(focused.documentKey),
+                    valueListenable: widget.display,
+                    builder: (_, display, _) => ReaderToolbar(
+                      reader: reader,
+                      onAnnotations: () => _annotate(focused, reader.page - 1),
+                      pageLayout: display.pageLayout,
+                      onPageLayoutChanged: _setPageLayout,
+                      bookmarks: (
+                        repository: widget.documents.services.bookmarks,
+                        docKey: focused.documentKey,
+                      ),
+                      printDocument: PrintDocumentSource.fromFileAccess(
+                        fileAccess: widget.documents.services.fileAccess,
+                        documentKey: focused.documentKey,
+                        name: widget.documents.title(focused.documentKey),
+                      ),
                     ),
                   ),
                 Expanded(
@@ -387,6 +393,21 @@ class _WorkspacePageState extends State<WorkspacePage> {
         ),
       ),
     );
+  }
+
+  Future<void> _setPageLayout(PageLayoutMode mode) async {
+    final settings = widget.display.value;
+    if (mode == settings.pageLayout) {
+      return;
+    }
+    try {
+      await widget.onDisplayChanged(settings.copyWith(pageLayout: mode));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('表示設定を保存できませんでした。')));
+      }
+    }
   }
 
   void _showDisplaySettings() {
@@ -442,6 +463,22 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     value: settings.invertPages,
                     onChanged: (invert) =>
                         save(settings.copyWith(invertPages: invert)),
+                  ),
+                  DropdownButton<PageLayoutMode>(
+                    isExpanded: true,
+                    value: settings.pageLayout,
+                    items: [
+                      for (final mode in PageLayoutMode.values)
+                        DropdownMenuItem(
+                          value: mode,
+                          child: Text('表示: ${pageLayoutLabel(mode)}'),
+                        ),
+                    ],
+                    onChanged: (mode) {
+                      if (mode != null) {
+                        unawaited(_setPageLayout(mode));
+                      }
+                    },
                   ),
                 ],
               ),
@@ -753,11 +790,53 @@ const _originalPages = ColorFilter.matrix([
   0,
 ]);
 
+class _SpreadPageLayout extends PdfPageLayoutStrategy {
+  const _SpreadPageLayout(this.mode);
+
+  static const _gap = 8.0;
+  final PageLayoutMode mode;
+
+  @override
+  PdfPageLayout resolve(PdfPageLayoutContext context) {
+    final layout = spreadLayout(
+      [for (final page in context.pages) Size(page.width, page.height)],
+      mode,
+      gap: _gap,
+    );
+    return PdfPageLayout(
+      pageLayouts: layout.pageRects,
+      documentSize: layout.documentSize,
+      margin: _gap,
+      fitMode: PdfFitMode.fit,
+      primaryAxis: Axis.vertical,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SpreadPageLayout && other.mode == mode;
+
+  @override
+  int get hashCode => mode.hashCode;
+}
+
 class _DocumentViewState extends State<_DocumentView> {
   final _controller = PdfViewerController();
   late final _reader = _PdfReader(_controller, widget.display);
   late final _initialPage = widget.view.page + 1;
-  late final _params = PdfViewerParams(
+  late var _layoutMode = widget.display.value.pageLayout;
+  late var _params = _createParams(_layoutMode);
+
+  PdfViewerParams _createParams(PageLayoutMode mode) => PdfViewerParams(
+    layoutStrategy: mode == PageLayoutMode.single
+        ? const SequentialPagesLayout()
+        : _SpreadPageLayout(mode),
+    sizeDelegateProvider: mode == PageLayoutMode.single
+        ? null
+        : PdfViewerSizeDelegateProviderLegacy(
+            calculateInitialZoom: (_, _, fit, widthFit) =>
+                math.min(fit, widthFit),
+          ),
     onViewerReady: _ready,
     onPageChanged: (_) => _queuePosition(),
     errorBannerBuilder: (_, _, _, _) =>
@@ -782,6 +861,7 @@ class _DocumentViewState extends State<_DocumentView> {
     pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
   );
   bool _restoring = true;
+  bool _layoutJumpPending = false;
   bool _positionQueued = false;
   ViewState? _lastReported;
 
@@ -842,12 +922,59 @@ class _DocumentViewState extends State<_DocumentView> {
     }
   }
 
+  void _updateLayout(PageLayoutMode mode) {
+    if (mode == _layoutMode) {
+      return;
+    }
+    final page = _controller.isReady ? _controller.pageNumber : null;
+    _layoutMode = mode;
+    _params = _createParams(mode);
+    if (page == null || _layoutJumpPending) {
+      return;
+    }
+
+    // Relayout happens during the child's build. Ignore position changes
+    // reported before the same page has been reached in the new geometry.
+    _layoutJumpPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted || !_controller.isReady || _controller.pageCount == 0) {
+          return;
+        }
+        final zoom = _layoutMode == PageLayoutMode.single
+            ? _controller.coverScale
+            : math.min(
+                _controller.alternativeFitScale ?? _controller.coverScale,
+                _controller.coverScale,
+              );
+        await _controller.setZoom(
+          _controller.centerPosition,
+          zoom,
+          duration: Duration.zero,
+        );
+        if (mounted && _controller.isReady && _controller.pageCount > 0) {
+          await _controller.goToPage(pageNumber: page, duration: Duration.zero);
+        }
+      } finally {
+        _layoutJumpPending = false;
+        _queuePosition();
+      }
+    });
+  }
+
   void _queuePosition() {
-    if (!mounted || _restoring || _positionQueued) return;
+    if (!mounted || _restoring || _layoutJumpPending || _positionQueued) {
+      return;
+    }
     _positionQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _positionQueued = false;
-      if (!mounted || _restoring || !_controller.isReady) return;
+      if (!mounted ||
+          _restoring ||
+          _layoutJumpPending ||
+          !_controller.isReady) {
+        return;
+      }
       final page = _controller.pageNumber;
       final zoom = _controller.currentZoom;
       if (page == null || !zoom.isFinite || zoom <= 0) return;
@@ -913,21 +1040,25 @@ class _DocumentViewState extends State<_DocumentView> {
         if (localPath == null) {
           return const Center(child: CircularProgressIndicator());
         }
-        return ValueListenableBuilder(
+        return ValueListenableBuilder<DisplaySettings>(
           valueListenable: widget.display,
-          child: PdfViewer(
-            PdfDocumentRefFile(
-              localPath,
-              key: PdfDocumentRefKey(localPath, [widget.revision]),
-            ),
-            controller: _controller,
-            initialPageNumber: _initialPage,
-            params: _params,
-          ),
-          builder: (context, display, child) => ColorFiltered(
-            colorFilter: display.invertPages ? _invertedPages : _originalPages,
-            child: child,
-          ),
+          builder: (context, display, _) {
+            _updateLayout(display.pageLayout);
+            return ColorFiltered(
+              colorFilter: display.invertPages
+                  ? _invertedPages
+                  : _originalPages,
+              child: PdfViewer(
+                PdfDocumentRefFile(
+                  localPath,
+                  key: PdfDocumentRefKey(localPath, [widget.revision]),
+                ),
+                controller: _controller,
+                initialPageNumber: _initialPage,
+                params: _params,
+              ),
+            );
+          },
         );
       },
     );

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
 class _Reader extends ChangeNotifier implements ReaderActions {
@@ -53,6 +54,40 @@ void main() {
     MaterialApp(
       home: Scaffold(body: ReaderToolbar(reader: reader)),
     ),
+  );
+
+  testWidgets(
+    'overflow menu shows the active page layout and selects another',
+    (tester) async {
+      PageLayoutMode? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReaderToolbar(
+              reader: reader,
+              pageLayout: PageLayoutMode.spread,
+              onPageLayoutChanged: (mode) {
+                selected = mode;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('リーダーメニュー'));
+      await tester.pumpAndSettle();
+      expect(find.text('表示: 1ページ'), findsOneWidget);
+      final spread = find.ancestor(
+        of: find.text('表示: 見開き'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CheckedPopupMenuItem && widget.checked,
+        ),
+      );
+      expect(spread, findsOneWidget);
+      await tester.tap(find.text('表示: 見開き（表紙単独）'));
+      await tester.pumpAndSettle();
+      expect(selected, PageLayoutMode.spreadCover);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   testWidgets('page jump validates input and updates the indicator', (

@@ -5,20 +5,28 @@ import 'home_layout.dart';
 
 enum AppTheme { system, light, dark }
 
+enum PageLayoutMode { single, spread, spreadCover }
+
 class DisplaySettings {
   const DisplaySettings({
     this.theme = AppTheme.system,
     this.invertPages = false,
+    this.pageLayout = PageLayoutMode.single,
   });
 
   final AppTheme theme;
   final bool invertPages;
+  final PageLayoutMode pageLayout;
 
-  DisplaySettings copyWith({AppTheme? theme, bool? invertPages}) =>
-      DisplaySettings(
-        theme: theme ?? this.theme,
-        invertPages: invertPages ?? this.invertPages,
-      );
+  DisplaySettings copyWith({
+    AppTheme? theme,
+    bool? invertPages,
+    PageLayoutMode? pageLayout,
+  }) => DisplaySettings(
+    theme: theme ?? this.theme,
+    invertPages: invertPages ?? this.invertPages,
+    pageLayout: pageLayout ?? this.pageLayout,
+  );
 }
 
 abstract interface class SettingsStore {
@@ -55,7 +63,9 @@ class JsonSettingsStore implements SettingsStore {
   @override
   Future<DisplaySettings> loadDisplaySettings() async {
     final display = _displayFile;
-    if (!await display.exists()) return const DisplaySettings();
+    if (!await display.exists()) {
+      return const DisplaySettings();
+    }
     try {
       final data = jsonDecode(await display.readAsString());
       if (data is Map) {
@@ -65,6 +75,10 @@ class JsonSettingsStore implements SettingsStore {
             orElse: () => AppTheme.system,
           ),
           invertPages: data['invertPages'] == true,
+          pageLayout: PageLayoutMode.values.firstWhere(
+            (mode) => mode.name == data['pageLayout'],
+            orElse: () => PageLayoutMode.single,
+          ),
         );
       }
     } on FormatException {
@@ -74,14 +88,18 @@ class JsonSettingsStore implements SettingsStore {
   }
 
   @override
-  Future<void> saveDisplaySettings(DisplaySettings settings) => _write(
-    _displayFile,
-    {'theme': settings.theme.name, 'invertPages': settings.invertPages},
-  );
+  Future<void> saveDisplaySettings(DisplaySettings settings) =>
+      _write(_displayFile, {
+        'theme': settings.theme.name,
+        'invertPages': settings.invertPages,
+        'pageLayout': settings.pageLayout.name,
+      });
 
   @override
   Future<HomeLayout> loadHomeLayout() async {
-    if (!await file.exists()) return HomeLayout.defaults;
+    if (!await file.exists()) {
+      return HomeLayout.defaults;
+    }
     try {
       final data = jsonDecode(await file.readAsString());
       return data is List ? HomeLayout.fromJson(data) : HomeLayout.defaults;

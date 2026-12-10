@@ -6,9 +6,23 @@ import 'package:material_ui/material_ui.dart';
 import '../bookmarks/bookmark_dialog.dart';
 import '../bookmarks/bookmark_repository.dart';
 import '../bookmarks/bookmarks_page.dart';
+import '../home/settings_store.dart';
 import '../print/pdf_printer.dart';
+import 'page_layout.dart';
 
-enum _ReaderMenuAction { print, addBookmark, bookmarks, annotations }
+enum _ReaderMenuAction {
+  print,
+  addBookmark,
+  bookmarks,
+  annotations,
+  single(PageLayoutMode.single),
+  spread(PageLayoutMode.spread),
+  spreadCover(PageLayoutMode.spreadCover);
+
+  const _ReaderMenuAction([this.pageLayout]);
+
+  final PageLayoutMode? pageLayout;
+}
 
 /// Viewer actions expose only data and callbacks to the toolbar.
 abstract interface class ReaderActions implements Listenable {
@@ -37,12 +51,16 @@ class ReaderToolbar extends StatefulWidget {
     required this.reader,
     this.bookmarks,
     this.onAnnotations,
+    this.pageLayout = PageLayoutMode.single,
+    this.onPageLayoutChanged,
     this.printDocument,
     this.printService = const PdfPrintService(),
   });
 
   final ReaderActions reader;
   final VoidCallback? onAnnotations;
+  final PageLayoutMode pageLayout;
+  final ValueChanged<PageLayoutMode>? onPageLayoutChanged;
   final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
@@ -328,7 +346,8 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       ],
                       if (widget.printDocument != null ||
                           bookmarksInMenu ||
-                          widget.onAnnotations != null)
+                          widget.onAnnotations != null ||
+                          widget.onPageLayoutChanged != null)
                         PopupMenuButton<_ReaderMenuAction>(
                           enabled: !_printing,
                           tooltip: 'リーダーメニュー',
@@ -342,9 +361,23 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                                 unawaited(_showBookmarks());
                               case _ReaderMenuAction.annotations:
                                 widget.onAnnotations?.call();
+                              case _ReaderMenuAction.single:
+                              case _ReaderMenuAction.spread:
+                              case _ReaderMenuAction.spreadCover:
+                                widget.onPageLayoutChanged?.call(
+                                  action.pageLayout!,
+                                );
                             }
                           },
                           itemBuilder: (_) => [
+                            if (widget.onPageLayoutChanged != null)
+                              for (final action in _ReaderMenuAction.values)
+                                if (action.pageLayout case final mode?)
+                                  CheckedPopupMenuItem(
+                                    value: action,
+                                    checked: mode == widget.pageLayout,
+                                    child: Text('表示: ${pageLayoutLabel(mode)}'),
+                                  ),
                             if (widget.onAnnotations != null)
                               const PopupMenuItem(
                                 value: _ReaderMenuAction.annotations,
