@@ -49,8 +49,9 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **A4 注釈 API**（PR #17）: `AnnotationSession`（FRB）。平坦な `AnnotationDto` + `AnnotationSubtype`（freezed 不要）。エラーは `code: message`
 - [x] iOS 統合テストの検索欄オープン後は settle せず欄の出現を待つ（PR #18）
 - [x] **A5 注釈 UI 最小版**（PR #20、M3 着手）: 付箋・手書き（赤/青/黒）・一覧/削除。保存はページ整理と同じ前処理・保存前検証・書き戻し。署名付き PDF は開かない。回転ページは追加不可。RD-17
-- [x] **A6 FreeText フォント**: ADR-0009 に沿って Noto Sans JP のサブセットを外観に埋め込み、字幅による折り返しと ToUnicode を追加
-- [x] **A6 / PR #24 CI 修正**: FreeText のフォント解析を subsetter と同じ skrifa 0.42.1 に統一し、テストの固定長チャンクを MSRV 1.89 対応の API に変更。依存・ライセンス一覧を更新。
+- [x] **A6 FreeText フォント**（PR #24）: ADR-0009 に沿って Noto Sans JP のサブセットを外観に埋め込み、字幅による折り返しと ToUnicode を追加
+- [x] A6 の CI 修正（PR #24 内）: FreeText のフォント解析を subsetter と同じ skrifa 0.42.1 に統一し、テストの固定長チャンクを MSRV 1.89 対応の API に変更。依存・ライセンス一覧を更新。
+- [x] **C9 注釈 UI にテキストとハイライト**（PR #25）: ドラッグ枠の FreeText（サイズ・色）、文字選択から行ごとのハイライト。文字のないページはハイライト無効
 - [x] **C8 見開き表示**（PR #21）: 1ページ / 見開き / 見開き（表紙単独）。全タブ共通設定、切り替え後に現在ページへ戻す。左綴じのみ
 
 ## 未検証（完了扱いにしない）
@@ -64,8 +65,8 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. UI に FreeText とハイライト（テキスト選択から）を追加し、RD-18 を確認する
-2. 注釈の配置を CropBox/MediaBox の原点ずれに対応、回転ページ対応
+1. 注釈の配置を CropBox/MediaBox の原点ずれに対応、回転ページ対応（C10）
+2. RD-17/RD-18 を実機で確認（注釈の外部ビューア表示）
 3. 右綴じ見開き（縦書き文書向け）
 4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
 5. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
@@ -82,4 +83,4 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - BrowserStack: Firebase で検証できない項目。App Automate は無料 100 分、App Live は 1 端末 2 分
 
 ## 最新コミット
-- develop: PR #21 統合後（2026-12-10）。main: `0ddb975`（M1）
+- develop: PR #25 統合後（2026-12-10）。main: `0ddb975`（M1）
