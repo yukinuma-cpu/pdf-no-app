@@ -33,4 +33,27 @@ void main() {
     );
     expect(localFromPdfPoint(point, page, display), const Offset(80, 120));
   });
+
+  test('normalizes a reverse text-box drag and maps it to the display', () {
+    final rect = pdfRectBetween(
+      const PointDto(x: 180, y: 80),
+      const PointDto(x: 20, y: 160),
+    );
+    expect(rect, const RectDto(x1: 20, y1: 80, x2: 180, y2: 160));
+    expect(
+      localFromPdfRect(rect, page, display),
+      const Rect.fromLTRB(40, 280, 360, 440),
+    );
+  });
+
+  test('fits the default text box within the page', () {
+    expect(
+      defaultFreeTextRect(const PointDto(x: 185, y: 10), page),
+      const RectDto(x1: 40, y1: 0, x2: 200, y2: 48),
+    );
+    expect(
+      defaultFreeTextRect(const PointDto(x: 20, y: 20), const Size(80, 30)),
+      const RectDto(x1: 0, y1: 0, x2: 80, y2: 30),
+    );
+  });
 }
