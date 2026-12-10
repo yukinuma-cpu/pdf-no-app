@@ -15,6 +15,10 @@ abstract class AnnotationSession implements RustOpaqueInterface {
   /// Add an annotation and return its assigned `/NM` identifier.
   Future<String> add({required AnnotationDto annotation});
 
+  Future<bool> canRedo();
+
+  Future<bool> canUndo();
+
   /// Delete an annotation on a zero-based page by its `/NM` identifier.
   Future<void> delete({required int page, required String id});
 
@@ -33,8 +37,14 @@ abstract class AnnotationSession implements RustOpaqueInterface {
   /// Read the visible box and clockwise rotation of a zero-based page.
   Future<PageGeometryDto> pageGeometry({required int page});
 
+  /// Redo the most recently undone edit.
+  Future<bool> redo();
+
   /// Atomically save the document to `path` with post-save validation.
   Future<void> save({required String path});
+
+  /// Undo the most recent edit.
+  Future<bool> undo();
 
   /// Update an existing annotation on its page (matched by `id`).
   Future<void> update({required AnnotationDto annotation});

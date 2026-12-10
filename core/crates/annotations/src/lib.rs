@@ -11,6 +11,7 @@
 mod appearance;
 mod embedded_font;
 pub mod encoding;
+mod history;
 mod model;
 mod read;
 mod write;
@@ -25,6 +26,7 @@ use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use history::{normalize_max_id, Edit, History};
 use lopdf::{Document, LoadOptions};
 use pdfapp_core::recovery;
 use sha2::{Digest as _, Sha256};
@@ -55,6 +57,7 @@ pub struct AnnotationDocument {
     source_sha256: Option<[u8; 32]>,
     source_path: Option<PathBuf>,
     text_font: Option<Arc<[u8]>>,
+    history: History,
 }
 
 impl AnnotationDocument {
@@ -86,36 +89,27 @@ impl AnnotationDocument {
                 lopdf::Error::Decryption(_) => AnnotationError::Encrypted,
                 other => AnnotationError::InvalidPdf(other.to_string()),
             })?;
-        let doc = Self {
-            document,
-            workspace: recovery::default_workspace(),
-            source_sha256: Some(sha256_bytes(bytes)),
-            source_path: None,
-            text_font: None,
-        };
+        let mut doc = Self::from_document(document);
+        doc.source_sha256 = Some(sha256_bytes(bytes));
         doc.ensure_writable()?;
         Ok(doc)
     }
 
     /// Wrap an already-loaded `lopdf::Document` directly.
     pub fn from_document(document: Document) -> Self {
-        Self {
-            document,
-            workspace: recovery::default_workspace(),
-            source_sha256: None,
-            source_path: None,
-            text_font: None,
-        }
+        Self::from_document_in(document, &recovery::default_workspace())
     }
 
     /// Wrap an already-loaded `lopdf::Document` with an explicit journal workspace.
-    pub fn from_document_in(document: Document, workspace: &Path) -> Self {
+    pub fn from_document_in(mut document: Document, workspace: &Path) -> Self {
+        normalize_max_id(&mut document);
         Self {
             document,
             workspace: workspace.to_path_buf(),
             source_sha256: None,
             source_path: None,
             text_font: None,
+            history: History::default(),
         }
     }
 
@@ -142,7 +136,9 @@ impl AnnotationDocument {
         &self.document
     }
 
+    /// Access the raw PDF for edits outside annotation history, clearing both stacks.
     pub fn document_mut(&mut self) -> &mut Document {
+        self.history = History::default();
         &mut self.document
     }
 
@@ -181,7 +177,12 @@ impl AnnotationDocument {
     /// Returns the assigned `/NM` identifier.
     pub fn add(&mut self, annotation: &Annotation) -> Result<String, AnnotationError> {
         self.ensure_writable()?;
-        write::add_annotation_impl(&mut self.document, annotation, self.text_font.as_deref())
+        let font = self.text_font.as_deref();
+        let (id, change) = Edit::run(&mut self.document, |doc, edit| {
+            write::add_annotation_impl(doc, edit, annotation, font)
+        })?;
+        self.history.record(change);
+        Ok(id)
     }
 
     /// Update an existing annotation identified by `annotation.id` (`/NM`) and
@@ -189,13 +190,7 @@ impl AnnotationDocument {
     ///
     /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
     pub fn update(&mut self, annotation: &Annotation) -> Result<(), AnnotationError> {
-        self.ensure_writable()?;
-        write::update_annotation_impl(
-            &mut self.document,
-            None,
-            annotation,
-            self.text_font.as_deref(),
-        )
+        self.update_from(None, annotation)
     }
 
     /// Update an existing annotation located on `source_page` identified by
@@ -205,13 +200,21 @@ impl AnnotationDocument {
         source_page: usize,
         annotation: &Annotation,
     ) -> Result<(), AnnotationError> {
+        self.update_from(Some(source_page), annotation)
+    }
+
+    fn update_from(
+        &mut self,
+        source_page: Option<usize>,
+        annotation: &Annotation,
+    ) -> Result<(), AnnotationError> {
         self.ensure_writable()?;
-        write::update_annotation_impl(
-            &mut self.document,
-            Some(source_page),
-            annotation,
-            self.text_font.as_deref(),
-        )
+        let font = self.text_font.as_deref();
+        let ((), change) = Edit::run(&mut self.document, |doc, edit| {
+            write::update_annotation_impl(doc, edit, source_page, annotation, font)
+        })?;
+        self.history.record(change);
+        Ok(())
     }
 
     /// Delete an annotation identified by `/NM`, removing it from `/Annots` and
@@ -219,14 +222,41 @@ impl AnnotationDocument {
     ///
     /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
     pub fn delete(&mut self, id: &str) -> Result<(), AnnotationError> {
-        self.ensure_writable()?;
-        delete_annotation(&mut self.document, id)
+        self.delete_from(None, id)
     }
 
     /// Delete an annotation on a specific zero-based `page` identified by `/NM`.
     pub fn delete_on_page(&mut self, page: usize, id: &str) -> Result<(), AnnotationError> {
+        self.delete_from(Some(page), id)
+    }
+
+    fn delete_from(&mut self, page: Option<usize>, id: &str) -> Result<(), AnnotationError> {
         self.ensure_writable()?;
-        delete_annotation_on_page(&mut self.document, page, id)
+        let ((), change) = Edit::run(&mut self.document, |doc, edit| {
+            write::delete_annotation_impl(doc, edit, page, id)
+        })?;
+        self.history.record(change);
+        Ok(())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Reverse the most recent edit, returning false if the history is empty.
+    pub fn undo(&mut self) -> Result<bool, AnnotationError> {
+        self.ensure_writable()?;
+        Ok(self.history.undo(&mut self.document))
+    }
+
+    /// Reapply the most recently undone edit, returning false if none remain.
+    pub fn redo(&mut self) -> Result<bool, AnnotationError> {
+        self.ensure_writable()?;
+        Ok(self.history.redo(&mut self.document))
     }
 
     /// Save atomically through `pdfapp_core::recovery::save` and verify the

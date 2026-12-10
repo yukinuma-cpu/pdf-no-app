@@ -239,16 +239,25 @@ void main() {
     }
     await screenshot('viewer');
 
+    // Track the active text input client and keep the native IME from racing
+    // the editing state injected by enterText on the device.
+    tester.testTextInput.register();
+    addTearDown(tester.testTextInput.unregister);
     await tap(tester, find.byTooltip('テキスト検索'));
     // 検索欄にフォーカスがある間、iOS ではキーボード表示に伴うフレームが続き
     // settle() が終わらないことがある（決定的カーソルでも再発）。欄の出現だけを待つ。
-    await waitFor(tester, find.byType(TextField).hitTestable());
+    final searchField = find.byType(TextField).hitTestable();
+    await waitFor(tester, searchField);
     await bounded(
-      tester.enterText(find.byType(TextField), 'page 2'),
+      tester.enterText(searchField, 'page 2'),
       'enter search query',
     );
-    await waitFor(tester, find.text('2 / 3'));
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      'page 2',
+    );
     await waitFor(tester, find.text('1 / 1 件'));
+    await waitFor(tester, find.text('2 / 3'));
     await screenshot('viewer-search');
     await tap(tester, find.byTooltip('検索を閉じる'));
     await settle(tester);

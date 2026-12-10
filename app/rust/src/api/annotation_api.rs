@@ -94,6 +94,24 @@ impl AnnotationSession {
         self.with_doc(|doc| doc.delete_on_page(page as usize, &id))
     }
 
+    /// Undo the most recent edit.
+    pub fn undo(&self) -> Result<bool, String> {
+        self.with_doc(AnnotationDocument::undo)
+    }
+
+    /// Redo the most recently undone edit.
+    pub fn redo(&self) -> Result<bool, String> {
+        self.with_doc(AnnotationDocument::redo)
+    }
+
+    pub fn can_undo(&self) -> Result<bool, String> {
+        self.with_doc(|doc| Ok(doc.can_undo()))
+    }
+
+    pub fn can_redo(&self) -> Result<bool, String> {
+        self.with_doc(|doc| Ok(doc.can_redo()))
+    }
+
     /// Atomically save the document to `path` with post-save validation.
     pub fn save(&self, path: String) -> Result<(), String> {
         self.with_doc(|doc| doc.save(Path::new(&path)))
@@ -477,6 +495,27 @@ mod tests {
                 },
             })
         }
+    }
+
+    #[test]
+    fn annotation_session_undo_redo() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let pdf_path = dir.path().join("history.pdf");
+        create_one_page_pdf(&pdf_path)?;
+        let session =
+            AnnotationSession::open(pdf_path.to_str().ok_or("non-UTF8 temp path")?.to_owned())?;
+        assert!(!session.can_undo()?);
+        assert!(!session.redo()?);
+
+        let id = session.add(sample_highlight(String::new(), None))?;
+        assert!(session.can_undo()?);
+        assert!(session.undo()?);
+        assert!(session.list_page(0)?.is_empty());
+        assert!(session.can_redo()?);
+        assert!(session.redo()?);
+        assert_eq!(session.list_page(0)?[0].id, id);
+        assert!(!session.can_redo()?);
+        Ok(())
     }
 
     #[test]

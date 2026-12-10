@@ -9,6 +9,7 @@ use crate::encoding::{
     encode_pdf_text_string, format_default_appearance, format_default_style, needs_cid_font,
     ASCII_FONT_NAME, JAPANESE_FONT_NAME,
 };
+use crate::history::Edit;
 use crate::model::{Annotation, AnnotationError, AnnotationKind, RgbColor};
 use crate::read::{collect_pages, dict_get_deref, read_text_string, safe_deref};
 
@@ -124,11 +125,15 @@ pub fn add_annotation(
     document: &mut Document,
     annotation: &Annotation,
 ) -> Result<String, AnnotationError> {
-    add_annotation_impl(document, annotation, None)
+    Edit::run(document, |doc, edit| {
+        add_annotation_impl(doc, edit, annotation, None)
+    })
+    .map(|(id, _)| id)
 }
 
 pub(crate) fn add_annotation_impl(
     document: &mut Document,
+    edit: &mut Edit,
     annotation: &Annotation,
     text_font: Option<&[u8]>,
 ) -> Result<String, AnnotationError> {
@@ -159,7 +164,7 @@ pub(crate) fn add_annotation_impl(
     let annot_dict = build_annotation_dict(&resolved, page_id, ap_id, None);
     let annot_id = add_object(document, Object::Dictionary(annot_dict))?;
 
-    append_annot_to_page(document, page_id, annot_id)?;
+    append_annot_to_page(document, edit, page_id, annot_id)?;
     Ok(id)
 }
 
@@ -171,7 +176,10 @@ pub fn update_annotation(
     document: &mut Document,
     annotation: &Annotation,
 ) -> Result<(), AnnotationError> {
-    update_annotation_impl(document, None, annotation, None)
+    Edit::run(document, |doc, edit| {
+        update_annotation_impl(doc, edit, None, annotation, None)
+    })
+    .map(|((), _)| ())
 }
 
 /// Update an existing annotation located on `source_page` identified by
@@ -181,11 +189,15 @@ pub fn update_annotation_on_page(
     source_page: usize,
     annotation: &Annotation,
 ) -> Result<(), AnnotationError> {
-    update_annotation_impl(document, Some(source_page), annotation, None)
+    Edit::run(document, |doc, edit| {
+        update_annotation_impl(doc, edit, Some(source_page), annotation, None)
+    })
+    .map(|((), _)| ())
 }
 
 pub(crate) fn update_annotation_impl(
     document: &mut Document,
+    edit: &mut Edit,
     source_page: Option<usize>,
     annotation: &Annotation,
     text_font: Option<&[u8]>,
@@ -224,6 +236,7 @@ pub(crate) fn update_annotation_impl(
         let _ = validate_page_annots_for_write(document, new_page_id)?;
     }
 
+    edit.before_pruning_edit(document);
     let mut resolved = annotation.clone();
     resolved.rect = effective_annotation_rect(&resolved)?;
 
@@ -232,14 +245,15 @@ pub(crate) fn update_annotation_impl(
 
     match located.annot_id {
         Some(annot_id) => {
+            edit.remember(document, annot_id);
             document
                 .objects
                 .insert(annot_id, Object::Dictionary(updated_dict));
             if located.page_id != new_page_id {
                 let mut to_remove = HashSet::new();
                 to_remove.insert(annot_id);
-                remove_ids_from_page_annots(document, located.page_id, &to_remove)?;
-                append_annot_to_page(document, new_page_id, annot_id)?;
+                remove_ids_from_page_annots(document, edit, located.page_id, &to_remove)?;
+                append_annot_to_page(document, edit, new_page_id, annot_id)?;
             }
         }
         None => {
@@ -247,18 +261,19 @@ pub(crate) fn update_annotation_impl(
             if located.page_id == new_page_id {
                 replace_inline_annot_slot(
                     document,
+                    edit,
                     located.page_id,
                     located.slot_index,
                     new_annot_id,
                 )?;
             } else {
-                remove_inline_annot_slot(document, located.page_id, located.slot_index)?;
-                append_annot_to_page(document, new_page_id, new_annot_id)?;
+                remove_inline_annot_slot(document, edit, located.page_id, located.slot_index)?;
+                append_annot_to_page(document, edit, new_page_id, new_annot_id)?;
             }
         }
     }
 
-    document.prune_objects();
+    edit.prune(document);
     Ok(())
 }
 
@@ -267,7 +282,10 @@ pub(crate) fn update_annotation_impl(
 ///
 /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
 pub fn delete_annotation(document: &mut Document, id: &str) -> Result<(), AnnotationError> {
-    delete_annotation_impl(document, None, id)
+    Edit::run(document, |doc, edit| {
+        delete_annotation_impl(doc, edit, None, id)
+    })
+    .map(|((), _)| ())
 }
 
 /// Delete an annotation on a specific zero-based `page` identified by `/NM`.
@@ -276,11 +294,15 @@ pub fn delete_annotation_on_page(
     page: usize,
     id: &str,
 ) -> Result<(), AnnotationError> {
-    delete_annotation_impl(document, Some(page), id)
+    Edit::run(document, |doc, edit| {
+        delete_annotation_impl(doc, edit, Some(page), id)
+    })
+    .map(|((), _)| ())
 }
 
-fn delete_annotation_impl(
+pub(crate) fn delete_annotation_impl(
     document: &mut Document,
+    edit: &mut Edit,
     page: Option<usize>,
     id: &str,
 ) -> Result<(), AnnotationError> {
@@ -305,16 +327,17 @@ fn delete_annotation_impl(
     ensure_editable_existing_dict(document, &existing_dict)?;
     let _ = validate_page_annots_for_write(document, located.page_id)?;
 
+    edit.before_pruning_edit(document);
     let Some(target_id) = located.annot_id else {
-        remove_inline_annot_slot(document, located.page_id, located.slot_index)?;
-        document.prune_objects();
+        remove_inline_annot_slot(document, edit, located.page_id, located.slot_index)?;
+        edit.prune(document);
         return Ok(());
     };
 
     // Remove from the located page's /Annots first (copy-on-write).
     let mut target_only = HashSet::new();
     target_only.insert(target_id);
-    remove_ids_from_page_annots(document, located.page_id, &target_only)?;
+    remove_ids_from_page_annots(document, edit, located.page_id, &target_only)?;
 
     // If the same indirect annotation object is still referenced on another page
     // (e.g. via a shared /Annots array), keep the object alive and only detach it
@@ -335,7 +358,7 @@ fn delete_annotation_impl(
             .any(|entry| entry_resolves_to_any(document, entry, &target_only))
     });
     if still_referenced_elsewhere {
-        document.prune_objects();
+        edit.prune(document);
         return Ok(());
     }
 
@@ -395,7 +418,7 @@ fn delete_annotation_impl(
     // Remove deleted IDs from every page's /Annots array (copy-on-write on each page).
     for &page_id in &pages {
         if validate_page_annots_for_write(document, page_id).is_ok() {
-            let _ = remove_ids_from_page_annots(document, page_id, &removed);
+            let _ = remove_ids_from_page_annots(document, edit, page_id, &removed);
         }
     }
 
@@ -437,6 +460,7 @@ fn delete_annotation_impl(
     }
 
     for (oid, keys) in dict_keys_to_remove {
+        edit.remember(document, oid);
         if let Some(obj) = document.objects.get_mut(&oid) {
             let dict = match obj {
                 Object::Dictionary(d) => Some(d),
@@ -452,10 +476,10 @@ fn delete_annotation_impl(
     }
 
     for rid in &removed {
-        document.objects.remove(rid);
+        edit.remove(document, *rid);
     }
 
-    document.prune_objects();
+    edit.prune(document);
     Ok(())
 }
 
@@ -794,11 +818,13 @@ fn validate_page_annots_for_write(
 
 fn append_annot_to_page(
     document: &mut Document,
+    edit: &mut Edit,
     page_id: ObjectId,
     annot_id: ObjectId,
 ) -> Result<(), AnnotationError> {
     let mut items = validate_page_annots_for_write(document, page_id)?.unwrap_or_default();
     items.push(Object::Reference(annot_id));
+    edit.remember(document, page_id);
     let page_dict = document
         .get_dictionary_mut(page_id)
         .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
@@ -808,6 +834,7 @@ fn append_annot_to_page(
 
 fn remove_ids_from_page_annots(
     document: &mut Document,
+    edit: &mut Edit,
     page_id: ObjectId,
     removed: &HashSet<ObjectId>,
 ) -> Result<(), AnnotationError> {
@@ -819,6 +846,7 @@ fn remove_ids_from_page_annots(
     if items.len() == orig_len {
         return Ok(());
     }
+    edit.remember(document, page_id);
     let page_dict = document
         .get_dictionary_mut(page_id)
         .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
@@ -844,6 +872,7 @@ fn get_inline_annot_dict(
 
 fn replace_inline_annot_slot(
     document: &mut Document,
+    edit: &mut Edit,
     page_id: ObjectId,
     slot_index: usize,
     new_id: ObjectId,
@@ -854,6 +883,7 @@ fn replace_inline_annot_slot(
     if let Some(slot) = items.get_mut(slot_index) {
         *slot = Object::Reference(new_id);
     }
+    edit.remember(document, page_id);
     let page_dict = document
         .get_dictionary_mut(page_id)
         .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
@@ -863,6 +893,7 @@ fn replace_inline_annot_slot(
 
 fn remove_inline_annot_slot(
     document: &mut Document,
+    edit: &mut Edit,
     page_id: ObjectId,
     slot_index: usize,
 ) -> Result<(), AnnotationError> {
@@ -872,6 +903,7 @@ fn remove_inline_annot_slot(
     if slot_index < items.len() {
         items.remove(slot_index);
     }
+    edit.remember(document, page_id);
     let page_dict = document
         .get_dictionary_mut(page_id)
         .map_err(|err| AnnotationError::InvalidPdf(err.to_string()))?;
