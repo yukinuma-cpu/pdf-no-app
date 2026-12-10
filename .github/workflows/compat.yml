@@ -1,0 +1,47 @@
+name: annotation-compat
+
+on:
+  pull_request:
+    paths:
+      - core/crates/annotations/**
+      - app/rust/assets/fonts/**
+      - tool/compat/**
+      - .github/workflows/compat.yml
+  push:
+    branches: [main, develop]
+    paths:
+      - core/crates/annotations/**
+      - app/rust/assets/fonts/**
+      - tool/compat/**
+      - .github/workflows/compat.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install viewers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils mupdf-tools
+          npm ci --prefix tool/compat --omit=optional --ignore-scripts
+      - name: Generate fixtures
+        run: cargo run --locked --manifest-path core/Cargo.toml -p annotations --example compat_samples -- "$RUNNER_TEMP/pdf-compat"
+      - name: Verify annotations
+        run: python3 tool/compat/check.py "$RUNNER_TEMP/pdf-compat" --report "$GITHUB_STEP_SUMMARY"

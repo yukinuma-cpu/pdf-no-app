@@ -21,6 +21,26 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 - 秘密鍵・API キー・署名証明書・個人情報・実利用者の PDF をコミットしない。テスト用 PDF はコードで生成する。
 - 実機でしか確認できない項目は `docs/REAL_DEVICE_CHECKLIST.md` に追記し、シミュレータ成功を実機確認済みと扱わない。
 
+## 並行開発のルール（ADR-0010、2026-12-11）
+
+- 1 タスク = 1 worktree（`../wt-<id>`）= 1 ブランチ。変更範囲（ファイル）が重ならないタスクだけを同時に動かす。
+- Codex は複数を並行してよい。Antigravity は 1 本ずつ（同時に動かすと出力が混ざる）。
+- PR を出したら CI の完了を待たずに、次の独立タスクを割り当てる。待ち時間はレビュー・設計・テスト追加・実機確認の準備に使う。
+- CI は PR の最新コミットの結果だけで判断する。必要なチェックがすべて成功するまで統合しない。基盤起因（ネットワーク・シミュレータ）の失敗は再実行、コード起因は修正。
+- `app/rust/src/api/**` を変える場合は、FRB 生成コミットが入ってから PR を作る。
+
+### タスクの依存関係と変更範囲（並行の判断に使う）
+
+| ID | 内容 | 主な変更範囲 | 依存 |
+|---|---|---|---|
+| C10 | 注釈座標の CropBox・回転対応（#27） | app/lib/annotations/、core/crates/annotations/、app/rust/src/api/ | なし |
+| C11 | 右綴じ見開き（#29） | app/lib/ui/、app/lib/home/settings_store.dart | なし |
+| CI | CI 改善（ADR-0010） | .github/workflows/ | なし |
+| C12 | PDF の /ViewerPreferences /Direction から綴じ方向を自動判定 | app/lib/ui/、app/rust/src/api/ | C11 |
+| C13 | 注釈画面の拡大・スクロール（細かい位置合わせ） | app/lib/annotations/ | C10 |
+| R1a | PDFium ライセンス照合（Android/iOS アーカイブ） | third_party/、docs/ | なし |
+| T1 | Firebase Test Lab での統合テスト実行 | .github/workflows/firebase-test-lab.yml、docs/ | CI（同じディレクトリ） |
+
 ## 進行中のタスク
 
 なし（2026-12-10 時点で C1・C3・C4・C5・C6・A1・A2・A3 は統合済み）。

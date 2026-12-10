@@ -17,11 +17,14 @@ enum _ReaderMenuAction {
   annotations,
   single(PageLayoutMode.single),
   spread(PageLayoutMode.spread),
-  spreadCover(PageLayoutMode.spreadCover);
+  spreadCover(PageLayoutMode.spreadCover),
+  leftToRight(null, BindingDirection.leftToRight),
+  rightToLeft(null, BindingDirection.rightToLeft);
 
-  const _ReaderMenuAction([this.pageLayout]);
+  const _ReaderMenuAction([this.pageLayout, this.bindingDirection]);
 
   final PageLayoutMode? pageLayout;
+  final BindingDirection? bindingDirection;
 }
 
 /// Viewer actions expose only data and callbacks to the toolbar.
@@ -53,6 +56,8 @@ class ReaderToolbar extends StatefulWidget {
     this.onAnnotations,
     this.pageLayout = PageLayoutMode.single,
     this.onPageLayoutChanged,
+    this.bindingDirection = BindingDirection.leftToRight,
+    this.onBindingDirectionChanged,
     this.printDocument,
     this.printService = const PdfPrintService(),
   });
@@ -61,6 +66,8 @@ class ReaderToolbar extends StatefulWidget {
   final VoidCallback? onAnnotations;
   final PageLayoutMode pageLayout;
   final ValueChanged<PageLayoutMode>? onPageLayoutChanged;
+  final BindingDirection bindingDirection;
+  final ValueChanged<BindingDirection>? onBindingDirectionChanged;
   final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
@@ -347,7 +354,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       if (widget.printDocument != null ||
                           bookmarksInMenu ||
                           widget.onAnnotations != null ||
-                          widget.onPageLayoutChanged != null)
+                          widget.onPageLayoutChanged != null ||
+                          (widget.onBindingDirectionChanged != null &&
+                              widget.pageLayout != PageLayoutMode.single))
                         PopupMenuButton<_ReaderMenuAction>(
                           enabled: !_printing,
                           tooltip: 'リーダーメニュー',
@@ -367,6 +376,11 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                                 widget.onPageLayoutChanged?.call(
                                   action.pageLayout!,
                                 );
+                              case _ReaderMenuAction.leftToRight:
+                              case _ReaderMenuAction.rightToLeft:
+                                widget.onBindingDirectionChanged?.call(
+                                  action.bindingDirection!,
+                                );
                             }
                           },
                           itemBuilder: (_) => [
@@ -377,6 +391,19 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                                     value: action,
                                     checked: mode == widget.pageLayout,
                                     child: Text('表示: ${pageLayoutLabel(mode)}'),
+                                  ),
+                            if (widget.onBindingDirectionChanged != null &&
+                                widget.pageLayout != PageLayoutMode.single)
+                              for (final action in _ReaderMenuAction.values)
+                                if (action.bindingDirection
+                                    case final direction?)
+                                  CheckedPopupMenuItem(
+                                    value: action,
+                                    checked:
+                                        direction == widget.bindingDirection,
+                                    child: Text(
+                                      '綴じ方向: ${bindingDirectionLabel(direction)}',
+                                    ),
                                   ),
                             if (widget.onAnnotations != null)
                               const PopupMenuItem(
