@@ -1,17 +1,20 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'page_edit_files.dart';
 import 'page_history.dart';
 
 Future<bool> confirmPageAction(
   BuildContext context,
   String message,
-  String action,
-) async =>
+  String action, {
+  String? detail,
+}) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(message),
+        content: detail == null ? null : Text(detail),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -79,9 +82,13 @@ class _PageOrganizerState extends State<PageOrganizer> {
   bool _busy = false;
 
   Future<void> _run(Future<void> Function() action) async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+    });
     try {
       await action();
+    } on SavedPdfValidationException {
+      _error('保存用の PDF を確認できなかったため保存を中止しました。');
     } on PlatformException catch (error) {
       switch (error.code) {
         case 'cancelled':
@@ -97,7 +104,11 @@ class _PageOrganizerState extends State<PageOrganizer> {
       debugPrint('ページ整理: $error');
       _error('処理に失敗しました。PDFを開き直してからお試しください。');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -143,7 +154,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
                     context,
                     '編集済み_${widget.title}',
                   );
-                  if (name != null && mounted) await widget.onSaveAs(name);
+                  if (name != null && mounted) {
+                    await widget.onSaveAs(name);
+                  }
                 }
               }),
               itemBuilder: (_) => [
@@ -249,7 +262,11 @@ class _PageOrganizerState extends State<PageOrganizer> {
                   buildDefaultDragHandles: false,
                   itemCount: _history.pages.length,
                   onReorderItem: (from, to) {
-                    if (!_busy) setState(() => _history.move(from, to));
+                    if (!_busy) {
+                      setState(() {
+                        _history.move(from, to);
+                      });
+                    }
                   },
                   itemBuilder: (context, index) {
                     final page = _history.pages[index];

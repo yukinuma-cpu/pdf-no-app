@@ -11,25 +11,73 @@ import 'page_history.dart';
 import 'page_organizer.dart';
 
 typedef OrganizerResult = ({PageHistory history, PickedDocument? copy});
+typedef PdfSignatureCheck = Future<bool> Function({required String path});
 
 Future<OrganizerResult?> organizePdf(
   BuildContext context, {
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
+  SavedPdfValidator validateOutput = validateSavedPdf,
 }) async {
+  // 書き込めない文書には復旧状態が無い（従来どおり書き込み可能なときだけ確認する）。
+  final writable = await access.canWrite(documentKey);
+  final recovery = writable
+      ? await access.recoverWriteBack(documentKey)
+      : WriteBackRecoveryResult.resolved;
+  if (!context.mounted) {
+    return null;
+  }
+  if (recovery == WriteBackRecoveryResult.needsReview) {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('前回の保存が中断されました'),
+        content: const Text('元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
+    );
+    return null;
+  }
+
   final temporary = await getTemporaryDirectory();
   final directory = await temporary.createTemp('page-organizer-');
   PdfDocument? document;
   try {
-    final writable = await access.canWrite(documentKey);
-    if (writable) await access.recoverWriteBack(documentKey);
     final source = File('${directory.path}/original.pdf');
     final input = await access.openForRead(documentKey);
     try {
       await File(input.path).openRead().pipe(source.openWrite());
     } finally {
       await access.close(input.handleId);
+    }
+
+    var hasSignature = false;
+    try {
+      hasSignature = await checkSignature(path: source.path);
+    } catch (error) {
+      debugPrint('PDF の電子署名の確認: $error');
+    }
+    if (!context.mounted) {
+      return null;
+    }
+    if (hasSignature) {
+      final accepted = await confirmPageAction(
+        context,
+        '電子署名付きの PDF です',
+        '続ける',
+        detail: 'ページを編集すると署名が無効になります。続けますか？',
+      );
+      if (!accepted || !context.mounted) {
+        return null;
+      }
     }
 
     final editor = await EditorSession.open(path: source.path);
@@ -48,8 +96,16 @@ Future<OrganizerResult?> organizePdf(
     if (count == 0 || preview.pages.length != count) {
       throw StateError('The editor and preview disagree on the page count.');
     }
-    if (!context.mounted) return null;
+    if (!context.mounted) {
+      return null;
+    }
     final history = PageHistory(count);
+    final editedPath = '${directory.path}/edited.pdf';
+    Future<void> saveEdits() => writePageEdits(
+      source.path,
+      history.edits,
+      (editor) => editor.save(path: editedPath),
+    );
     final route = MaterialPageRoute<OrganizerResult>(
       builder: (context) => PageOrganizer(
         title: title,
@@ -80,30 +136,27 @@ Future<OrganizerResult?> organizePdf(
         onOverwrite: !writable
             ? null
             : () async {
-                final path = '${directory.path}/edited.pdf';
-                await writePageEdits(
-                  source.path,
-                  history.edits,
-                  (editor) => editor.save(path: path),
-                );
-                await access.writeBack(
+                final pageCount = history.pages.length;
+                await saveEdits();
+                await writeBackVerifiedPdf(
+                  access,
                   documentKey,
-                  path,
+                  editedPath,
                   expectedOriginal: source.path,
+                  pageCount: pageCount,
+                  validate: validateOutput,
                 );
                 if (context.mounted) {
                   Navigator.pop(context, (history: history, copy: null));
                 }
               },
         onSaveAs: (name) async {
-          final copy = await createPdf(
-            name,
-            (path) => writePageEdits(
-              source.path,
-              history.edits,
-              (editor) => editor.save(path: path),
-            ),
-          );
+          final pageCount = history.pages.length;
+          await saveEdits();
+          await requireValidSavedPdf(editedPath, pageCount, validateOutput);
+          final copy = await createPdf(name, (path) async {
+            await File(editedPath).copy(path);
+          });
           if (context.mounted) {
             Navigator.pop(context, (history: history, copy: copy));
           }
@@ -117,6 +170,7 @@ Future<OrganizerResult?> organizePdf(
               history.edits,
               (editor) => editor.extract(pages: pages, path: path),
             );
+            await requireValidSavedPdf(path, pages.length, validateOutput);
             await access.exportPdf(path);
           } finally {
             await output.delete(recursive: true);
@@ -146,7 +200,9 @@ Future<PickedDocument?> pickAndMergePdfs(
   FileAccessApi access,
 ) async {
   final picked = await access.pickPdfs();
-  if (picked.isEmpty || !context.mounted) return null;
+  if (picked.isEmpty || !context.mounted) {
+    return null;
+  }
   if (picked.length < 2) {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('結合するPDFを2件以上選択してください。')));
@@ -164,8 +220,11 @@ Future<PickedDocument?> pickAndMergePdfs(
           child: ReorderableListView.builder(
             buildDefaultDragHandles: false,
             itemCount: order.length,
-            onReorderItem: (from, to) =>
-                setState(() => order.insert(to, order.removeAt(from))),
+            onReorderItem: (from, to) {
+              setState(() {
+                order.insert(to, order.removeAt(from));
+              });
+            },
             itemBuilder: (context, index) {
               final item = order[index];
               return ListTile(
@@ -196,9 +255,13 @@ Future<PickedDocument?> pickAndMergePdfs(
       ),
     ),
   );
-  if (accepted != true || !context.mounted) return null;
+  if (accepted != true || !context.mounted) {
+    return null;
+  }
   final name = await askPdfName(context, '結合.pdf');
-  if (name == null || !context.mounted) return null;
+  if (name == null || !context.mounted) {
+    return null;
+  }
   final inputs = <OpenedDocument>[];
   try {
     for (final item in order) {
