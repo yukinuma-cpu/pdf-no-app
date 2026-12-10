@@ -1,14 +1,16 @@
 name: flutter-app
 on:
+  # 作業ブランチは pull_request だけで検証する（push と PR の二重実行をなくす。ADR-0010）
   push:
-    branches: [main, develop, "poc/**", "feat/**"]
+    branches: [main, develop]
     paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   pull_request:
     paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   workflow_dispatch:
+# PR は最新コミットだけ検証し、古いコミットの実行は取り消す。main/develop は統合ごとに全件検証する（取り消さない）。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
@@ -29,6 +31,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - run: flutter --version
       - run: flutter pub get
       - name: Third-party license files are up to date
@@ -61,6 +64,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - run: flutter pub get
       - run: flutter build apk --debug
       - name: Android native unit tests (JUnit)
@@ -90,6 +94,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - run: flutter pub get
       - run: flutter build ios --simulator --debug --no-codesign
       - name: iOS native unit tests (XCTest RunnerTests)
@@ -114,7 +119,6 @@ jobs:
         device: [iPhone, iPad]
     # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: macos-latest
-    needs: ios
     timeout-minutes: 45
     defaults:
       run:
@@ -131,6 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - name: Boot simulator
         env:
           SIMULATOR_FAMILY: ${{ matrix.device }}
@@ -196,7 +201,6 @@ jobs:
             profile: Nexus 7
     # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: ubuntu-latest
-    needs: android
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -223,6 +227,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - run: flutter pub get
         working-directory: app
       - uses: reactivecircus/android-emulator-runner@v2
