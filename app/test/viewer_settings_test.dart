@@ -29,6 +29,7 @@ void main() {
           theme: AppTheme.dark,
           invertPages: true,
           pageLayout: PageLayoutMode.spreadCover,
+          bindingDirection: BindingDirection.rightToLeft,
         ),
       );
       final restarted = JsonSettingsStore(file);
@@ -36,6 +37,11 @@ void main() {
       expect(display.theme, AppTheme.dark);
       expect(display.invertPages, isTrue);
       expect(display.pageLayout, PageLayoutMode.spreadCover);
+      expect(display.bindingDirection, BindingDirection.rightToLeft);
+      expect(
+        display.copyWith(pageLayout: PageLayoutMode.single).bindingDirection,
+        BindingDirection.rightToLeft,
+      );
       expect(
         display.copyWith(theme: AppTheme.light, invertPages: false).pageLayout,
         PageLayoutMode.spreadCover,
@@ -65,12 +71,19 @@ void main() {
       expect(display.theme, AppTheme.dark);
       expect(display.invertPages, isTrue);
       expect(display.pageLayout, PageLayoutMode.single);
+      expect(display.bindingDirection, BindingDirection.leftToRight);
 
-      await displayFile.writeAsString('{"pageLayout":"future-mode"}');
-      expect(
-        (await store.loadDisplaySettings()).pageLayout,
-        PageLayoutMode.single,
+      await displayFile.writeAsString('{"pageLayout":"spread"}');
+      final legacySpread = await store.loadDisplaySettings();
+      expect(legacySpread.pageLayout, PageLayoutMode.spread);
+      expect(legacySpread.bindingDirection, BindingDirection.leftToRight);
+
+      await displayFile.writeAsString(
+        '{"pageLayout":"future-mode","bindingDirection":"future-direction"}',
       );
+      final unknown = await store.loadDisplaySettings();
+      expect(unknown.pageLayout, PageLayoutMode.single);
+      expect(unknown.bindingDirection, BindingDirection.leftToRight);
     },
   );
 
