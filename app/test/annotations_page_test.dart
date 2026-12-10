@@ -821,7 +821,8 @@ void main() {
 
     expect(store.rows, isEmpty);
     expect(refreshCount, 1);
-    expect(store.listedPages, [1]);
+    // 一覧の読み直しと付箋（C15 で Flutter 描画）の読み直しで 2 回。
+    expect(store.listedPages, [1, 1]);
     expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
     expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNotNull);
 
@@ -838,7 +839,7 @@ void main() {
 
     expect(store.rows.keys, ['added']);
     expect(refreshCount, 2);
-    expect(store.listedPages, [1]);
+    expect(store.listedPages, [1, 1]);
     expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
     expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
 
@@ -876,7 +877,7 @@ void main() {
 
     expect(store.rows, isEmpty);
     expect(find.text('1 / 2'), findsOneWidget);
-    expect(store.listedPages, [0]);
+    expect(store.listedPages, [0, 0]);
     expect(refreshCount, 1);
 
     // Undo after an edit still treats the session as having unsaved changes.
