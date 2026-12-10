@@ -54,7 +54,10 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **C9 注釈 UI にテキストとハイライト**（PR #25）: ドラッグ枠の FreeText（サイズ・色）、文字選択から行ごとのハイライト。文字のないページはハイライト無効
 - [x] **C8 見開き表示**（PR #21）: 1ページ / 見開き / 見開き（表紙単独）。全タブ共通設定、切り替え後に現在ページへ戻す。左綴じのみ
 
+- [x] **C10 注釈座標**: 継承されたページ境界と回転を取得し、付箋・手書き・FreeText・ハイライトの入力とプレビューを変換
+
 ## 未検証（完了扱いにしない）
+- C10 の FRB 生成後の Flutter テストと、原点ずれ・回転ページでの注釈配置（RD-17）
 - BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証（オーナーによる Secrets 登録待ち）
 - FreeText 注釈の外部ビューアでの表示・検索・コピー（RD-18）
 - 印刷の実機動作、しおり・ライブラリの実機（RD-16）
@@ -65,7 +68,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. 注釈の配置を CropBox/MediaBox の原点ずれに対応、回転ページ対応（C10）
+1. C10 の FRB コード生成と Flutter テストを CI で確認
 2. RD-17/RD-18 を実機で確認（注釈の外部ビューア表示）
 3. 右綴じ見開き（縦書き文書向け）
 4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す

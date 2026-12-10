@@ -10,6 +10,7 @@ import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
 import 'annotation_errors.dart';
+import 'annotation_geometry.dart';
 import 'annotation_text.dart';
 import 'annotations_page.dart';
 
@@ -113,6 +114,17 @@ Future<AnnotationEditResult?> editAnnotations(
       return null;
     }
 
+    final pages = <PageGeometry>[];
+    for (var page = 0; page < count; page++) {
+      final geometry = await editing.pageGeometry(page: page);
+      pages.add(
+        PageGeometry(cropBox: geometry.cropBox, rotation: geometry.rotation),
+      );
+    }
+    if (!context.mounted) {
+      return null;
+    }
+
     // Use a fresh target on each attempt. The session tracks its last saved hash.
     var revision = 0;
     String nextOutput() => '${working.path}/edited-${revision++}.pdf';
@@ -143,13 +155,7 @@ Future<AnnotationEditResult?> editAnnotations(
             AnnotationsPage<AnnotationEditResult>(
               title: title,
               initialPage: initialPage,
-              pages: [
-                for (final page in document.pages)
-                  (
-                    size: Size(page.width, page.height),
-                    rotated: page.rotation != PdfPageRotation.none,
-                  ),
-              ],
+              pages: pages,
               preview: (page) => PdfPageView(
                 key: ObjectKey(document),
                 document: document,
@@ -157,7 +163,7 @@ Future<AnnotationEditResult?> editAnnotations(
                 decoration: const BoxDecoration(color: Colors.white),
               ),
               store: _SessionStore(editing),
-              textSource: _PdfrxTextSource(current),
+              textSource: _PdfrxTextSource(current, pages),
               refreshPreview: refreshPreview,
               canOverwrite: writable,
               save: (name) async {
@@ -210,9 +216,10 @@ Future<AnnotationEditResult?> editAnnotations(
 }
 
 class _PdfrxTextSource implements AnnotationTextSource {
-  const _PdfrxTextSource(this.document);
+  const _PdfrxTextSource(this.document, this.pages);
 
   final ValueNotifier<PdfDocument> document;
+  final List<PageGeometry> pages;
 
   @override
   Future<List<AnnotationCharacter>> loadPage(int page) async {
@@ -223,6 +230,10 @@ class _PdfrxTextSource implements AnnotationTextSource {
     // PDFium supplies a box per Unicode scalar. Some backends supply boxes
     // indexed by UTF-16 code unit, so use that index when the lengths match.
     final utf16 = raw.charRects.length == raw.fullText.length;
+    // pdfrx_engine 0.10.6 subtracts the left/bottom of
+    // FPDF_GetPageBoundingBox from FPDFText_GetCharBox. charRects remain
+    // unrotated and y-up. Restore the effective crop origin for PDF user space.
+    final crop = pages[page].cropBox;
     final characters = <AnnotationCharacter>[];
     var index = 0;
     for (final rune in raw.fullText.runes) {
@@ -232,7 +243,12 @@ class _PdfrxTextSource implements AnnotationTextSource {
         text: text,
         rect: box == null || box.isEmpty
             ? null
-            : RectDto(x1: box.left, y1: box.bottom, x2: box.right, y2: box.top),
+            : RectDto(
+                x1: box.left + crop.x1,
+                y1: box.bottom + crop.y1,
+                x2: box.right + crop.x1,
+                y2: box.top + crop.y1,
+              ),
       ));
       index += utf16 ? text.length : 1;
     }

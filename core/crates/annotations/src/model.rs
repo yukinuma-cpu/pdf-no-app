@@ -57,6 +57,13 @@ impl Point {
     }
 }
 
+/// Visible page bounds in default user space and clockwise rotation in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageGeometry {
+    pub crop_box: Rect,
+    pub rotation: u32,
+}
+
 /// Axis-aligned rectangle in PDF default user space (`[x1, y1, x2, y2]`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {

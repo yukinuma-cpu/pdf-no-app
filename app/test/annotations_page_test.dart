@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/annotations/annotation_text.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
@@ -90,8 +91,20 @@ Future<void> _open(
                   title: 'サンプル.pdf',
                   initialPage: 1,
                   pages: [
-                    (size: const Size(200, 200), rotated: false),
-                    (size: const Size(200, 200), rotated: rotated),
+                    const PageGeometry(
+                      cropBox: RectDto(x1: 0, y1: 0, x2: 200, y2: 200),
+                      rotation: 0,
+                    ),
+                    if (rotated)
+                      const PageGeometry(
+                        cropBox: RectDto(x1: 100, y1: 200, x2: 300, y2: 500),
+                        rotation: 90,
+                      )
+                    else
+                      const PageGeometry(
+                        cropBox: RectDto(x1: 0, y1: 0, x2: 200, y2: 200),
+                        rotation: 0,
+                      ),
                   ],
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
@@ -211,9 +224,11 @@ void main() {
     expect(find.text('開く'), findsOneWidget);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  testWidgets('adds multiline FreeText inside the dragged box', (tester) async {
+  testWidgets('adds multiline FreeText in a dragged box on a rotated page', (
+    tester,
+  ) async {
     final store = _Store();
-    await _open(tester, store);
+    await _open(tester, store, rotated: true);
     await tester.tap(_button('テキスト'));
     await tester.pump();
     final start = _at(tester, .75, .6);
@@ -243,10 +258,10 @@ void main() {
     expect(annotation.color, isNull);
     expect(annotation.borderColor, isNull);
     expect(annotation.borderWidth, 0);
-    expect(annotation.rect.x1, closeTo(50, .001));
-    expect(annotation.rect.y1, closeTo(80, .001));
-    expect(annotation.rect.x2, closeTo(150, .001));
-    expect(annotation.rect.y2, closeTo(150, .001));
+    expect(annotation.rect.x1, closeTo(150, .001));
+    expect(annotation.rect.y1, closeTo(275, .001));
+    expect(annotation.rect.x2, closeTo(220, .001));
+    expect(annotation.rect.y2, closeTo(425, .001));
 
     await tester.tap(_button('注釈一覧'));
     await _showRoute(tester);
@@ -331,18 +346,28 @@ void main() {
     expect(tester.widget<IconButton>(_button('テキスト')).onPressed, isNotNull);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  testWidgets('disables the add tools on a rotated page', (tester) async {
-    await _open(
-      tester,
-      _Store(),
-      rotated: true,
-      textSource: const _TextSource([
-        (text: 'A', rect: RectDto(x1: 20, y1: 140, x2: 30, y2: 160)),
-      ]),
-    );
-    expect(find.text('回転したページには注釈を追加できません。'), findsOneWidget);
-    for (final tool in ['付箋を追加', '手書き', 'テキスト', 'ハイライト']) {
-      expect(tester.widget<IconButton>(_button(tool)).onPressed, isNull);
-    }
-  }, timeout: const Timeout(Duration(seconds: 60)));
+  testWidgets(
+    'enables annotation tools and places a note on an offset rotated page',
+    (tester) async {
+      final store = _Store();
+      await _open(
+        tester,
+        store,
+        rotated: true,
+        textSource: const _TextSource([
+          (text: 'A', rect: RectDto(x1: 120, y1: 240, x2: 130, y2: 260)),
+        ]),
+      );
+      for (final tool in ['付箋を追加', '手書き', 'テキスト', 'ハイライト']) {
+        expect(tester.widget<IconButton>(_button(tool)).onPressed, isNotNull);
+      }
+      await _addNote(tester);
+      final rect = store.rows.values.single.rect;
+      expect(rect.x1, closeTo(160, .001));
+      expect(rect.y1, closeTo(275, .001));
+      expect(rect.x2, closeTo(180, .001));
+      expect(rect.y2, closeTo(295, .001));
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }

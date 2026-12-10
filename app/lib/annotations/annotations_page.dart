@@ -15,8 +15,6 @@ abstract interface class AnnotationStore {
   Future<void> delete(int page, String id);
 }
 
-typedef AnnotationPageInfo = ({Size size, bool rotated});
-
 enum _Tool { note, ink, freeText, highlight }
 
 enum _AnnotationColor {
@@ -49,7 +47,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
 
   final String title;
   final int initialPage;
-  final List<AnnotationPageInfo> pages;
+  final List<PageGeometry> pages;
   final Widget Function(int page) preview;
   final AnnotationStore store;
   final bool canOverwrite;
@@ -78,7 +76,7 @@ class _AnnotationsPageState<T extends Object>
   bool _textLoadFailed = false;
   int _textRequest = 0;
 
-  AnnotationPageInfo get _info => widget.pages[_page];
+  PageGeometry get _geometry => widget.pages[_page];
 
   @override
   void initState() {
@@ -88,7 +86,7 @@ class _AnnotationsPageState<T extends Object>
 
   Future<void> _loadPageText() async {
     final source = widget.textSource;
-    if (_info.rotated || source == null) {
+    if (source == null) {
       return;
     }
     final request = ++_textRequest;
@@ -160,7 +158,7 @@ class _AnnotationsPageState<T extends Object>
       local.dx.clamp(0.0, display.width),
       local.dy.clamp(0.0, display.height),
     ),
-    _info.size,
+    _geometry,
     display,
   );
 
@@ -201,16 +199,11 @@ class _AnnotationsPageState<T extends Object>
       return;
     }
 
-    final size = _info.size;
-    final width = math.min(20.0, size.width);
-    final height = math.min(20.0, size.height);
-    final left = math.min(point.x, size.width - width);
-    final top = math.max(point.y, height);
     await _add(
       AnnotationDto(
         id: '',
         page: _page,
-        rect: RectDto(x1: left, y1: top - height, x2: left + width, y2: top),
+        rect: anchoredAnnotationRect(point, _geometry, const Size(20, 20)),
         opacity: 1,
         contents: input,
         subtype: AnnotationSubtype.text,
@@ -484,11 +477,11 @@ class _AnnotationsPageState<T extends Object>
 
   Widget _canvas() => Center(
     child: AspectRatio(
-      aspectRatio: _info.size.aspectRatio,
+      aspectRatio: _geometry.displaySize.aspectRatio,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final display = constraints.biggest;
-          final active = !_busy && !_info.rotated;
+          final active = !_busy;
           final ink = active && _tool == _Tool.ink;
           final select =
               active && (_tool == _Tool.freeText || _tool == _Tool.highlight);
@@ -502,7 +495,13 @@ class _AnnotationsPageState<T extends Object>
                     if (_tool == _Tool.note) {
                       _addNote(point);
                     } else {
-                      _addFreeText(defaultFreeTextRect(point, _info.size));
+                      _addFreeText(
+                        anchoredAnnotationRect(
+                          point,
+                          _geometry,
+                          const Size(160, 48),
+                        ),
+                      );
                     }
                   }
                 : null,
@@ -544,7 +543,7 @@ class _AnnotationsPageState<T extends Object>
             child: ClipRect(
               child: CustomPaint(
                 foregroundPainter: _AnnotationOverlay(
-                  size: _info.size,
+                  geometry: _geometry,
                   annotations: _added.values
                       .where((item) => item.page == _page)
                       .toList(),
@@ -565,7 +564,6 @@ class _AnnotationsPageState<T extends Object>
   @override
   Widget build(BuildContext context) {
     final idle = !_busy && _stroke.isEmpty && _dragStart == null;
-    final canAdd = idle && !_info.rotated;
     return PopScope<T>(
       canPop: !_dirty && !_busy,
       onPopInvokedWithResult: (didPop, _) {
@@ -621,7 +619,7 @@ class _AnnotationsPageState<T extends Object>
                   IconButton(
                     tooltip: '付箋を追加',
                     isSelected: _tool == _Tool.note,
-                    onPressed: canAdd
+                    onPressed: idle
                         ? () => setState(() {
                             _tool = _Tool.note;
                           })
@@ -632,7 +630,7 @@ class _AnnotationsPageState<T extends Object>
                   IconButton(
                     tooltip: '手書き',
                     isSelected: _tool == _Tool.ink,
-                    onPressed: canAdd
+                    onPressed: idle
                         ? () => setState(() {
                             _tool = _Tool.ink;
                           })
@@ -643,7 +641,7 @@ class _AnnotationsPageState<T extends Object>
                   IconButton(
                     tooltip: 'テキスト',
                     isSelected: _tool == _Tool.freeText,
-                    onPressed: canAdd
+                    onPressed: idle
                         ? () => setState(() {
                             _tool = _Tool.freeText;
                           })
@@ -653,7 +651,7 @@ class _AnnotationsPageState<T extends Object>
                   IconButton(
                     tooltip: 'ハイライト',
                     isSelected: _tool == _Tool.highlight,
-                    onPressed: canAdd && (_characters?.isNotEmpty ?? false)
+                    onPressed: idle && (_characters?.isNotEmpty ?? false)
                         ? () => setState(() {
                             _tool = _Tool.highlight;
                           })
@@ -678,7 +676,6 @@ class _AnnotationsPageState<T extends Object>
                     ),
                 ],
               ),
-              if (_info.rotated) const Text('回転したページには注釈を追加できません。'),
               if (_characters?.isEmpty ?? false)
                 const Text('このページには選択できる文字がありません'),
               if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
@@ -703,7 +700,7 @@ String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
 
 class _AnnotationOverlay extends CustomPainter {
   const _AnnotationOverlay({
-    required this.size,
+    required this.geometry,
     required this.annotations,
     required this.draft,
     required this.draftBox,
@@ -711,7 +708,7 @@ class _AnnotationOverlay extends CustomPainter {
     required this.color,
   });
 
-  final Size size;
+  final PageGeometry geometry;
   final List<AnnotationDto> annotations;
   final List<PointDto> draft;
   final RectDto? draftBox;
@@ -720,8 +717,10 @@ class _AnnotationOverlay extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size display) {
-    Offset toLocal(PointDto point) => localFromPdfPoint(point, size, display);
-    Rect toLocalRect(RectDto rect) => localFromPdfRect(rect, size, display);
+    final scale = display.width / geometry.displaySize.width;
+    Offset toLocal(PointDto point) =>
+        localFromPdfPoint(point, geometry, display);
+    Rect toLocalRect(RectDto rect) => localFromPdfRect(rect, geometry, display);
 
     void drawStroke(List<PointDto> points, Color color, double width) {
       if (points.length < 2) {
@@ -737,7 +736,7 @@ class _AnnotationOverlay extends CustomPainter {
         path,
         Paint()
           ..color = color
-          ..strokeWidth = width * display.width / size.width
+          ..strokeWidth = width * scale
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
           ..style = PaintingStyle.stroke,
@@ -775,14 +774,22 @@ class _AnnotationOverlay extends CustomPainter {
                 green: color.g,
                 blue: color.b,
               ),
-              fontSize: annotation.fontSize * display.width / size.width,
+              fontSize: annotation.fontSize,
             ),
           ),
           textDirection: TextDirection.ltr,
-        )..layout(maxWidth: rect.width);
+        )..layout(maxWidth: annotation.rect.x2 - annotation.rect.x1);
         canvas.save();
         canvas.clipRect(rect);
-        painter.paint(canvas, rect.topLeft);
+        // The saved FreeText appearance follows the PDF page axes. The
+        // drag defines the visible box without counter-rotating its text.
+        final origin = toLocal(
+          PointDto(x: annotation.rect.x1, y: annotation.rect.y2),
+        );
+        canvas.translate(origin.dx, origin.dy);
+        canvas.scale(scale, display.height / geometry.displaySize.height);
+        canvas.rotate(geometry.rotation * math.pi / 180);
+        painter.paint(canvas, Offset.zero);
         canvas.restore();
         painter.dispose();
       } else if (annotation.subtype == AnnotationSubtype.highlight) {
