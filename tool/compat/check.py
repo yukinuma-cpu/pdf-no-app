@@ -199,8 +199,8 @@ def main():
     report = "\n".join(rows) + "\n"
     if args.report:
         args.report.write_text(report, encoding="utf-8")
-    else:
-        print(report, end="")
+    # ジョブサマリーに加えてログにも出す（API からログで失敗内容を読めるように）。
+    print(report, end="")
     return int(failed)
 
 
