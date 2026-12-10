@@ -23,22 +23,28 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 ## 進行中のタスク
 
-| ID | 委譲先 | ブランチ | 所有範囲（このタスクだけが変更する） | 状態 |
-|---|---|---|---|---|
-| C1 | Codex Cloud | `feat/saf-recovery` | `app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt`、`app/ios/Runner/AppDelegate.swift`、`app/lib/platform/`、`app/integration_test/file_access_test.dart` | 実装中 |
-| A1 | Antigravity | `feat/print` | `app/lib/print/`（新規）、`app/lib/ui/reader_toolbar.dart`、`app/pubspec.yaml`、`app/test/print_*` | PR #1 レビュー待ち |
-| A2 | Antigravity | `feat/preserve-links` | `core/crates/engine_lopdf/` | 実装中 |
+なし（2026-12-10 時点で C1・C3・C4・C5・C6・A1・A2・A3 は統合済み）。
 
-## 待機中（前提のマージ待ち）
+## 完了したタスク
+
+| ID | 委譲先 | PR | 相互レビュー | 備考 |
+|---|---|---|---|---|
+| A1 | Antigravity | #1 印刷 | Codex | 実機の印刷は未検証 |
+| C1 | Codex | #2 書き戻しの復旧 | Antigravity | Claude が CI にネイティブ単体テストを追加 |
+| A2 | Antigravity | #3 リンク引き継ぎ | Codex | |
+| C4 | Claude | #4 Firebase Test Lab | — | |
+| C5 | Codex | #5 しおり | Antigravity | 閲覧画面の追加ボタンは次タスク |
+| C3 | Codex | #8 BrowserStack | Claude | Secrets 登録後に初回実行 |
+| C6 | Codex | #9 フォルダ管理 | Antigravity | 指摘 5 件を Codex が修正 |
+| A3 | Antigravity | #10 注釈 Rust コア | Codex | 指摘 6 件を Antigravity が修正 |
+
+## 次に委譲するタスク
 
 | ID | 委譲先 | 内容 | 前提 |
 |---|---|---|---|
-| C2 | Codex Cloud | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 の完了（同じ委譲先で逐次） |
-| C3 | Codex Cloud | BrowserStack 実機テストの GitHub Actions（`.github/workflows/browserstack.yml`） | 実装中（2026-12-09 依頼） |
-| C4 | Claude | Firebase Test Lab（`.github/workflows/firebase-test-lab.yml`、`app/ios/RunnerTests/`） | PR #4。Android 実機 2 台 Passed、iOS 実機は検証中 |
-| C5 | Codex Cloud | しおり `feat/bookmarks`（`core/crates/pdfapp_core` の履歴ストア、`app/rust/src/api/history_api.rs`、`app/lib/bookmarks/`、ホーム/履歴からの導線） | 実装中（2026-12-10 依頼） |
-| C6 | Codex Cloud | フォルダ管理 `feat/library-folders`（`app/lib/library/`、ホームからの導線） | 実装中（2026-12-10 依頼） |
-| A3 | Antigravity | M3 注釈の Rust コア `feat/annotations-core`（新クレート `core/crates/annotations`、`docs/research/p05-annotations.md`） | 実装中（2026-12-10 依頼） |
+| C2 | Codex | 公開前の pdfrx 検証、起動時の復旧 UI、署名 PDF の説明表示（`app/lib/editor/`） | C1 統合済み |
+| C7 | Codex | 閲覧画面のしおり追加ボタンと見開き表示（`app/lib/ui/`） | C5・A1 統合済み |
+| A4 | Antigravity | 注釈の FRB API（`app/rust/src/api/`）と Flutter UI の土台 | A3 統合済み |
 
 ## テスト環境の方針（オーナー指示 2026-12-10）
 
