@@ -49,11 +49,13 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **A4 注釈 API**（PR #17）: `AnnotationSession`（FRB）。平坦な `AnnotationDto` + `AnnotationSubtype`（freezed 不要）。エラーは `code: message`
 - [x] iOS 統合テストの検索欄オープン後は settle せず欄の出現を待つ（PR #18）
 - [x] **A5 注釈 UI 最小版**（PR #20、M3 着手）: 付箋・手書き（赤/青/黒）・一覧/削除。保存はページ整理と同じ前処理・保存前検証・書き戻し。署名付き PDF は開かない。回転ページは追加不可。RD-17
+- [x] **A6 FreeText フォント**: ADR-0009 に沿って Noto Sans JP のサブセットを外観に埋め込み、字幅による折り返しと ToUnicode を追加
+- [x] **A6 / PR #24 CI 修正**: FreeText のフォント解析を subsetter と同じ skrifa 0.42.1 に統一し、テストの固定長チャンクを MSRV 1.89 対応の API に変更。依存・ライセンス一覧を更新。
 - [x] **C8 見開き表示**（PR #21）: 1ページ / 見開き / 見開き（表紙単独）。全タブ共通設定、切り替え後に現在ページへ戻す。左綴じのみ
 
 ## 未検証（完了扱いにしない）
 - BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証（オーナーによる Secrets 登録待ち）
-- FreeText 注釈の日本語フォント埋め込み（検討中、`docs/research/p05-annotations.md`）
+- FreeText 注釈の外部ビューアでの表示・検索・コピー（RD-18）
 - 印刷の実機動作、しおり・ライブラリの実機（RD-16）
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）。C6 は RD-16。
 - ファイルアクセスのピッカー経由操作・再起動後の再オープン・書き戻し（統合テストは file:// 経路のみ）
@@ -62,7 +64,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. FreeText の日本語フォント方針を ADR にする（候補: Noto Sans JP をサブセット埋め込み / 標準 CJK フォント参照）→ 注釈コアで実装 → UI に FreeText とハイライト（テキスト選択から）を追加
+1. UI に FreeText とハイライト（テキスト選択から）を追加し、RD-18 を確認する
 2. 注釈の配置を CropBox/MediaBox の原点ずれに対応、回転ページ対応
 3. 右綴じ見開き（縦書き文書向け）
 4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す

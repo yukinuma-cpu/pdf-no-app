@@ -92,7 +92,11 @@
 - **重要**: Form XObject に `/Group << /S /Transparency /I true >>`（isolated group）を付けない。isolated にするとページ本文との Multiply 合成が効かなくなり、下の黒文字が薄く塗り潰されるためである。
 - 各 QuadPoints は重心周りの偏角ソートで凸四角形として描画するため、入力 PDF の頂点順が Z-order・反時計回りのどちらでも蝶ネクタイ（自己交差）にならない。
 
-### 4.3 FreeText の日本語対応（埋め込みなし Adobe-Japan1）
+### 4.3 FreeText の日本語対応
+
+[ADR-0009](../adr/0009-freetext-japanese-font.md) で、アプリの FreeText を Noto Sans JP のサブセット埋め込み方式に変更した。英数字も同じ経路を使う。フォントに収録されていない文字は外観とそのテキスト抽出では「？」になり、注釈の `/Contents` は元の文字を保持する。渡されたフォントに代替グリフもない場合は `invalid_property` を返す。
+
+以下はフォント未設定時に使う従来方式。
 
 日本語を含む `FreeText` では、フォント埋め込みを行わずに以下の PDF 1.7 標準 Type0 CIDFont を `/AP /N /Resources /Font` に構成する。
 

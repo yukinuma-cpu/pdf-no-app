@@ -8,6 +8,7 @@ use std::f32::consts::FRAC_PI_6;
 
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
+use crate::embedded_font::{EmbeddedFont, RESOURCE_NAME};
 use crate::encoding::{
     encode_ascii_literal, encode_utf16be_hex_string, needs_cid_font, push_f32, ASCII_FONT_NAME,
     JAPANESE_FONT_NAME,
@@ -34,6 +35,7 @@ pub(crate) fn add_object(
 pub(crate) fn generate_normal_appearance(
     document: &mut Document,
     annotation: &Annotation,
+    text_font: Option<&[u8]>,
 ) -> Result<ObjectId, AnnotationError> {
     let rect = annotation.rect.normalized();
     let origin = Point::new(rect.x1, rect.y1);
@@ -44,6 +46,17 @@ pub(crate) fn generate_normal_appearance(
             "annotation /Rect must have finite positive width and height".to_owned(),
         ));
     }
+
+    let embedded = match (&annotation.kind, text_font) {
+        (AnnotationKind::FreeText { text, .. }, Some(bytes)) => {
+            // Reserve the five font objects, ExtGState, appearance, and annotation.
+            if document.max_id > u32::MAX - 10 {
+                return Err(AnnotationError::ObjectLimitReached);
+            }
+            Some(EmbeddedFont::prepare(bytes, text)?)
+        }
+        _ => None,
+    };
 
     let blend_mode = match annotation.kind {
         AnnotationKind::Highlight { .. } => "Multiply",
@@ -97,7 +110,9 @@ pub(crate) fn generate_normal_appearance(
             border_width,
         } => {
             let use_cid = needs_cid_font(text);
-            let (font_res_name, font_id) = if use_cid {
+            let (font_res_name, font_id) = if let Some(font) = &embedded {
+                (RESOURCE_NAME, font.embed(document)?)
+            } else if use_cid {
                 (JAPANESE_FONT_NAME, add_japanese_cid_font(document)?)
             } else {
                 (ASCII_FONT_NAME, add_helvetica_font(document)?)
@@ -114,6 +129,7 @@ pub(crate) fn generate_normal_appearance(
                 text,
                 font_res_name,
                 use_cid,
+                embedded.as_ref(),
                 *font_size,
                 *text_color,
                 annotation.color,
@@ -486,6 +502,7 @@ fn build_freetext_stream(
     text: &str,
     font_res_name: &str,
     use_cid: bool,
+    embedded: Option<&EmbeddedFont>,
     font_size: f32,
     text_color: RgbColor,
     fill_color: Option<RgbColor>,
@@ -520,9 +537,16 @@ fn build_freetext_stream(
         }
     }
 
-    let pad = (border_width + 2.0).min(width * 0.25).min(height * 0.25);
-    let inner_w = (width - pad * 2.0).max(1.0);
-    let inner_h = (height - pad * 2.0).max(1.0);
+    let (pad, minimum_inner) = if embedded.is_some() {
+        (if has_stroke { border_width + 2.0 } else { 2.0 }, 0.0)
+    } else {
+        (
+            (border_width + 2.0).min(width * 0.25).min(height * 0.25),
+            1.0,
+        )
+    };
+    let inner_w = (width - pad * 2.0).max(minimum_inner);
+    let inner_h = (height - pad * 2.0).max(minimum_inner);
 
     // Clip text inside the annotation box.
     s.push_str("q\n");
@@ -531,9 +555,20 @@ fn build_freetext_stream(
     push_point(&mut s, inner_w, inner_h);
     s.push_str(" re W n\n");
 
-    let lines = wrap_lines(text, inner_w, font_size);
-    let leading = font_size * 1.25;
-    let first_baseline_y = height - pad - font_size * 0.88;
+    let normalized;
+    let text = if embedded.is_some() {
+        normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        &normalized
+    } else {
+        text
+    };
+    let lines = wrap_lines(text, inner_w, |ch| match embedded {
+        Some(font) => font.advance(ch, font_size),
+        None if ch.is_ascii() => font_size * 0.55,
+        None => font_size,
+    });
+    let leading = font_size * embedded.map_or(1.25, |font| font.leading);
+    let first_baseline_y = height - pad - font_size * embedded.map_or(0.88, |font| font.ascent);
 
     s.push_str("BT\n/");
     s.push_str(font_res_name);
@@ -551,12 +586,16 @@ fn build_freetext_stream(
             s.push_str("T*\n");
         }
         if !line.is_empty() {
-            if use_cid {
-                s.push_str(&encode_utf16be_hex_string(line));
+            if let Some(font) = embedded {
+                font.encode_line(line, &mut s);
             } else {
-                s.push_str(&encode_ascii_literal(line));
+                if use_cid {
+                    s.push_str(&encode_utf16be_hex_string(line));
+                } else {
+                    s.push_str(&encode_ascii_literal(line));
+                }
+                s.push_str(" Tj\n");
             }
-            s.push_str(" Tj\n");
         }
     }
 
@@ -564,7 +603,7 @@ fn build_freetext_stream(
     s
 }
 
-fn wrap_lines(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
+fn wrap_lines(text: &str, max_width: f32, advance: impl Fn(char) -> f32) -> Vec<String> {
     let mut out = Vec::new();
     for raw_line in text.split('\n') {
         let raw_line = raw_line.trim_end_matches('\r');
@@ -575,11 +614,7 @@ fn wrap_lines(text: &str, max_width: f32, font_size: f32) -> Vec<String> {
         let mut current = String::new();
         let mut current_w = 0.0_f32;
         for ch in raw_line.chars() {
-            let char_w = if ch.is_ascii() {
-                font_size * 0.55
-            } else {
-                font_size
-            };
+            let char_w = advance(ch);
             if !current.is_empty() && current_w + char_w > max_width {
                 out.push(current);
                 current = String::new();

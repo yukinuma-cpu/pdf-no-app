@@ -15,14 +15,14 @@ M3 の FreeText 注釈（テキストボックス）で日本語を書き込み�
 | C | 端末のシステムフォント（ヒラギノ等）を抽出して埋め込み | 不採用。iOS はファイル直接読込不可、OS バンドルフォントの再埋め込みの権利が不明確 |
 
 ## 決定
-1. Noto Sans JP の静的 TTF を 1 ウェイト（Regular）アプリに同梱する。OFL-1.1 の原文（OFL.txt）と著作権表示をアプリ内ライセンス画面と `tool/gen_third_party_licenses.py` の一覧に含める。フォントは改変せず同梱する（サブセットは生成 PDF 内でのみ作る）。
-2. 保存時に FreeText で使った文字だけをサブセット化し、`Type0` / `CIDFontType2`（`Identity-H`、`CIDToGIDMap /Identity` またはサブセット後の対応）として埋め込む。`/W`（字幅）と `/ToUnicode` CMap を必ず付け、検索・コピーできるようにする。
+1. Noto Sans JP の静的 CFF OpenType（Sans2.004、SubsetOTF/JP） を 1 ウェイト（Regular）アプリに同梱する。OFL-1.1 の原文（OFL.txt）と著作権表示をアプリ内ライセンス画面と `tool/gen_third_party_licenses.py` の一覧に含める。フォントは改変せず同梱する（サブセットは生成 PDF 内でのみ作る）。
+2. 保存時に FreeText で使った文字だけをサブセット化し、`Type0` / `CIDFontType0`（`Identity-H`、`FontFile3 /Subtype /CIDFontType0C`。サブセットの CFF charset で CID と GID を対応付ける）として埋め込む。`/W`（字幅）と `/ToUnicode` CMap を必ず付け、検索・コピーに使えるようにする。フォントにない文字は外観で全角の「？」に置換し、注釈の `/Contents` には原文を残す。
 3. `/DA`・`/DR` だけに頼らず、`/AP /N` の外観ストリームを必ず生成する。行の折り返しは `/Rect` の幅で計算する。縦書きは対象外。
 4. サブセット化には MIT/Apache-2.0 の Rust クレートを使う。第一候補は `subsetter`（Typst）、代替は `allsorts`。採用時に crates.io で最新版・ライセンス・保守状況・`cargo deny` の結果を確認し、OSS 台帳に記録する（下調べの版数は未確認）。
 5. 英数字のみの FreeText も同じ経路で扱い、フォントの使い分けはしない（実装を 1 系統に保つ）。
 
 ## 影響・残課題
 - 注釈コアの §4.3 の実装（案 A）を案 B に置き換える（タスク A6）。既存 PDF に入っている FreeText の読み取り・削除には影響しない。
-- アプリサイズが数 MB 増える（Noto Sans JP 1 ウェイトの TTF は約 4〜5 MB の見込み、未確認）。広告・課金の方針には影響しない。
+- アプリサイズが数 MB 増える（Noto Sans JP の Regular を 1 ウェイト同梱）。広告・課金の方針には影響しない。
 - 実機確認: 生成 PDF を Acrobat・iOS プレビュー・Chrome で開き、日本語が表示され検索・コピーできること（RD 項目を追加する）。
 - 将来: 縦書き、太字・他書体、既存 FreeText の `/DA` に指定されたフォントの再利用。

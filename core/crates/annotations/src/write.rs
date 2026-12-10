@@ -124,6 +124,14 @@ pub fn add_annotation(
     document: &mut Document,
     annotation: &Annotation,
 ) -> Result<String, AnnotationError> {
+    add_annotation_impl(document, annotation, None)
+}
+
+pub(crate) fn add_annotation_impl(
+    document: &mut Document,
+    annotation: &Annotation,
+    text_font: Option<&[u8]>,
+) -> Result<String, AnnotationError> {
     annotation.validate()?;
     let pages = collect_pages(document);
     let &page_id = pages
@@ -147,7 +155,7 @@ pub fn add_annotation(
     resolved.id = id.clone();
     resolved.rect = effective_annotation_rect(&resolved)?;
 
-    let ap_id = generate_normal_appearance(document, &resolved)?;
+    let ap_id = generate_normal_appearance(document, &resolved, text_font)?;
     let annot_dict = build_annotation_dict(&resolved, page_id, ap_id, None);
     let annot_id = add_object(document, Object::Dictionary(annot_dict))?;
 
@@ -163,7 +171,7 @@ pub fn update_annotation(
     document: &mut Document,
     annotation: &Annotation,
 ) -> Result<(), AnnotationError> {
-    update_annotation_impl(document, None, annotation)
+    update_annotation_impl(document, None, annotation, None)
 }
 
 /// Update an existing annotation located on `source_page` identified by
@@ -173,13 +181,14 @@ pub fn update_annotation_on_page(
     source_page: usize,
     annotation: &Annotation,
 ) -> Result<(), AnnotationError> {
-    update_annotation_impl(document, Some(source_page), annotation)
+    update_annotation_impl(document, Some(source_page), annotation, None)
 }
 
-fn update_annotation_impl(
+pub(crate) fn update_annotation_impl(
     document: &mut Document,
     source_page: Option<usize>,
     annotation: &Annotation,
+    text_font: Option<&[u8]>,
 ) -> Result<(), AnnotationError> {
     if annotation.id.is_empty() {
         return Err(AnnotationError::EmptyId);
@@ -218,7 +227,7 @@ fn update_annotation_impl(
     let mut resolved = annotation.clone();
     resolved.rect = effective_annotation_rect(&resolved)?;
 
-    let ap_id = generate_normal_appearance(document, &resolved)?;
+    let ap_id = generate_normal_appearance(document, &resolved, text_font)?;
     let updated_dict = build_annotation_dict(&resolved, new_page_id, ap_id, Some(existing_dict));
 
     match located.annot_id {
