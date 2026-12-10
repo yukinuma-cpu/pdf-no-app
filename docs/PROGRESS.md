@@ -5,13 +5,13 @@
 最終更新: 2026-12-10
 
 ## 現在のフェーズ
-**M0 ほぼ完了 → M1（閲覧コア＋差別化UI）実装中**（[ROADMAP](ROADMAP.md)）。検証はクラウド CI のエミュレータ/シミュレータ中心（[ADR-0007](adr/0007-test-environment.md)）。
+**M1（閲覧コア＋差別化UI）完了（2026-12-10、CI 4構成の受入テスト全緑。実機は未検証）→ M2 仕上げ・M3 着手**（[ROADMAP](ROADMAP.md)）。検証はクラウド CI のエミュレータ/シミュレータ中心（[ADR-0007](adr/0007-test-environment.md)）。
 
 ## ブランチ
 | ブランチ | 内容 | 状態 |
 |---|---|---|
-| `develop` | 統合先 | PR #1〜#12 を統合済み（2026-12-10）。M1 受入テストは develop で4構成の CI を確認中 |
-| `main` | 検証済み統合 | Initial commit のまま（M1 完了時に develop をマージ予定） |
+| `develop` | 統合先 | PR #1〜#12 を統合済み（2026-12-10）。develop `a57eb90` の flutter-app CI（Android phone/tablet・iPhone・iPad）と rust-core が全緑 |
+| `main` | 検証済み統合 | M1 完了として develop をマージ（2026-12-10） |
 
 worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/wt-bookmarks/wt-ci-cache/wt-annot/wt-folders/wt-settle は統合済みで削除可。
 
@@ -55,12 +55,11 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. M1 完了判定: develop（`a57eb90` 以降）の flutter-app CI で Android phone/tablet・iPhone・iPad の受入テストが全緑なら M1 完了とし、develop を main へマージ（force push なし）
-2. 閲覧画面へのしおり追加ボタン（`services.bookmarks` を接続）と見開き表示
-3. C2（保存前の pdfrx 検証、起動時の `needs_review` 復旧確認 UI、署名付き PDF の警告）
-4. M3: 注釈を FRB 経由で Flutter に接続し UI を作る。P06 手書き。FreeText の日本語フォント方針を決める
-5. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
-6. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
+1. 閲覧画面へのしおり追加ボタン（`services.bookmarks` を接続）と見開き表示
+2. C2（保存前の pdfrx 検証、起動時の `needs_review` 復旧確認 UI、署名付き PDF の警告）
+3. M3: 注釈を FRB 経由で Flutter に接続し UI を作る。P06 手書き。FreeText の日本語フォント方針を決める
+4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
+5. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
