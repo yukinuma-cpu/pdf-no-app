@@ -21,7 +21,7 @@
 1. **トリガーの重複をなくす**: flutter-app の push は main と develop だけにする。作業ブランチは pull_request だけで検証する。
 2. **古いコミットと最新コミットを分ける**: concurrency のグループを PR 番号（PR 以外は ref）単位にし、PR では新しいコミットが来たら古いコミットの実行を取り消す。main と develop では取り消さず、統合のたびに全件を検証する。rust-core も同じ設定にする。
 3. **直列をやめる**: `ios-integration` と `android-integration` の `needs` を外し、ビルドジョブと同時に走らせる。品質ゲート（すべてのジョブの成功）は変えない。
-4. **キャッシュ**: Rust のキャッシュ（Swatinem/rust-cache）は main と develop の実行でだけ保存し、PR はそれを読むだけにする（PR ごとの保存によるキャッシュ容量の消費と追い出しを防ぐ）。Flutter・Gradle のキャッシュは既存のまま。
+4. **キャッシュ**: Rust のキャッシュ（Swatinem/rust-cache）は main と develop の実行でだけ保存し、PR はそれを読むだけにする（PR ごとの保存によるキャッシュ容量の消費と追い出しを防ぐ）。Flutter・Gradle のキャッシュは既存のまま。pdfium_dart のビルドフックが GitHub Releases から取得する PDFium（取得時に sha256 検証済み）を `app/.dart_tool/hooks_runner/shared` ごと pubspec.lock 単位でキャッシュする（Linux ジョブ。2026-12-11 に取得の HTTP 504 で失敗したため）。
 5. **省略しない**: 変更範囲に応じた絞り込みは、既存のワークフロー単位の paths（docs だけの変更では flutter-app・rust-core を起動しない）に留める。ジョブ単位で統合テストを省く絞り込みは、保存の安全性を確かめる統合テストが外れる危険があるため採用しない。必要な CI チェックがすべて成功するまで統合しない（基盤起因の失敗は再実行で確認し、コード起因の失敗は修正する）。
 6. **FRB 生成との順序**: frb-codegen の生成コミットは GITHUB_TOKEN で push されるため CI を起動しない。`app/rust/src/api/**` を変える PR は、生成コミットがブランチに入ってから PR を作る（すでに PR がある場合は、生成後に空でない追加コミットか再実行で最新コミットを検証させる）。
 

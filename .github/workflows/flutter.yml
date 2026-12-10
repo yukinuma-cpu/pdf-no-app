@@ -33,6 +33,12 @@ jobs:
           workspaces: app/rust
           save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
       - run: flutter --version
+      - name: Cache PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        uses: actions/cache@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - run: flutter pub get
       - name: Third-party license files are up to date
         run: python3 ../tool/gen_third_party_licenses.py --check
@@ -65,6 +71,12 @@ jobs:
         with:
           workspaces: app/rust
           save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+      - name: Cache PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        uses: actions/cache@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - run: flutter pub get
       - run: flutter build apk --debug
       - name: Android native unit tests (JUnit)
@@ -228,6 +240,12 @@ jobs:
         with:
           workspaces: app/rust
           save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+      - name: Cache PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        uses: actions/cache@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - run: flutter pub get
         working-directory: app
       - uses: reactivecircus/android-emulator-runner@v2
