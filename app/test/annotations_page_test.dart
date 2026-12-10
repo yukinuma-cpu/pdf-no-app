@@ -79,6 +79,7 @@ Future<void> _open(
   _Store store, {
   bool rotated = false,
   AnnotationTextSource? textSource,
+  TransformationController? transformationController,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -109,6 +110,7 @@ Future<void> _open(
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
                   textSource: textSource,
+                  transformationController: transformationController,
                   canOverwrite: true,
                   save: (_) async => true,
                 ),
@@ -144,7 +146,141 @@ Future<void> _addNote(WidgetTester tester) async {
   await _showRoute(tester);
 }
 
+TransformationController _zoomController() {
+  final controller = TransformationController();
+  addTearDown(controller.dispose);
+  return controller;
+}
+
+Future<void> _zoomAtPageCenter(
+  WidgetTester tester,
+  TransformationController controller,
+) async {
+  final canvas = find.byKey(_canvas);
+  final viewport = find.ancestor(
+    of: canvas,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is ValueListenableBuilder<Matrix4> &&
+          widget.valueListenable == controller,
+    ),
+  );
+  final center = tester.getCenter(canvas) - tester.getTopLeft(viewport);
+  const scale = 1.5;
+  controller.value = Matrix4.identity()
+    ..setEntry(0, 0, scale)
+    ..setEntry(1, 1, scale)
+    ..setEntry(0, 3, center.dx * (1 - scale))
+    ..setEntry(1, 3, center.dy * (1 - scale));
+  await tester.pump();
+}
+
 void main() {
+  testWidgets('places a Note at the same PDF coordinate while zoomed', (
+    tester,
+  ) async {
+    final store = _Store();
+    final controller = _zoomController();
+    await _open(tester, store, transformationController: controller);
+    await _zoomAtPageCenter(tester, controller);
+    await _addNote(tester);
+
+    final rect = store.rows.values.single.rect;
+    expect(rect.x1, closeTo(50, .001));
+    expect(rect.y2, closeTo(140, .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('draws at 2 pt without panning while zoomed', (tester) async {
+    final store = _Store();
+    final controller = _zoomController();
+    await _open(tester, store, transformationController: controller);
+    await tester.tap(_button('手書き'));
+    await tester.pump();
+    await _zoomAtPageCenter(tester, controller);
+    final before = controller.value.clone();
+    final start = _at(tester, .25, .25);
+    await tester.dragFrom(start, _at(tester, .75, .75) - start);
+    await tester.pump();
+
+    expect(controller.value.storage, orderedEquals(before.storage));
+    final ink = store.rows.values.single;
+    expect(ink.subtype, AnnotationSubtype.ink);
+    expect(ink.borderWidth, 2);
+    final stroke = ink.strokes.single;
+    expect(stroke.first.x, closeTo(50, .001));
+    expect(stroke.first.y, closeTo(150, .001));
+    expect(stroke.last.x, closeTo(150, .001));
+    expect(stroke.last.y, closeTo(50, .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('switches a draft stroke to two-finger navigation', (
+    tester,
+  ) async {
+    final store = _Store();
+    final controller = _zoomController();
+    await _open(tester, store, transformationController: controller);
+    await tester.tap(_button('手書き'));
+    await tester.pump();
+    final center = tester.getCenter(find.byKey(_canvas));
+    final first = await tester.startGesture(center - const Offset(20, 0));
+    await first.moveBy(const Offset(-30, 0));
+    final second = await tester.startGesture(center + const Offset(50, 0));
+    await first.moveBy(const Offset(-30, 0));
+    await second.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(1.6, .001));
+
+    final before = controller.value.clone();
+    await first.moveBy(const Offset(0, 30));
+    await second.moveBy(const Offset(0, 30));
+    await tester.pump();
+    expect(
+      controller.value.entry(1, 3),
+      closeTo(before.entry(1, 3) + 30, .001),
+    );
+    await second.up();
+    await first.moveBy(const Offset(0, 30));
+    await first.up();
+    await tester.pump();
+    expect(store.rows, isEmpty);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('pans with one finger in viewing mode', (tester) async {
+    final controller = _zoomController();
+    await _open(tester, _Store(), transformationController: controller);
+    await _zoomAtPageCenter(tester, controller);
+    final initialY = controller.value.entry(1, 3);
+    await tester.dragFrom(
+      tester.getCenter(find.byKey(_canvas)),
+      const Offset(0, 40),
+    );
+    await tester.pump();
+    expect(controller.value.getMaxScaleOnAxis(), 1.5);
+    expect(controller.value.entry(1, 3), closeTo(initialY + 40, .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('fits the page again on reset and page change', (tester) async {
+    final controller = _zoomController();
+    await _open(tester, _Store(), transformationController: controller);
+    final fitted = tester.getRect(find.byKey(_canvas));
+    await _zoomAtPageCenter(tester, controller);
+    expect(
+      tester.getRect(find.byKey(_canvas)).width,
+      greaterThan(fitted.width),
+    );
+
+    await tester.tap(_button('ページ全体を表示'));
+    await tester.pump();
+    expect(controller.value.isIdentity(), isTrue);
+    expect(tester.getRect(find.byKey(_canvas)), fitted);
+
+    await _zoomAtPageCenter(tester, controller);
+    await tester.tap(_button('前のページ'));
+    await tester.pump();
+    expect(controller.value.isIdentity(), isTrue);
+    expect(find.text('1 / 2'), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   testWidgets('adds a Note at the tapped PDF coordinate', (tester) async {
     final store = _Store();
     await _open(tester, store);

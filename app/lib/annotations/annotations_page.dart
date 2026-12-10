@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
@@ -29,6 +29,7 @@ enum _AnnotationColor {
   final ColorDto pdf;
 }
 
+const _inkWidth = 2.0;
 const _highlightColor = ColorDto(r: 1, g: 1, b: 0);
 
 class AnnotationsPage<T extends Object> extends StatefulWidget {
@@ -43,6 +44,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     required this.save,
     this.refreshPreview,
     this.textSource,
+    this.transformationController,
   });
 
   final String title;
@@ -54,6 +56,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
   final AnnotationTextSource? textSource;
+  final TransformationController? transformationController;
 
   @override
   State<AnnotationsPage<T>> createState() => _AnnotationsPageState<T>();
@@ -76,12 +79,29 @@ class _AnnotationsPageState<T extends Object>
   bool _textLoadFailed = false;
   int _textRequest = 0;
 
+  final _defaultTransform = TransformationController();
+  final _pointers = <int, Offset>{};
+  Offset? _pressStart;
+  bool _dragged = false;
+
+  TransformationController get _transform =>
+      widget.transformationController ?? _defaultTransform;
+
+  bool get _drawTool =>
+      _tool == _Tool.ink || _tool == _Tool.freeText || _tool == _Tool.highlight;
+
   PageGeometry get _geometry => widget.pages[_page];
 
   @override
   void initState() {
     super.initState();
     _loadPageText();
+  }
+
+  @override
+  void dispose() {
+    _defaultTransform.dispose();
+    super.dispose();
   }
 
   Future<void> _loadPageText() async {
@@ -110,6 +130,8 @@ class _AnnotationsPageState<T extends Object>
     if (_busy) {
       return;
     }
+    _pointers.clear();
+    _pressStart = null;
     setState(() {
       _busy = true;
     });
@@ -143,6 +165,7 @@ class _AnnotationsPageState<T extends Object>
   }
 
   void _move(int page) {
+    _resetView();
     setState(() {
       _page = page;
       _tool = null;
@@ -321,6 +344,7 @@ class _AnnotationsPageState<T extends Object>
 
   void _cancelDrag() {
     setState(() {
+      _stroke.clear();
       _dragStart = null;
       _draftBox = null;
       _draftHighlight = null;
@@ -380,8 +404,7 @@ class _AnnotationsPageState<T extends Object>
       maxX = math.max(maxX, point.x);
       maxY = math.max(maxY, point.y);
     }
-    const width = 2.0;
-    const padding = width / 2;
+    const padding = _inkWidth / 2;
     _run(
       () => _add(
         AnnotationDto(
@@ -398,7 +421,7 @@ class _AnnotationsPageState<T extends Object>
           subtype: AnnotationSubtype.ink,
           quadPoints: const [],
           strokes: [points],
-          borderWidth: width,
+          borderWidth: _inkWidth,
           fontSize: 0,
         ),
       ),
@@ -475,90 +498,199 @@ class _AnnotationsPageState<T extends Object>
     }
   });
 
-  Widget _canvas() => Center(
-    child: AspectRatio(
-      aspectRatio: _geometry.displaySize.aspectRatio,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final display = constraints.biggest;
-          final active = !_busy;
-          final ink = active && _tool == _Tool.ink;
-          final select =
-              active && (_tool == _Tool.freeText || _tool == _Tool.highlight);
-          return GestureDetector(
-            key: const ValueKey('annotation-canvas'),
-            behavior: HitTestBehavior.opaque,
-            dragStartBehavior: DragStartBehavior.down,
-            onTapUp: active && (_tool == _Tool.note || _tool == _Tool.freeText)
-                ? (event) {
-                    final point = _point(event.localPosition, display);
-                    if (_tool == _Tool.note) {
-                      _addNote(point);
-                    } else {
-                      _addFreeText(
-                        anchoredAnnotationRect(
-                          point,
-                          _geometry,
-                          const Size(160, 48),
-                        ),
-                      );
-                    }
-                  }
-                : null,
-            onPanStart: ink
-                ? (event) => setState(() {
-                    _stroke
-                      ..clear()
-                      ..add(_point(event.localPosition, display));
-                  })
-                : select
-                ? (event) {
-                    final point = _point(event.localPosition, display);
-                    _dragStart = point;
-                    _updateDrag(point);
-                  }
-                : null,
-            onPanUpdate: ink
-                ? (event) => setState(() {
-                    final point = _point(event.localPosition, display);
-                    if (_stroke.isNotEmpty && point != _stroke.last) {
-                      _stroke.add(point);
-                    }
-                  })
-                : select
-                ? (event) => _updateDrag(_point(event.localPosition, display))
-                : null,
-            onPanEnd: ink
-                ? (_) => _finishInk()
-                : select
-                ? (event) => _finishDrag(_point(event.localPosition, display))
-                : null,
-            onPanCancel: ink
-                ? () => setState(() {
-                    _stroke.clear();
-                  })
-                : select
-                ? _cancelDrag
-                : null,
-            child: ClipRect(
-              child: CustomPaint(
-                foregroundPainter: _AnnotationOverlay(
-                  geometry: _geometry,
-                  annotations: _added.values
-                      .where((item) => item.page == _page)
-                      .toList(),
-                  draft: List.of(_stroke),
-                  draftBox: _draftBox,
-                  draftQuads: _draftHighlight?.quads ?? const [],
-                  color: _color.preview,
+  void _resetView() {
+    _pointers.clear();
+    _pressStart = null;
+    _transform.value = Matrix4.identity();
+  }
+
+  void _selectTool(_Tool tool) {
+    _pressStart = null;
+    setState(() {
+      _tool = _tool == tool ? null : tool;
+    });
+  }
+
+  PointDto _viewportPoint(Offset position, Rect page) =>
+      _point(_transform.toScene(position) - page.topLeft, page.size);
+
+  void _pointerDown(PointerDownEvent event, Rect page) {
+    if (_busy || event.buttons != kPrimaryButton) {
+      return;
+    }
+    _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length == 1) {
+      _pressStart = page.contains(_transform.toScene(event.localPosition))
+          ? event.localPosition
+          : null;
+      _dragged = false;
+    } else {
+      // A multi-touch gesture cancels the draft until all fingers lift.
+      _pressStart = null;
+      if (_stroke.isNotEmpty || _dragStart != null) {
+        _cancelDrag();
+      }
+    }
+  }
+
+  void _transformView(
+    Offset before,
+    Offset after,
+    double factor,
+    Rect page,
+    Size viewport,
+  ) {
+    final anchor = _transform.toScene(before);
+    final scale = (_transform.value.getMaxScaleOnAxis() * factor)
+        .clamp(1.0, 5.0)
+        .toDouble();
+    final translation = after - anchor * scale;
+
+    double constrain(double proposed, double start, double end, double extent) {
+      if ((end - start) * scale <= extent) {
+        return extent / 2 - (start + end) / 2 * scale;
+      }
+      return proposed.clamp(extent - end * scale, -start * scale).toDouble();
+    }
+
+    _transform.value = Matrix4.identity()
+      ..setEntry(0, 0, scale)
+      ..setEntry(1, 1, scale)
+      ..setEntry(
+        0,
+        3,
+        constrain(translation.dx, page.left, page.right, viewport.width),
+      )
+      ..setEntry(
+        1,
+        3,
+        constrain(translation.dy, page.top, page.bottom, viewport.height),
+      );
+  }
+
+  void _pointerMove(PointerMoveEvent event, Rect page, Size viewport) {
+    final previous = _pointers[event.pointer];
+    if (previous == null) {
+      return;
+    }
+    final position = event.localPosition;
+    _pointers[event.pointer] = position;
+    if (_pointers.length == 2) {
+      final other = _pointers.entries
+          .firstWhere((entry) => entry.key != event.pointer)
+          .value;
+      final span = (other - previous).distance;
+      _transformView(
+        (other + previous) / 2,
+        (other + position) / 2,
+        span > 0 ? (other - position).distance / span : 1,
+        page,
+        viewport,
+      );
+      return;
+    }
+    if (_pointers.length != 1) {
+      return;
+    }
+    final start = _pressStart;
+    if (start != null && (position - start).distance > kTouchSlop) {
+      _dragged = true;
+    }
+    if (!_drawTool) {
+      _transformView(previous, position, 1, page, viewport);
+    } else if (start != null && _dragged) {
+      final point = _viewportPoint(position, page);
+      if (_tool == _Tool.ink) {
+        setState(() {
+          if (_stroke.isEmpty) {
+            _stroke.add(_viewportPoint(start, page));
+          }
+          if (point != _stroke.last) {
+            _stroke.add(point);
+          }
+        });
+      } else {
+        _dragStart ??= _viewportPoint(start, page);
+        _updateDrag(point);
+      }
+    }
+  }
+
+  void _pointerUp(PointerUpEvent event, Rect page) {
+    if (_pointers.remove(event.pointer) == null || _pressStart == null) {
+      return;
+    }
+    _pressStart = null;
+    final point = _viewportPoint(event.localPosition, page);
+    if (_stroke.isNotEmpty) {
+      _finishInk();
+    } else if (_dragStart != null) {
+      _finishDrag(point);
+    } else if (!_dragged &&
+        page.contains(_transform.toScene(event.localPosition))) {
+      if (_tool == _Tool.note) {
+        _addNote(point);
+      } else if (_tool == _Tool.freeText) {
+        _addFreeText(
+          anchoredAnnotationRect(point, _geometry, const Size(160, 48)),
+        );
+      }
+    }
+  }
+
+  Widget _canvas() => LayoutBuilder(
+    builder: (context, constraints) {
+      final viewport = constraints.biggest;
+      final size = _geometry.displaySize;
+      final fit = math.min(
+        viewport.width / size.width,
+        viewport.height / size.height,
+      );
+      final page = Alignment.center.inscribe(
+        size * fit,
+        Offset.zero & viewport,
+      );
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) => _pointerDown(event, page),
+        onPointerMove: (event) => _pointerMove(event, page, viewport),
+        onPointerUp: (event) => _pointerUp(event, page),
+        onPointerCancel: (event) {
+          if (_pointers.remove(event.pointer) != null && _pressStart != null) {
+            _pressStart = null;
+            _cancelDrag();
+          }
+        },
+        child: ClipRect(
+          child: ValueListenableBuilder<Matrix4>(
+            valueListenable: _transform,
+            builder: (context, matrix, child) =>
+                Transform(transform: matrix, child: child),
+            child: Center(
+              child: SizedBox.fromSize(
+                size: page.size,
+                child: ClipRect(
+                  key: const ValueKey('annotation-canvas'),
+                  child: CustomPaint(
+                    foregroundPainter: _AnnotationOverlay(
+                      geometry: _geometry,
+                      annotations: _added.values
+                          .where((item) => item.page == _page)
+                          .toList(),
+                      draft: List.of(_stroke),
+                      draftBox: _draftBox,
+                      draftQuads: _draftHighlight?.quads ?? const [],
+                      color: _color.preview,
+                    ),
+                    child: SizedBox.expand(child: widget.preview(_page)),
+                  ),
                 ),
-                child: SizedBox.expand(child: widget.preview(_page)),
               ),
             ),
-          );
-        },
-      ),
-    ),
+          ),
+        ),
+      );
+    },
   );
 
   @override
@@ -612,6 +744,11 @@ class _AnnotationsPageState<T extends Object>
                     icon: const Icon(Icons.chevron_right),
                   ),
                   IconButton(
+                    tooltip: 'ページ全体を表示',
+                    onPressed: idle ? _resetView : null,
+                    icon: const Icon(Icons.fit_screen),
+                  ),
+                  IconButton(
                     tooltip: '注釈一覧',
                     onPressed: idle ? _showAnnotations : null,
                     icon: const Icon(Icons.list),
@@ -619,42 +756,28 @@ class _AnnotationsPageState<T extends Object>
                   IconButton(
                     tooltip: '付箋を追加',
                     isSelected: _tool == _Tool.note,
-                    onPressed: idle
-                        ? () => setState(() {
-                            _tool = _Tool.note;
-                          })
-                        : null,
+                    onPressed: idle ? () => _selectTool(_Tool.note) : null,
                     icon: const Icon(Icons.sticky_note_2_outlined),
                     selectedIcon: const Icon(Icons.sticky_note_2),
                   ),
                   IconButton(
                     tooltip: '手書き',
                     isSelected: _tool == _Tool.ink,
-                    onPressed: idle
-                        ? () => setState(() {
-                            _tool = _Tool.ink;
-                          })
-                        : null,
+                    onPressed: idle ? () => _selectTool(_Tool.ink) : null,
                     icon: const Icon(Icons.draw_outlined),
                     selectedIcon: const Icon(Icons.draw),
                   ),
                   IconButton(
                     tooltip: 'テキスト',
                     isSelected: _tool == _Tool.freeText,
-                    onPressed: idle
-                        ? () => setState(() {
-                            _tool = _Tool.freeText;
-                          })
-                        : null,
+                    onPressed: idle ? () => _selectTool(_Tool.freeText) : null,
                     icon: const Icon(Icons.text_fields),
                   ),
                   IconButton(
                     tooltip: 'ハイライト',
                     isSelected: _tool == _Tool.highlight,
                     onPressed: idle && (_characters?.isNotEmpty ?? false)
-                        ? () => setState(() {
-                            _tool = _Tool.highlight;
-                          })
+                        ? () => _selectTool(_Tool.highlight)
                         : null,
                     icon: const Icon(Icons.highlight),
                   ),
@@ -806,7 +929,7 @@ class _AnnotationOverlay extends CustomPainter {
         }
       }
     }
-    drawStroke(draft, color, 2);
+    drawStroke(draft, color, _inkWidth);
     final box = draftBox;
     if (box != null) {
       canvas.drawRect(
