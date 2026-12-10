@@ -103,7 +103,20 @@ pub struct QuadDto {
     pub points: Vec<PointDto>,
 }
 
-/// Flat annotation DTO for FRB transfer.
+/// Annotation subtype. A data-free enum so FRB can map it to a plain Dart enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnnotationSubtype {
+    Highlight,
+    Underline,
+    StrikeOut,
+    Ink,
+    FreeText,
+    Text,
+    /// Read-only: subtypes not editable via this API (see `unsupported_subtype`).
+    Unsupported,
+}
+
+/// Flat annotation DTO for FRB transfer. Fields not used by `subtype` are empty/default.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnnotationDto {
     pub id: String,
@@ -113,39 +126,46 @@ pub struct AnnotationDto {
     pub opacity: f32,
     pub author: Option<String>,
     pub contents: Option<String>,
-    pub kind: AnnotationKindDto,
+    pub subtype: AnnotationSubtype,
+    /// Highlight / Underline / StrikeOut.
+    pub quad_points: Vec<QuadDto>,
+    /// Ink.
+    pub strokes: Vec<Vec<PointDto>>,
+    /// Ink / FreeText.
+    pub border_width: f32,
+    /// FreeText.
+    pub text: Option<String>,
+    pub font_size: f32,
+    pub text_color: Option<ColorDto>,
+    pub border_color: Option<ColorDto>,
+    /// Text (sticky note) icon name, e.g. "Note".
+    pub icon: Option<String>,
+    /// PDF subtype name when `subtype` is `Unsupported`.
+    pub unsupported_subtype: Option<String>,
 }
 
-/// Subtype-specific annotation properties for FRB transfer.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AnnotationKindDto {
-    Highlight {
-        quad_points: Vec<QuadDto>,
-    },
-    Underline {
-        quad_points: Vec<QuadDto>,
-    },
-    StrikeOut {
-        quad_points: Vec<QuadDto>,
-    },
-    Ink {
-        strokes: Vec<Vec<PointDto>>,
-        border_width: f32,
-    },
-    FreeText {
-        text: String,
-        font_size: f32,
-        text_color: ColorDto,
-        border_color: Option<ColorDto>,
-        border_width: f32,
-    },
-    Text {
-        icon: String,
-    },
-    /// Read-only representation for subtypes not editable via this API.
-    Unsupported {
-        subtype: String,
-    },
+impl AnnotationDto {
+    fn base(value: &Annotation, subtype: AnnotationSubtype) -> Self {
+        Self {
+            id: value.id.clone(),
+            page: u32::try_from(value.page).unwrap_or(u32::MAX),
+            rect: RectDto::from(value.rect),
+            color: value.color.map(ColorDto::from),
+            opacity: value.opacity,
+            author: value.author.clone(),
+            contents: value.contents.clone(),
+            subtype,
+            quad_points: Vec::new(),
+            strokes: Vec::new(),
+            border_width: 0.0,
+            text: None,
+            font_size: 0.0,
+            text_color: None,
+            border_color: None,
+            icon: None,
+            unsupported_subtype: None,
+        }
+    }
 }
 
 impl From<Point> for PointDto {
@@ -218,27 +238,32 @@ impl TryFrom<QuadDto> for QuadPoints {
     }
 }
 
-impl From<AnnotationKind> for AnnotationKindDto {
-    fn from(value: AnnotationKind) -> Self {
-        match value {
-            AnnotationKind::Highlight { quad_points } => Self::Highlight {
-                quad_points: quad_points.into_iter().map(QuadDto::from).collect(),
+impl From<Annotation> for AnnotationDto {
+    fn from(value: Annotation) -> Self {
+        let quads = |q: &[QuadPoints]| q.iter().copied().map(QuadDto::from).collect();
+        match &value.kind {
+            AnnotationKind::Highlight { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::Highlight)
             },
-            AnnotationKind::Underline { quad_points } => Self::Underline {
-                quad_points: quad_points.into_iter().map(QuadDto::from).collect(),
+            AnnotationKind::Underline { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::Underline)
             },
-            AnnotationKind::StrikeOut { quad_points } => Self::StrikeOut {
-                quad_points: quad_points.into_iter().map(QuadDto::from).collect(),
+            AnnotationKind::StrikeOut { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::StrikeOut)
             },
             AnnotationKind::Ink {
                 strokes,
                 border_width,
-            } => Self::Ink {
+            } => Self {
                 strokes: strokes
-                    .into_iter()
-                    .map(|stroke| stroke.into_iter().map(PointDto::from).collect())
+                    .iter()
+                    .map(|stroke| stroke.iter().copied().map(PointDto::from).collect())
                     .collect(),
-                border_width,
+                border_width: *border_width,
+                ..Self::base(&value, AnnotationSubtype::Ink)
             },
             AnnotationKind::FreeText {
                 text,
@@ -246,85 +271,22 @@ impl From<AnnotationKind> for AnnotationKindDto {
                 text_color,
                 border_color,
                 border_width,
-            } => Self::FreeText {
-                text,
-                font_size,
-                text_color: ColorDto::from(text_color),
+            } => Self {
+                text: Some(text.clone()),
+                font_size: *font_size,
+                text_color: Some(ColorDto::from(*text_color)),
                 border_color: border_color.map(ColorDto::from),
-                border_width,
+                border_width: *border_width,
+                ..Self::base(&value, AnnotationSubtype::FreeText)
             },
-            AnnotationKind::Text { icon, .. } => Self::Text {
-                icon: icon.as_pdf_name().to_owned(),
+            AnnotationKind::Text { icon, .. } => Self {
+                icon: Some(icon.as_pdf_name().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Text)
             },
-            other @ (AnnotationKind::Square { .. }
-            | AnnotationKind::Circle { .. }
-            | AnnotationKind::Line { .. }
-            | AnnotationKind::Unsupported { .. }) => Self::Unsupported {
-                subtype: other.subtype_name().to_owned(),
+            other => Self {
+                unsupported_subtype: Some(other.subtype_name().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Unsupported)
             },
-        }
-    }
-}
-
-impl TryFrom<AnnotationKindDto> for AnnotationKind {
-    type Error = AnnotationError;
-
-    fn try_from(value: AnnotationKindDto) -> Result<Self, Self::Error> {
-        match value {
-            AnnotationKindDto::Highlight { quad_points } => Ok(Self::Highlight {
-                quad_points: convert_quads(quad_points)?,
-            }),
-            AnnotationKindDto::Underline { quad_points } => Ok(Self::Underline {
-                quad_points: convert_quads(quad_points)?,
-            }),
-            AnnotationKindDto::StrikeOut { quad_points } => Ok(Self::StrikeOut {
-                quad_points: convert_quads(quad_points)?,
-            }),
-            AnnotationKindDto::Ink {
-                strokes,
-                border_width,
-            } => Ok(Self::Ink {
-                strokes: strokes
-                    .into_iter()
-                    .map(|stroke| stroke.into_iter().map(Point::from).collect())
-                    .collect(),
-                border_width,
-            }),
-            AnnotationKindDto::FreeText {
-                text,
-                font_size,
-                text_color,
-                border_color,
-                border_width,
-            } => Ok(Self::FreeText {
-                text,
-                font_size,
-                text_color: RgbColor::from(text_color),
-                border_color: border_color.map(RgbColor::from),
-                border_width,
-            }),
-            AnnotationKindDto::Text { icon } => Ok(Self::Text {
-                icon: TextIcon::from_pdf_name(&icon),
-                open: false,
-            }),
-            AnnotationKindDto::Unsupported { subtype } => {
-                Err(AnnotationError::UnsupportedKind(subtype))
-            }
-        }
-    }
-}
-
-impl From<Annotation> for AnnotationDto {
-    fn from(value: Annotation) -> Self {
-        Self {
-            id: value.id,
-            page: u32::try_from(value.page).unwrap_or(u32::MAX),
-            rect: RectDto::from(value.rect),
-            color: value.color.map(ColorDto::from),
-            opacity: value.opacity,
-            author: value.author,
-            contents: value.contents,
-            kind: AnnotationKindDto::from(value.kind),
         }
     }
 }
@@ -333,6 +295,45 @@ impl TryFrom<AnnotationDto> for Annotation {
     type Error = AnnotationError;
 
     fn try_from(value: AnnotationDto) -> Result<Self, Self::Error> {
+        let kind = match value.subtype {
+            AnnotationSubtype::Highlight => AnnotationKind::Highlight {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::Underline => AnnotationKind::Underline {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::StrikeOut => AnnotationKind::StrikeOut {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::Ink => AnnotationKind::Ink {
+                strokes: value
+                    .strokes
+                    .into_iter()
+                    .map(|stroke| stroke.into_iter().map(Point::from).collect())
+                    .collect(),
+                border_width: value.border_width,
+            },
+            AnnotationSubtype::FreeText => AnnotationKind::FreeText {
+                text: value.text.ok_or_else(|| {
+                    AnnotationError::InvalidProperty("FreeText requires text".to_owned())
+                })?,
+                font_size: value.font_size,
+                text_color: value
+                    .text_color
+                    .map_or(RgbColor::new(0.0, 0.0, 0.0), RgbColor::from),
+                border_color: value.border_color.map(RgbColor::from),
+                border_width: value.border_width,
+            },
+            AnnotationSubtype::Text => AnnotationKind::Text {
+                icon: TextIcon::from_pdf_name(value.icon.as_deref().unwrap_or("Note")),
+                open: false,
+            },
+            AnnotationSubtype::Unsupported => {
+                return Err(AnnotationError::UnsupportedKind(
+                    value.unsupported_subtype.unwrap_or_default(),
+                ));
+            }
+        };
         Ok(Self {
             id: value.id,
             page: value.page as usize,
@@ -342,7 +343,7 @@ impl TryFrom<AnnotationDto> for Annotation {
             author: value.author,
             modified: None,
             contents: value.contents,
-            kind: AnnotationKind::try_from(value.kind)?,
+            kind,
         })
     }
 }
@@ -419,9 +420,20 @@ mod tests {
             opacity: 0.5,
             author: Some("tester".to_owned()),
             contents,
-            kind: AnnotationKindDto::Highlight {
-                quad_points: vec![quad],
-            },
+            quad_points: vec![quad],
+            ..AnnotationDto::from(Annotation {
+                id: String::new(),
+                page: 0,
+                rect,
+                color: None,
+                opacity: 1.0,
+                author: None,
+                modified: None,
+                contents: None,
+                kind: AnnotationKind::Highlight {
+                    quad_points: Vec::new(),
+                },
+            })
         }
     }
 
@@ -455,7 +467,8 @@ mod tests {
         assert!((got.opacity - initial.opacity).abs() < 1e-4);
         assert_eq!(got.author, initial.author);
         assert_eq!(got.contents, initial.contents);
-        assert_eq!(got.kind, initial.kind);
+        assert_eq!(got.subtype, AnnotationSubtype::Highlight);
+        assert_eq!(got.quad_points, initial.quad_points);
 
         // update -> save -> reopen verifies updated content
         let mut updated = got.clone();
@@ -477,21 +490,10 @@ mod tests {
 
         // Unsupported add returns Err("unsupported: ...")
         let unsupported = AnnotationDto {
-            id: String::new(),
-            page: 0,
-            rect: RectDto {
-                x1: 10.0,
-                y1: 10.0,
-                x2: 50.0,
-                y2: 50.0,
-            },
-            color: None,
-            opacity: 1.0,
-            author: None,
-            contents: None,
-            kind: AnnotationKindDto::Unsupported {
-                subtype: "Stamp".to_owned(),
-            },
+            subtype: AnnotationSubtype::Unsupported,
+            unsupported_subtype: Some("Stamp".to_owned()),
+            quad_points: Vec::new(),
+            ..sample_highlight(String::new(), None)
         };
         let err = after_update
             .add(unsupported)
