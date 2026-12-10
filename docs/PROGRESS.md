@@ -43,6 +43,11 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **A3 注釈の Rust コア**（PR #10）: `core/crates/annotations`。読み取り・追加・更新・削除、/AP /N 生成、読み込み時 SHA-256 による競合検知、署名付き PDF の検出。17 テスト。FRB と UI は未接続（M3）
 - [x] **CI 改善**: Gradle キャッシュ（PR #11）、Android JUnit・iOS XCTest のネイティブ単体テスト（PR #2）、iOS 統合テストの settle 不安定を決定的カーソルで解消（PR #12）
 - [x] **C4 Firebase Test Lab**（PR #4）・**C3 BrowserStack**（PR #8、手動起動のみ）
+- [x] **main へ統合**（PR #14、M1 完了。2026-12-10）
+- [x] **C7 閲覧画面のしおり**（PR #15）: ツールバーに「しおりを追加」「しおり一覧」。スマホ幅ではメニューに格納
+- [x] **C2 保存安全策**（PR #16）: 中断した書き戻しが要確認なら編集を開始しない、電子署名付き PDF の警告、保存前に pdfrx でページ数を照合して失敗時は原本に触れず中止
+- [x] **A4 注釈 API**（PR #17）: `AnnotationSession`（FRB）。平坦な `AnnotationDto` + `AnnotationSubtype`（freezed 不要）。エラーは `code: message`
+- [x] iOS 統合テストの検索欄オープン後は settle せず欄の出現を待つ（PR #18）
 
 ## 未検証（完了扱いにしない）
 - BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証（オーナーによる Secrets 登録待ち）
@@ -55,9 +60,9 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. 閲覧画面へのしおり追加ボタン（`services.bookmarks` を接続）と見開き表示
-2. C2（保存前の pdfrx 検証、起動時の `needs_review` 復旧確認 UI、署名付き PDF の警告）
-3. M3: 注釈を FRB 経由で Flutter に接続し UI を作る。P06 手書き。FreeText の日本語フォント方針を決める
+1. M3 注釈 UI（A5）: `AnnotationSession` を閲覧画面に接続。ハイライト（テキスト選択から）・手書き（Ink）・付箋（Text）・FreeText の追加/一覧/削除と保存（C2 と同じ保存前検証・書き戻し）
+2. 見開き表示（C8、`app/lib/ui/`）
+3. FreeText の日本語フォント方針を決める（埋め込み or 標準フォント参照）
 4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
 5. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
 
@@ -73,4 +78,4 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - BrowserStack: Firebase で検証できない項目。App Automate は無料 100 分、App Live は 1 端末 2 分
 
 ## 最新コミット
-- develop: `a57eb90`（PR #5 しおり統合、2026-12-10）
+- develop: PR #16 統合後（2026-12-10）。main: `0ddb975`（M1）
