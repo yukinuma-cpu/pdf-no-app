@@ -21,7 +21,7 @@ use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use history::{Edit, History};
+use history::{normalize_max_id, Edit, History};
 use lopdf::{Document, LoadOptions};
 use pdfapp_core::recovery;
 use sha2::{Digest as _, Sha256};
@@ -84,32 +84,20 @@ impl AnnotationDocument {
                 lopdf::Error::Decryption(_) => AnnotationError::Encrypted,
                 other => AnnotationError::InvalidPdf(other.to_string()),
             })?;
-        let doc = Self {
-            document,
-            workspace: recovery::default_workspace(),
-            source_sha256: Some(sha256_bytes(bytes)),
-            source_path: None,
-            text_font: None,
-            history: History::default(),
-        };
+        let mut doc = Self::from_document(document);
+        doc.source_sha256 = Some(sha256_bytes(bytes));
         doc.ensure_writable()?;
         Ok(doc)
     }
 
     /// Wrap an already-loaded `lopdf::Document` directly.
     pub fn from_document(document: Document) -> Self {
-        Self {
-            document,
-            workspace: recovery::default_workspace(),
-            source_sha256: None,
-            source_path: None,
-            text_font: None,
-            history: History::default(),
-        }
+        Self::from_document_in(document, &recovery::default_workspace())
     }
 
     /// Wrap an already-loaded `lopdf::Document` with an explicit journal workspace.
-    pub fn from_document_in(document: Document, workspace: &Path) -> Self {
+    pub fn from_document_in(mut document: Document, workspace: &Path) -> Self {
+        normalize_max_id(&mut document);
         Self {
             document,
             workspace: workspace.to_path_buf(),
@@ -247,33 +235,23 @@ impl AnnotationDocument {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.history.undo.is_empty()
+        self.history.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.history.redo.is_empty()
+        self.history.can_redo()
     }
 
     /// Reverse the most recent edit, returning false if the history is empty.
     pub fn undo(&mut self) -> Result<bool, AnnotationError> {
         self.ensure_writable()?;
-        let Some(mut change) = self.history.undo.pop_back() else {
-            return Ok(false);
-        };
-        change.swap(&mut self.document);
-        self.history.redo.push(change);
-        Ok(true)
+        Ok(self.history.undo(&mut self.document))
     }
 
     /// Reapply the most recently undone edit, returning false if none remain.
     pub fn redo(&mut self) -> Result<bool, AnnotationError> {
         self.ensure_writable()?;
-        let Some(mut change) = self.history.redo.pop() else {
-            return Ok(false);
-        };
-        change.swap(&mut self.document);
-        self.history.undo.push_back(change);
-        Ok(true)
+        Ok(self.history.redo(&mut self.document))
     }
 
     /// Save atomically through `pdfapp_core::recovery::save` and verify the

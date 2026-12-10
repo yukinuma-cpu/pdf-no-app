@@ -2091,14 +2091,57 @@ fn history_keeps_latest_100_edits_and_new_edit_discards_redo() -> TestResult {
 }
 
 #[test]
+fn undo_restores_object_number_for_a_new_annotation() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let before = doc.document().max_id;
+    doc.add(&history_note())?;
+    let after = doc.document().max_id;
+    assert!(after > before);
+    assert!(doc.undo()?);
+    assert_eq!(doc.document().max_id, before);
+    assert!(doc.redo()?);
+    assert_eq!(doc.document().max_id, after);
+    assert!(doc.undo()?);
+
+    let mut replacement = history_note();
+    replacement.contents = Some("replacement".to_owned());
+    replacement.id = doc.add(&replacement)?;
+    assert_eq!(doc.list(), vec![replacement]);
+    assert_eq!(doc.document().max_id, after);
+    assert!(!doc.can_redo());
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn undo_preserves_existing_objects_when_input_max_id_is_too_small() -> TestResult {
+    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let existing = raw.objects.clone();
+    let max_id = existing.keys().map(|id| id.0).max();
+    raw.max_id = 0;
+    let mut doc = AnnotationDocument::from_document(raw);
+    assert_eq!(Some(doc.document().max_id), max_id);
+    doc.add(&history_note())?;
+    assert!(doc.undo()?);
+    assert_eq!(doc.document().objects, existing);
+    assert_eq!(Some(doc.document().max_id), max_id);
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
 fn undo_after_save_changes_only_memory_until_next_save() -> TestResult {
     let dir = tempfile::tempdir()?;
     let workspace = dir.path().join("workspace");
     let target = dir.path().join("history.pdf");
     let raw = Document::load_mem(&make_blank_pdf(1)?)?;
     let mut doc = AnnotationDocument::from_document_in(raw, &workspace);
+    doc.save(&target)?;
+    let original = Document::load(&target)?;
+    let original_size = original.trailer.get(b"Size")?.as_i64()?;
     let id = doc.add(&history_note())?;
     doc.save(&target)?;
+    assert!(Document::load(&target)?.trailer.get(b"Size")?.as_i64()? > original_size);
     assert!(doc.can_undo());
     assert!(doc.undo()?);
     assert!(doc.list().is_empty());
@@ -2108,6 +2151,10 @@ fn undo_after_save_changes_only_memory_until_next_save() -> TestResult {
     );
     doc.save(&target)?;
     let saved = AnnotationDocument::open_in(&target, &workspace)?;
+    assert_eq!(
+        saved.document().trailer.get(b"Size")?.as_i64()?,
+        original_size
+    );
     assert!(saved.list().is_empty());
     assert!(!saved.can_undo());
     assert_all_references_valid(saved.document())?;
