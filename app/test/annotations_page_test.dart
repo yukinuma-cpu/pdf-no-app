@@ -180,9 +180,24 @@ void main() {
     await _open(tester, _Store(), rotated: true);
     expect(find.text('回転したページには注釈を追加できません。'), findsOneWidget);
     expect(
-      tester.widget<IconButton>(find.byTooltip('付箋を追加')).onPressed,
+      tester
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (widget) => widget is IconButton && widget.tooltip == '付箋を追加',
+            ),
+          )
+          .onPressed,
       isNull,
     );
-    expect(tester.widget<IconButton>(find.byTooltip('手書き')).onPressed, isNull);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (widget) => widget is IconButton && widget.tooltip == '手書き',
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
   }, timeout: const Timeout(Duration(seconds: 60)));
 }
