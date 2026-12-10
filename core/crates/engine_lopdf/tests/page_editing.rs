@@ -765,3 +765,208 @@ try {
     assert!(status.success());
     Ok(())
 }
+
+#[test]
+fn duplicate_copies_annotations_and_repairs_relationships() -> TestResult {
+    let mut input = fixture(&[100, 200], "Helvetica");
+    let page_id = input.get_pages()[&1];
+    let annotation = input.new_object_id();
+    let popup = input.add_object(dictionary! {
+        "Subtype" => "Popup", "Parent" => annotation, "P" => page_id,
+    });
+    input.objects.insert(
+        annotation,
+        dictionary! {
+            "Subtype" => "Text", "Popup" => popup, "P" => page_id,
+        }
+        .into(),
+    );
+    let reply = input.add_object(dictionary! {
+        "Subtype" => "Text", "IRT" => annotation, "P" => page_id,
+    });
+    let widget = input.add_object(dictionary! {
+        "Subtype" => "Widget", "FT" => "Tx", "P" => page_id,
+    });
+    input.catalog_mut()?.set(
+        "AcroForm",
+        dictionary! { "Fields" => vec![Object::Reference(widget)] },
+    );
+    let page = input.get_dictionary_mut(page_id)?;
+    page.set(
+        "Annots",
+        vec![annotation, popup, reply, widget]
+            .into_iter()
+            .map(Object::Reference)
+            .collect::<Vec<_>>(),
+    );
+    page.set("StructParents", 2);
+
+    let directory = tempfile::tempdir()?;
+    let mut editor = LopdfEditor::from_bytes(&bytes(&mut input)?)?;
+    editor.duplicate(&[0])?;
+    let path = directory.path().join("duplicate.pdf");
+    let output = round_trip(&mut editor, &path)?;
+    assert_eq!(engine_lopdf::validate(&path)?, 3);
+    let ids = output.get_pages();
+    let original = output.get_dictionary(ids[&1])?;
+    let duplicate = output.get_dictionary(ids[&2])?;
+    assert_ne!(ids[&1], ids[&2]);
+    for key in [b"Contents".as_slice(), b"Resources"] {
+        assert_eq!(
+            original.get(key)?.as_reference()?,
+            duplicate.get(key)?.as_reference()?
+        );
+    }
+    assert!(!duplicate.has(b"StructParents"));
+    let annots = duplicate.get(b"Annots")?.as_array()?;
+    assert_eq!(annots.len(), 3);
+    let new_ids = annots
+        .iter()
+        .map(Object::as_reference)
+        .collect::<Result<Vec<_>, _>>()?;
+    let copies = new_ids
+        .iter()
+        .map(|&id| output.get_dictionary(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (new, original) in new_ids.iter().zip([annotation, popup, reply]) {
+        assert_ne!(*new, original);
+    }
+    assert_eq!(original.get(b"Annots")?.as_array()?.len(), 4);
+    for copy in &copies {
+        assert_eq!(copy.get(b"P")?.as_reference()?, ids[&2]);
+        assert_ne!(copy.get(b"Subtype")?.as_name()?, b"Widget");
+    }
+    assert_eq!(copies[0].get(b"Popup")?.as_reference()?, new_ids[1]);
+    assert_eq!(copies[1].get(b"Parent")?.as_reference()?, new_ids[0]);
+    assert_eq!(copies[2].get(b"IRT")?.as_reference()?, new_ids[0]);
+    Ok(())
+}
+
+#[test]
+fn split_preserves_existing_outputs_and_validates_every_part() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let existing = directory.path().join("sample (1).pdf");
+    std::fs::write(&existing, b"existing")?;
+    let editor = editor(&[100, 200, 300, 400, 500], "Helvetica")?;
+    let files = editor.split(&[0..2, 2..5], directory.path(), "sample")?;
+    assert_eq!(
+        files,
+        [
+            directory.path().join("sample (2).pdf"),
+            directory.path().join("sample (3).pdf")
+        ]
+    );
+    assert_eq!(std::fs::read(existing)?, b"existing");
+    assert_eq!(engine_lopdf::validate(&files[0])?, 2);
+    assert_eq!(engine_lopdf::validate(&files[1])?, 3);
+    assert!(editor
+        .split(&[0..2, 2..9], directory.path(), "bad")
+        .is_err());
+    assert_eq!(std::fs::read_dir(directory.path())?.count(), 3);
+    Ok(())
+}
+
+fn numeric_array(document: &Document, dictionary: &Dictionary, key: &[u8]) -> TestResult<Vec<f32>> {
+    dictionary
+        .get_deref(key, document)?
+        .as_array()?
+        .iter()
+        .map(|object| Ok(object.as_float()?))
+        .collect()
+}
+
+#[test]
+fn crop_converts_rotated_coordinates_and_clamps_boxes() -> TestResult {
+    let mut input = fixture(&[100], "Helvetica");
+    let page = input.get_dictionary_mut(input.get_pages()[&1])?;
+    for key in ["TrimBox", "BleedBox", "ArtBox"] {
+        page.set(key, vec![Object::from(0), 0.into(), 100.into(), 400.into()]);
+    }
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("crop.pdf");
+    let mut editor = LopdfEditor::from_bytes(&bytes(&mut input)?)?;
+    editor.set_crop_box(&[0], [10.0, 20.0, 500.0, 80.0])?;
+    let output = round_trip(&mut editor, &path)?;
+    let page = output.get_dictionary(output.get_pages()[&1])?;
+    for key in [b"CropBox".as_slice(), b"TrimBox", b"BleedBox", b"ArtBox"] {
+        assert_eq!(
+            numeric_array(&output, page, key)?,
+            [25.0, 15.0, 85.0, 400.0]
+        );
+    }
+    editor.reset_crop_box(&[0])?;
+    let reset = round_trip(&mut editor, &path)?;
+    assert!(!reset.get_dictionary(reset.get_pages()[&1])?.has(b"CropBox"));
+    Ok(())
+}
+
+#[test]
+fn resize_wraps_content_array_and_moves_annotation_geometry() -> TestResult {
+    let mut input = fixture(&[100], "Helvetica");
+    let id = input.get_pages()[&1];
+    let first = input.get_dictionary(id)?.get(b"Contents")?.as_reference()?;
+    let second = input.add_object(Stream::new(Dictionary::new(), b"1 2 m\n".to_vec()));
+    let points = vec![Object::from(10), 20.into(), 30.into(), 40.into()];
+    let annotation = input.add_object(dictionary! {
+        "Subtype" => "Ink", "P" => id, "Rect" => points.clone(),
+        "QuadPoints" => [points.clone(), points.clone()].concat(),
+        "InkList" => vec![Object::Array(points)],
+    });
+    let page = input.get_dictionary_mut(id)?;
+    page.set(
+        "Contents",
+        vec![Object::Reference(first), Object::Reference(second)],
+    );
+    page.set("Annots", vec![Object::Reference(annotation)]);
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("resize.pdf");
+    let mut editor = LopdfEditor::from_bytes(&bytes(&mut input)?)?;
+    editor.resize_pages(&[0], 800.0, 300.0, "contain")?;
+    let output = round_trip(&mut editor, &path)?;
+    let page = output.get_dictionary(output.get_pages()[&1])?;
+    for key in [b"MediaBox".as_slice(), b"CropBox"] {
+        assert_eq!(numeric_array(&output, page, key)?, [0.0, 0.0, 300.0, 800.0]);
+    }
+    let streams = page.get(b"Contents")?.as_array()?;
+    assert_eq!(streams.len(), 4);
+    assert_eq!(streams[1].as_reference()?, first);
+    assert_eq!(streams[2].as_reference()?, second);
+    assert_eq!(
+        output
+            .get_object(streams[0].as_reference()?)?
+            .as_stream()?
+            .content,
+        b"q 2 0 0 2 50 0 cm\n"
+    );
+    assert_eq!(
+        output
+            .get_object(streams[3].as_reference()?)?
+            .as_stream()?
+            .content,
+        b"\nQ\n"
+    );
+    let annotation = output.get_dictionary(annotation)?;
+    let moved = [70.0, 40.0, 110.0, 80.0];
+    assert_eq!(numeric_array(&output, annotation, b"Rect")?, moved);
+    assert_eq!(
+        numeric_array(&output, annotation, b"QuadPoints")?,
+        [moved, moved].concat()
+    );
+    let ink = annotation.get(b"InkList")?.as_array()?[0].as_array()?;
+    assert_eq!(
+        ink.iter()
+            .map(Object::as_float)
+            .collect::<Result<Vec<_>, _>>()?,
+        moved
+    );
+
+    editor.resize_pages(&[0], 400.0, 500.0, "none")?;
+    let resized = round_trip(&mut editor, &path)?;
+    let page = resized.get_dictionary(resized.get_pages()[&1])?;
+    assert_eq!(page.get(b"Contents")?, &Object::Array(streams.clone()));
+    assert_eq!(
+        numeric_array(&resized, page, b"MediaBox")?,
+        [0.0, 0.0, 500.0, 400.0]
+    );
+    Ok(())
+}

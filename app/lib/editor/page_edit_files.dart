@@ -104,6 +104,27 @@ Future<void> writePageEdits(
           await editor.reorder(order: edit.indices);
         case PageEditKind.insertBlank:
           await editor.insertBlank(index: edit.indices.single);
+        case PageEditKind.duplicate:
+          await editor.duplicate(pages: edit.indices);
+        case PageEditKind.crop:
+          final crop = edit.crop!;
+          await editor.setCropBox(
+            pages: edit.indices,
+            left: crop.left,
+            top: crop.top,
+            right: crop.right,
+            bottom: crop.bottom,
+          );
+        case PageEditKind.resetCrop:
+          await editor.resetCropBox(pages: edit.indices);
+        case PageEditKind.resize:
+          final size = edit.size!;
+          await editor.resizePages(
+            pages: edit.indices,
+            widthPt: size.widthPt,
+            heightPt: size.heightPt,
+            fit: size.contain ? 'contain' : 'none',
+          );
       }
     }
     await write(editor);

@@ -1,6 +1,7 @@
 //! lopdf implementation of the page editing boundary.
 
 mod navigation;
+mod page_extensions;
 mod page_labels;
 mod page_removal;
 mod page_tree;
@@ -405,16 +406,18 @@ impl PdfEditor for LopdfEditor {
             &self.workspace,
             target,
             |file| self.document.save_to(file),
-            |path| {
-                let saved_count = validate(path).map_err(|err| err.to_string())?;
-                if saved_count != count {
-                    return Err("page count changed while saving".to_owned());
-                }
-                Ok(())
-            },
+            |path| verify_page_count(path, count),
         )?;
         Ok(())
     }
+}
+
+fn verify_page_count(path: &Path, count: usize) -> Result<(), String> {
+    let saved_count = validate(path).map_err(|err| err.to_string())?;
+    if saved_count != count {
+        return Err("page count changed while saving".to_owned());
+    }
+    Ok(())
 }
 
 /// Strictly reparse a PDF and validate its page tree and internal references.

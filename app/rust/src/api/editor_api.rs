@@ -72,6 +72,57 @@ impl EditorSession {
         self.with_editor(|editor| editor.save(Path::new(&path)))
     }
 
+    pub fn duplicate(&self, pages: Vec<u32>) -> Result<(), String> {
+        self.with_editor(|editor| editor.duplicate(&indices(pages)))
+    }
+
+    /// Each pair is a zero-based start and an exclusive end.
+    pub fn split(
+        &self,
+        starts: Vec<u32>,
+        ends: Vec<u32>,
+        output_dir: String,
+        base_name: String,
+    ) -> Result<Vec<String>, String> {
+        if starts.len() != ends.len() {
+            return Err("split range endpoints do not match".to_owned());
+        }
+        let ranges: Vec<_> = starts
+            .into_iter()
+            .zip(ends)
+            .map(|(start, end)| start as usize..end as usize)
+            .collect();
+        self.with_editor(|editor| editor.split(&ranges, Path::new(&output_dir), &base_name))?
+            .into_iter()
+            .map(path_string)
+            .collect()
+    }
+
+    pub fn set_crop_box(
+        &self,
+        pages: Vec<u32>,
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| editor.set_crop_box(&indices(pages), [left, top, right, bottom]))
+    }
+
+    pub fn reset_crop_box(&self, pages: Vec<u32>) -> Result<(), String> {
+        self.with_editor(|editor| editor.reset_crop_box(&indices(pages)))
+    }
+
+    pub fn resize_pages(
+        &self,
+        pages: Vec<u32>,
+        width_pt: f64,
+        height_pt: f64,
+        fit: String,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| editor.resize_pages(&indices(pages), width_pt, height_pt, &fit))
+    }
+
     fn with_editor<T>(
         &self,
         action: impl FnOnce(&mut LopdfEditor) -> Result<T, EditError>,
