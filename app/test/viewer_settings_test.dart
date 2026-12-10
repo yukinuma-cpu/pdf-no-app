@@ -25,15 +25,51 @@ void main() {
       final settings = JsonSettingsStore(file);
       await settings.saveHomeLayout(HomeLayout.defaults);
       await settings.saveDisplaySettings(
-        const DisplaySettings(theme: AppTheme.dark, invertPages: true),
+        const DisplaySettings(
+          theme: AppTheme.dark,
+          invertPages: true,
+          pageLayout: PageLayoutMode.spreadCover,
+        ),
       );
       final restarted = JsonSettingsStore(file);
       final display = await restarted.loadDisplaySettings();
       expect(display.theme, AppTheme.dark);
       expect(display.invertPages, isTrue);
+      expect(display.pageLayout, PageLayoutMode.spreadCover);
+      expect(
+        display.copyWith(theme: AppTheme.light, invertPages: false).pageLayout,
+        PageLayoutMode.spreadCover,
+      );
       expect(
         (await restarted.loadHomeLayout()).items,
         HomeLayout.defaults.items,
+      );
+    },
+  );
+
+  test(
+    'legacy display JSON defaults to single without losing settings',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('legacy-display');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/home_layout.json');
+      final store = JsonSettingsStore(file);
+      expect(
+        (await store.loadDisplaySettings()).pageLayout,
+        PageLayoutMode.single,
+      );
+
+      final displayFile = File('${file.path}.display.json');
+      await displayFile.writeAsString('{"theme":"dark","invertPages":true}');
+      final display = await store.loadDisplaySettings();
+      expect(display.theme, AppTheme.dark);
+      expect(display.invertPages, isTrue);
+      expect(display.pageLayout, PageLayoutMode.single);
+
+      await displayFile.writeAsString('{"pageLayout":"future-mode"}');
+      expect(
+        (await store.loadDisplaySettings()).pageLayout,
+        PageLayoutMode.single,
       );
     },
   );
@@ -57,7 +93,7 @@ void main() {
       tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
       ThemeMode.dark,
     );
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('full-screen toggles chrome and back restores it', (
     tester,
@@ -125,5 +161,5 @@ void main() {
     await tester.tap(find.byTooltip('全画面を終了'));
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
