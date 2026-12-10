@@ -71,20 +71,22 @@ jobs:
           workspaces: app/rust
       - run: flutter pub get
       - name: Build debug app APK
-        run: |
-          if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
-            flutter build apk --debug --target integration_test/all_test.dart
-          else
-            flutter build apk --debug
-          fi
-      - name: Build instrumentation APK
+        if: env.ANDROID_TEST_TYPE != 'instrumentation'
+        run: flutter build apk --debug
+      - name: Configure Android instrumentation build
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        run: flutter build apk --debug --config-only --target integration_test/all_test.dart
+      - name: Build instrumentation APKs
         if: env.ANDROID_TEST_TYPE == 'instrumentation'
         working-directory: app/android
-        run: ./gradlew app:assembleAndroidTest -Ptarget=integration_test/all_test.dart
+        run: |
+          ./gradlew app:assembleAndroidTest
+          ./gradlew app:assembleDebug -Ptarget="$PWD/../integration_test/all_test.dart"
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: app/build/app/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: env.ANDROID_TEST_TYPE == 'instrumentation'
@@ -148,7 +150,7 @@ jobs:
           test_args=()
           if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
             timeout=15m
-            test_args=(--test app-debug-androidTest.apk)
+            test_args=(--test app-debug-androidTest.apk --no-use-orchestrator --no-performance-metrics --no-record-video)
           fi
           set +e
           gcloud firebase test android run \
@@ -169,6 +171,28 @@ jobs:
             jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
+      - name: Summarize Android instrumentation diagnostics
+        if: failure() && steps.run.outcome == 'failure' && env.ANDROID_TEST_TYPE == 'instrumentation'
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          {
+            echo '### Android instrumentation diagnostics'
+            if [ -z "$url" ]; then
+              echo 'Test Lab did not report a raw results directory.'
+              exit 0
+            fi
+            mkdir -p raw
+            if ! timeout 120s gcloud storage cp -r "gs://${url%/}/" raw/ --no-user-output-enabled; then
+              echo 'The raw results download failed or timed out. Any downloaded logs are checked below.'
+            fi
+            pattern='AndroidRuntime|FATAL EXCEPTION|INSTRUMENTATION_(FAILED|STATUS|RESULT|CODE)|AndroidJUnitRunner|FlutterTestRunner|INSTALL_FAILED|Unable to instantiate|UnsatisfiedLinkError|No tests found|Infrastructure error'
+            echo '~~~text'
+            if ! find raw -type f \( -iname '*logcat*' -o -iname '*instrumentation*.txt' -o -iname '*instrumentation*.log' -o -name 'output.log' \) \
+              -exec grep -aHim 40 -E "$pattern" {} + | awk 'NR <= 100 {print substr($0, 1, 500)} END {exit NR == 0}'; then
+              echo 'No matching lines were found in the downloaded device logs.'
+            fi
+            echo '~~~'
+          } | tee android-diagnostics.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -177,6 +201,7 @@ jobs:
             run.log
             result.json
             models.json
+            android-diagnostics.txt
           retention-days: 14
 
   build-ios-tests:

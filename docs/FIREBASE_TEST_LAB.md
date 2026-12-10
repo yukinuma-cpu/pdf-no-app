@@ -16,7 +16,12 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
 - iOS は `ios_entry` を XCTest に組み込み、iPhone 実機 1 台で実行する。`form=VIRTUAL` は Android に適用される。
 - `testlab/**` への push でも起動する。push 時は Android が Robo（`testlab/instr-*` は instrumentation）、iOS が `all_test.dart`。`testlab/android-*` は Android のみ、`testlab/ios-*` は iOS のみを実行する。
 - 所要時間の目安は、ビルドと端末の待ち時間を含めて数十分（キャッシュ状況と端末の空きにより変動）。端末上のタイムアウトは Android instrumentation が 15 分、Robo が 3 分、iOS XCTest が 10 分。
-- 結果はジョブサマリーと artifact（`run.log`・`result.json`・端末一覧）。動画・スクリーンショット・logcat は Firebase コンソールの Test Lab に残る。
+- 結果はジョブサマリーと artifact（`run.log`・`result.json`・端末一覧）。Android instrumentation が失敗すると Cloud Storage の端末ログを取得し、インストール失敗・runner・クラッシュに関する行をジョブサマリーと `android-diagnostics.txt` に出す。ログが取得できない場合もサマリーに表示する。
+
+### Android instrumentation のビルドと起動
+
+- CI では `flutter build apk --debug --config-only` で Gradle 用の設定を生成する。`app/android` で `./gradlew app:assembleAndroidTest`、次に `./gradlew app:assembleDebug -Ptarget="$PWD/../integration_test/all_test.dart"` を実行する。[Flutter integration_test の手順](https://github.com/flutter/flutter/tree/stable/packages/integration_test#firebase-test-lab)
+- `AndroidJUnitRunner` が `MainActivityTest` の `FlutterTestRunner` を実行する。AndroidX Test は runner 1.3.0、rules 1.2.0、Espresso 3.3.0 を使用する。切り分けの間は instrumentation の Orchestrator、パフォーマンス計測、動画収録を無効にする。[gcloud のオプション](https://docs.cloud.google.com/sdk/gcloud/reference/firebase/test/android/run)
 
 ## 無料枠
 
@@ -24,6 +29,8 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
 - 再実行の前に残り枠を確認する。上限に達したときは Spark プランを維持し、翌日に回す。
 
 ## 実行記録
+
+- T1（iPhone SE 3、iOS 26.3、ja_JP）では注釈の保存・再オープンが成功した。app-local ファイルは削除後の再オープンが `permission_lost` になり、ビューアー検索は 0 件のままタイムアウトした。Android instrumentation は報告上 3 回ともインフラエラーで、提供されたジョブログが空のため起動失敗の原因は未特定。修正後の実機再検証は未実施。
 
 - 2026-12-10 初回（run 48345875932, `testlab/first-run`）: WIF 認証成功、Spark のまま実行。Robo テスト 3 分で 2 台とも Passed。
   - スマホ: `yogi`（API 37、実機、ja_JP 縦）
