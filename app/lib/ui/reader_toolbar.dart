@@ -15,6 +15,7 @@ enum _ReaderMenuAction {
   addBookmark,
   bookmarks,
   annotations,
+  forms,
   single(PageLayoutMode.single),
   spread(PageLayoutMode.spread),
   spreadCover(PageLayoutMode.spreadCover),
@@ -54,6 +55,7 @@ class ReaderToolbar extends StatefulWidget {
     required this.reader,
     this.bookmarks,
     this.onAnnotations,
+    this.onForms,
     this.pageLayout = PageLayoutMode.single,
     this.onPageLayoutChanged,
     this.bindingDirection = BindingDirection.leftToRight,
@@ -64,6 +66,7 @@ class ReaderToolbar extends StatefulWidget {
 
   final ReaderActions reader;
   final VoidCallback? onAnnotations;
+  final VoidCallback? onForms;
   final PageLayoutMode pageLayout;
   final ValueChanged<PageLayoutMode>? onPageLayoutChanged;
   final BindingDirection bindingDirection;
@@ -354,6 +357,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       if (widget.printDocument != null ||
                           bookmarksInMenu ||
                           widget.onAnnotations != null ||
+                          widget.onForms != null ||
                           widget.onPageLayoutChanged != null ||
                           (widget.onBindingDirectionChanged != null &&
                               widget.pageLayout != PageLayoutMode.single))
@@ -370,6 +374,8 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                                 unawaited(_showBookmarks());
                               case _ReaderMenuAction.annotations:
                                 widget.onAnnotations?.call();
+                              case _ReaderMenuAction.forms:
+                                widget.onForms?.call();
                               case _ReaderMenuAction.single:
                               case _ReaderMenuAction.spread:
                               case _ReaderMenuAction.spreadCover:
@@ -409,6 +415,11 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                               const PopupMenuItem(
                                 value: _ReaderMenuAction.annotations,
                                 child: Text('注釈'),
+                              ),
+                            if (widget.onForms != null)
+                              const PopupMenuItem(
+                                value: _ReaderMenuAction.forms,
+                                child: Text('フォーム入力'),
                               ),
                             if (widget.printDocument != null)
                               const PopupMenuItem(

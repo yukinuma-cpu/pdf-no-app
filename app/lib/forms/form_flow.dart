@@ -1,0 +1,196 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
+
+import '../annotations/annotation_geometry.dart';
+import '../editor/page_edit_files.dart';
+import '../home/settings_store.dart';
+import '../platform/file_access.dart';
+import '../src/rust/api/annotation_api.dart';
+import '../src/rust/api/forms_api.dart';
+import 'form_errors.dart';
+import 'form_store.dart';
+import 'forms_page.dart';
+
+typedef FormEditResult = ({PickedDocument? copy});
+
+Future<FormEditResult?> editForms(
+  BuildContext context, {
+  required String title,
+  required String documentKey,
+  required FileAccessApi access,
+  required SettingsStore settings,
+  required int initialPage,
+}) async {
+  Directory? directory;
+  FormSession? session;
+  ValueNotifier<PdfDocument>? preview;
+  try {
+    final writable = await access.canWrite(documentKey);
+    if (writable &&
+        await access.recoverWriteBack(documentKey) ==
+            WriteBackRecoveryResult.needsReview) {
+      if (context.mounted) {
+        await _notice(
+          context,
+          '前回の保存が中断されました',
+          '元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。',
+        );
+      }
+      return null;
+    }
+
+    final temporary = await getTemporaryDirectory();
+    final working = directory = await temporary.createTemp('forms-');
+    final source = File('${working.path}/original.pdf');
+    final input = await access.openForRead(documentKey);
+    try {
+      await File(input.path).openRead().pipe(source.openWrite());
+    } finally {
+      await access.close(input.handleId);
+    }
+
+    final editing = session = await FormSession.open(path: source.path);
+    final store = SessionFormStore(editing);
+    // F1 allows reading XFA fields and checks editability at save time.
+    // Probe on a disposable output before presenting even an empty form.
+    var revision = 0;
+    String nextOutput() => '${working.path}/form-${revision++}.pdf';
+    final probe = nextOutput();
+    await editing.save(path: probe);
+    await File(probe).delete();
+    final fields = await store.fields();
+    if (!context.mounted) {
+      return null;
+    }
+    if (fields.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('この PDF には入力欄がありません')));
+      return null;
+    }
+
+    final pages = <PageGeometry>[];
+    final geometry = await AnnotationSession.open(path: source.path);
+    try {
+      final count = await geometry.pageCount();
+      for (var page = 0; page < count; page++) {
+        final item = await geometry.pageGeometry(page: page);
+        pages.add(PageGeometry(cropBox: item.cropBox, rotation: item.rotation));
+      }
+    } finally {
+      geometry.dispose();
+    }
+    await pdfrxFlutterInitialize();
+    Future<PdfDocument> openPreview(String path) =>
+        PdfDocument.openFile(path, useProgressiveLoading: false);
+
+    final current = preview = ValueNotifier(await openPreview(source.path));
+    if (pages.isEmpty || pages.length != current.value.pages.length) {
+      throw StateError('Form page count differs from the preview.');
+    }
+    String? previewPath;
+    Future<void> refreshPreview() async {
+      final path = nextOutput();
+      await editing.save(path: path);
+      final next = await openPreview(path);
+      final previous = current.value;
+      final previousPath = previewPath;
+      previewPath = path;
+      current.value = next;
+      await WidgetsBinding.instance.endOfFrame;
+      await previous.dispose();
+      if (previousPath != null) {
+        await File(previousPath).delete();
+      }
+    }
+
+    if (!await settings.loadFormScriptNoticeSeen() && context.mounted) {
+      await _notice(context, 'フォーム入力', '計算・自動入力などのスクリプトは動きません');
+      await settings.saveFormScriptNoticeSeen();
+    }
+    if (!context.mounted) {
+      return null;
+    }
+    final route = MaterialPageRoute<FormEditResult>(
+      builder: (context) => ValueListenableBuilder(
+        valueListenable: current,
+        builder: (context, document, _) => FormsPage<FormEditResult>(
+          title: title,
+          initialPage: initialPage,
+          pages: pages,
+          initialFields: fields,
+          store: store,
+          canOverwrite: writable,
+          refreshPreview: refreshPreview,
+          preview: (page) => PdfPageView(
+            key: ObjectKey(document),
+            document: document,
+            pageNumber: page + 1,
+            decoration: const BoxDecoration(color: Colors.white),
+          ),
+          save: (name) async {
+            final path = nextOutput();
+            await editing.save(path: path);
+            if (name == null) {
+              await writeBackVerifiedPdf(
+                access,
+                documentKey,
+                path,
+                expectedOriginal: source.path,
+                pageCount: pages.length,
+                validate: validateSavedPdf,
+              );
+              return (copy: null);
+            }
+            await requireValidSavedPdf(path, pages.length, validateSavedPdf);
+            final copy = await createPdf(name, (output) async {
+              await File(path).copy(output);
+            });
+            return (copy: copy);
+          },
+        ),
+      ),
+    );
+    final result = await Navigator.of(context).push(route);
+    await route.completed;
+    return result;
+  } catch (error) {
+    if (context.mounted) {
+      final message = formErrorMessage(error, fallback: 'フォーム入力を開けませんでした。');
+      await _notice(context, 'フォーム入力', message);
+    }
+    return null;
+  } finally {
+    try {
+      session?.dispose();
+      await preview?.value.dispose();
+    } catch (error) {
+      debugPrint('フォームセッションの解放: $error');
+    } finally {
+      preview?.dispose();
+      try {
+        await directory?.delete(recursive: true);
+      } catch (error) {
+        debugPrint('フォームの一時ファイルの削除: $error');
+      }
+    }
+  }
+}
+
+Future<void> _notice(BuildContext context, String title, String message) =>
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
+    );

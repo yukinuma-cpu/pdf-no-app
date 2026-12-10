@@ -9,12 +9,55 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_flow.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
+import '../forms/form_flow.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
+import '../src/rust/api/core_api.dart' as core;
 import '../workspace/workspace.dart';
 import 'page_layout.dart';
+import 'pdf_password.dart';
 import 'reader_toolbar.dart';
+
+typedef PdfDirectionReader = Future<String?> Function({required String path});
+
+Future<BindingDirection?> readDocumentBindingDirection({
+  required SettingsStore settings,
+  required String documentKey,
+  required Future<String> path,
+  required PdfDirectionReader readPdfDirection,
+}) async {
+  final String localPath;
+  try {
+    localPath = await path;
+  } catch (_) {
+    return null;
+  }
+  try {
+    final saved = await settings.loadDocumentBindingDirection(documentKey);
+    if (saved != null) {
+      return saved;
+    }
+  } catch (error) {
+    debugPrint('document binding settings: $error');
+  }
+  try {
+    return await readPdfDirection(path: localPath) == 'r2l'
+        ? BindingDirection.rightToLeft
+        : null;
+  } catch (error) {
+    debugPrint('PDF reading direction: $error');
+    return null;
+  }
+}
+
+class _DocumentBinding {
+  _DocumentBinding(this.revision);
+
+  final Object? revision;
+  BindingDirection? direction;
+  bool loaded = false;
+}
 
 /// タブ・分割・フローティングを表示するワークスペース画面。
 /// この画面には広告を表示しない（D-002）。
@@ -27,6 +70,9 @@ class WorkspacePage extends StatefulWidget {
     required this.onChanged,
     required this.display,
     required this.onDisplayChanged,
+    this.readPdfDirection = core.pdfReadingDirection,
+    this.passwords,
+    this.openPdf = openViewerPdf,
   });
 
   final Workspace initial;
@@ -35,6 +81,9 @@ class WorkspacePage extends StatefulWidget {
   final ValueChanged<Workspace> onChanged;
   final ValueNotifier<DisplaySettings> display;
   final Future<void> Function(DisplaySettings) onDisplayChanged;
+  final PdfDirectionReader readPdfDirection;
+  final Map<String, ViewerPassword>? passwords;
+  final OpenViewerPdf openPdf;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -42,7 +91,11 @@ class WorkspacePage extends StatefulWidget {
 
 class _WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
-  final _readers = <String, ReaderActions>{};
+  final _readers = <String, _PdfReader>{};
+  final _bindings = <String, _DocumentBinding>{};
+  late final _passwords = widget.passwords ?? <String, ViewerPassword>{};
+  Future<void> _passwordDialogs = Future.value();
+  bool _returningHome = false;
   bool _fullScreen = false;
   bool _fileAction = false;
   Future<void> _systemUiChange = Future.value();
@@ -76,6 +129,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
   @override
   void dispose() {
     if (_fullScreen) _setSystemUi(false);
+    if (widget.passwords == null) {
+      for (final password in _passwords.values) {
+        password.close();
+      }
+    }
     super.dispose();
   }
 
@@ -96,9 +154,14 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final view = _w.allViews.where((view) => view.id == id).firstOrNull;
     if (view == null) return;
     final next = _w.closeView(id);
+    final last = !next.openDocumentKeys.contains(view.documentKey);
+    if (last) {
+      _bindings.remove(view.documentKey);
+      _passwords.remove(view.documentKey)?.close();
+    }
     final closing = widget.documents.close(
       view,
-      last: !next.openDocumentKeys.contains(view.documentKey),
+      last: last,
       afterUnmount: WidgetsBinding.instance.endOfFrame,
     );
     _set(next);
@@ -113,6 +176,46 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }
 
+  Future<String?> _requestPassword(ViewState view, bool incorrect) {
+    final request = _passwordDialogs.then((_) async {
+      if (!mounted || _returningHome) {
+        return null;
+      }
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) {
+        return null;
+      }
+      final visible = _w.visibleViewIds;
+      final views = _w.allViews.where(
+        (item) =>
+            item.documentKey == view.documentKey && visible.contains(item.id),
+      );
+      final target =
+          views.where((item) => item.id == view.id).firstOrNull ??
+          views.firstOrNull;
+      if (target == null) {
+        return null;
+      }
+      final password = await showPdfPasswordDialog(
+        context,
+        incorrect: incorrect,
+      );
+      if (mounted && password == null && route.isActive) {
+        _returningHome = true;
+        unawaited(_close(target.id));
+        final navigator = Navigator.of(context);
+        navigator.popUntil((candidate) => identical(candidate, route));
+        navigator.pop();
+      }
+      return password;
+    });
+    _passwordDialogs = request.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return request;
+  }
+
   Future<void> _runFileAction(
     Future<void> Function() action,
     String failure,
@@ -124,8 +227,12 @@ class _WorkspacePageState extends State<WorkspacePage> {
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') _notice(failure);
     } catch (error) {
-      debugPrint('$failure $error');
-      _notice(failure);
+      if (error.toString().contains('encrypted PDFs cannot be edited')) {
+        _notice(protectedPdfMessage);
+      } else {
+        debugPrint('$failure $error');
+        _notice(failure);
+      }
     } finally {
       if (mounted) setState(() => _fileAction = false);
     }
@@ -157,6 +264,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
   }
 
   Future<void> _organize(ViewState view) => _runFileAction(() async {
+    if (_readers[view.id]?.isProtected == true) {
+      _notice(protectedPdfMessage);
+      return;
+    }
     final key = view.documentKey;
     final result = await organizePdf(
       context,
@@ -184,6 +295,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
   }, 'ページ整理を開けませんでした。');
 
   Future<void> _annotate(ViewState view, int page) => _runFileAction(() async {
+    if (_readers[view.id]?.isProtected == true) {
+      _notice(protectedPdfMessage);
+      return;
+    }
     final key = view.documentKey;
     final result = await editAnnotations(
       context,
@@ -202,6 +317,27 @@ class _WorkspacePageState extends State<WorkspacePage> {
       await _reloadAfterEdit(key);
     }
   }, '注釈を保存できませんでした。');
+
+  Future<void> _fillForms(ViewState view, int page) => _runFileAction(() async {
+    final key = view.documentKey;
+    final result = await editForms(
+      context,
+      title: widget.documents.title(key),
+      documentKey: key,
+      access: widget.documents.services.fileAccess,
+      settings: widget.documents.services.settings,
+      initialPage: page,
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    final copy = result.copy;
+    if (copy != null) {
+      await _openOutput(copy, position: view.copyWith(page: page));
+    } else {
+      await _reloadAfterEdit(key);
+    }
+  }, 'フォームを保存できませんでした。');
 
   Future<void> _reloadAfterEdit(
     String key, {
@@ -349,19 +485,31 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     builder: (_, display, _) => ReaderToolbar(
                       reader: reader,
                       onAnnotations: () => _annotate(focused, reader.page - 1),
+                      onForms: () => _fillForms(focused, reader.page - 1),
                       pageLayout: display.pageLayout,
                       onPageLayoutChanged: _setPageLayout,
-                      bindingDirection: display.bindingDirection,
-                      onBindingDirectionChanged: _setBindingDirection,
+                      bindingDirection:
+                          _bindings[focused.documentKey]?.direction ??
+                          display.bindingDirection,
+                      onBindingDirectionChanged: (direction) =>
+                          _saveDocumentBinding(focused.documentKey, direction),
                       bookmarks: (
                         repository: widget.documents.services.bookmarks,
                         docKey: focused.documentKey,
                       ),
-                      printDocument: PrintDocumentSource.fromFileAccess(
-                        fileAccess: widget.documents.services.fileAccess,
-                        documentKey: focused.documentKey,
-                        name: widget.documents.title(focused.documentKey),
-                      ),
+                      printDocument: reader.isProtected
+                          ? PrintDocumentSource(
+                              name: widget.documents.title(focused.documentKey),
+                              loadBytes: () async =>
+                                  throw const PdfPrintException(
+                                    PdfPrintFailureReason.passwordProtected,
+                                  ),
+                            )
+                          : PrintDocumentSource.fromFileAccess(
+                              fileAccess: widget.documents.services.fileAccess,
+                              documentKey: focused.documentKey,
+                              name: widget.documents.title(focused.documentKey),
+                            ),
                     ),
                   ),
                 Expanded(
@@ -411,6 +559,50 @@ class _WorkspacePageState extends State<WorkspacePage> {
       return;
     }
     await _saveDisplaySettings(settings.copyWith(bindingDirection: direction));
+  }
+
+  _DocumentBinding _documentBinding(ViewState view, Object? revision) {
+    final key = view.documentKey;
+    final existing = _bindings[key];
+    if (existing != null && existing.revision == revision) {
+      return existing;
+    }
+    final binding = _DocumentBinding(revision);
+    _bindings[key] = binding;
+    unawaited(
+      readDocumentBindingDirection(
+        settings: widget.documents.services.settings,
+        documentKey: key,
+        path: widget.documents.path(view),
+        readPdfDirection: widget.readPdfDirection,
+      ).then((direction) {
+        if (mounted && identical(_bindings[key], binding)) {
+          setState(() {
+            binding.direction ??= direction;
+            binding.loaded = true;
+          });
+        }
+      }),
+    );
+    return binding;
+  }
+
+  Future<void> _saveDocumentBinding(
+    String key,
+    BindingDirection direction,
+  ) async {
+    try {
+      await widget.documents.services.settings.saveDocumentBindingDirection(
+        key,
+        direction,
+      );
+      final binding = _bindings[key];
+      if (mounted && binding != null) {
+        setState(() => binding.direction = direction);
+      }
+    } catch (_) {
+      _notice('文書の綴じ方向を保存できませんでした。');
+    }
   }
 
   Future<void> _saveDisplaySettings(DisplaySettings settings) async {
@@ -571,6 +763,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final revision = active == null
         ? null
         : widget.documents.revision(active.documentKey);
+    final binding = active != null && visible.contains(active.id)
+        ? _documentBinding(active, revision)
+        : null;
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -605,6 +800,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
                       PopupMenuItem(
+                        enabled: _readers[active.id] != null,
                         value: () => _organize(active),
                         child: const Text('ページを整理'),
                       ),
@@ -621,6 +817,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
           Expanded(
             child: active == null || !visible.contains(active.id)
                 ? const Center(child: Text('タブがありません'))
+                : binding?.loaded != true
+                ? const Center(child: CircularProgressIndicator())
                 : Listener(
                     behavior: HitTestBehavior.translucent,
                     onPointerDown: (_) {
@@ -636,7 +834,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       revision: revision,
                       view: active,
                       path: widget.documents.path(active),
+                      password: _passwords.putIfAbsent(
+                        active.documentKey,
+                        ViewerPassword.new,
+                      ),
+                      openPdf: widget.openPdf,
+                      requestPassword: (incorrect) =>
+                          _requestPassword(active, incorrect),
                       display: widget.display,
+                      documentBinding: binding?.direction,
                       onPositionChanged: (view) {
                         if (widget.documents.revision(view.documentKey) ==
                             revision) {
@@ -646,7 +852,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       onReady: (reader) {
                         if (widget.documents.revision(active.documentKey) ==
                             revision) {
-                          setState(() => _readers[active.id] = reader);
+                          setState(() {
+                            _readers[active.id] = reader;
+                          });
                         }
                       },
                       onDetach: (reader) {
@@ -760,8 +968,12 @@ class _DocumentView extends StatefulWidget {
     super.key,
     required this.view,
     required this.path,
+    required this.password,
+    required this.openPdf,
+    required this.requestPassword,
     required this.revision,
     required this.display,
+    required this.documentBinding,
     required this.onPositionChanged,
     required this.onReady,
     required this.onDetach,
@@ -769,11 +981,15 @@ class _DocumentView extends StatefulWidget {
 
   final ViewState view;
   final Future<String> path;
+  final ViewerPassword password;
+  final OpenViewerPdf openPdf;
+  final Future<String?> Function(bool) requestPassword;
   final Object? revision;
   final ValueListenable<DisplaySettings> display;
+  final BindingDirection? documentBinding;
   final ValueChanged<ViewState> onPositionChanged;
-  final ValueChanged<ReaderActions> onReady;
-  final ValueChanged<ReaderActions> onDetach;
+  final ValueChanged<_PdfReader> onReady;
+  final ValueChanged<_PdfReader> onDetach;
 
   @override
   State<_DocumentView> createState() => _DocumentViewState();
@@ -863,7 +1079,8 @@ class _DocumentViewState extends State<_DocumentView> {
   late final _reader = _PdfReader(_controller, widget.display);
   late final _initialPage = widget.view.page + 1;
   late var _layoutMode = widget.display.value.pageLayout;
-  late var _bindingDirection = widget.display.value.bindingDirection;
+  late var _bindingDirection =
+      widget.documentBinding ?? widget.display.value.bindingDirection;
   late var _params = _createParams(_layoutMode, _bindingDirection);
 
   PdfViewerParams _createParams(
@@ -881,8 +1098,9 @@ class _DocumentViewState extends State<_DocumentView> {
           ),
     onViewerReady: _ready,
     onPageChanged: (_) => _queuePosition(),
-    errorBannerBuilder: (_, _, _, _) =>
-        const Center(child: Text('PDFを読み込めませんでした。')),
+    errorBannerBuilder: (_, error, _, _) => error is ViewerPasswordCancelled
+        ? const SizedBox.shrink()
+        : const Center(child: Text('PDFを読み込めませんでした。')),
     textSelectionParams: const PdfTextSelectionParams(),
     customizeContextMenuItems: (_, items) {
       for (var i = 0; i < items.length; i++) {
@@ -966,7 +1184,7 @@ class _DocumentViewState extends State<_DocumentView> {
 
   void _updateLayout(DisplaySettings display) {
     final mode = display.pageLayout;
-    final direction = display.bindingDirection;
+    final direction = widget.documentBinding ?? display.bindingDirection;
     if (mode == _layoutMode &&
         (mode == PageLayoutMode.single || direction == _bindingDirection)) {
       return;
@@ -1095,9 +1313,16 @@ class _DocumentViewState extends State<_DocumentView> {
                   ? _invertedPages
                   : _originalPages,
               child: PdfViewer(
-                PdfDocumentRefFile(
-                  localPath,
-                  key: PdfDocumentRefKey(localPath, [widget.revision]),
+                PdfDocumentRefByLoader(
+                  (_) => widget.password.open(
+                    localPath,
+                    openPdf: widget.openPdf,
+                    prompt: widget.requestPassword,
+                  ),
+                  key: PdfDocumentRefKey(localPath, [
+                    widget.password,
+                    widget.revision,
+                  ]),
                 ),
                 controller: _controller,
                 initialPageNumber: _initialPage,
@@ -1115,6 +1340,8 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
   _PdfReader(this.controller, this.display) {
     searcher.addListener(notifyListeners);
   }
+
+  bool get isProtected => _ready && controller.document.permissions != null;
 
   final PdfViewerController controller;
   final ValueListenable<DisplaySettings> display;
