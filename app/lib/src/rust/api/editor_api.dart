@@ -49,7 +49,7 @@ abstract class EditorSession implements RustOpaqueInterface {
 
   Future<void> delete({required List<int> pages});
 
-  Future<void> duplicate({required List<int> pages});
+  Future<int> duplicate({required List<int> pages});
 
   Future<void> extract({required List<int> pages, required String path});
 

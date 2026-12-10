@@ -151,7 +151,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> pages,
   });
 
-  Future<void> crateApiEditorApiEditorSessionDuplicate({
+  Future<int> crateApiEditorApiEditorSessionDuplicate({
     required EditorSession that,
     required List<int> pages,
   });
@@ -918,7 +918,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiEditorApiEditorSessionDuplicate({
+  Future<int> crateApiEditorApiEditorSessionDuplicate({
     required EditorSession that,
     required List<int> pages,
   }) {
@@ -939,7 +939,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_u_32,
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiEditorApiEditorSessionDuplicateConstMeta,
@@ -4269,7 +4269,7 @@ class EditorSessionImpl extends RustOpaque implements EditorSession {
   Future<void> delete({required List<int> pages}) => RustLib.instance.api
       .crateApiEditorApiEditorSessionDelete(that: this, pages: pages);
 
-  Future<void> duplicate({required List<int> pages}) => RustLib.instance.api
+  Future<int> duplicate({required List<int> pages}) => RustLib.instance.api
       .crateApiEditorApiEditorSessionDuplicate(that: this, pages: pages);
 
   Future<void> extract({required List<int> pages, required String path}) =>
