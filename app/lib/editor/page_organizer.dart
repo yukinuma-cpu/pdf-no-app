@@ -6,7 +6,7 @@ import 'page_edit_files.dart';
 import 'page_history.dart';
 import 'page_ranges.dart';
 
-enum _PageAction { duplicate, split, crop, resize }
+enum _PageAction { duplicate, split, crop, resize, pageNumbers, watermark }
 
 Future<bool> confirmPageAction(
   BuildContext context,
@@ -178,6 +178,20 @@ class _PageOrganizerState extends State<PageOrganizer> {
         if (size != null && mounted) {
           setState(() {
             _history.resizeSelected(size);
+          });
+        }
+      case _PageAction.pageNumbers:
+        final settings = await askPageNumbers(context);
+        if (settings != null && mounted) {
+          setState(() {
+            _history.addPageNumbers(settings);
+          });
+        }
+      case _PageAction.watermark:
+        final settings = await askTextWatermark(context);
+        if (settings != null && mounted) {
+          setState(() {
+            _history.addTextWatermark(settings);
           });
         }
     }
@@ -352,6 +366,16 @@ class _PageOrganizerState extends State<PageOrganizer> {
                         value: _PageAction.resize,
                         enabled: hasSelection,
                         child: const Text('ページサイズ…'),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.pageNumbers,
+                        enabled: _history.pages.isNotEmpty,
+                        child: const Text('ページ番号…'),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.watermark,
+                        enabled: _history.pages.isNotEmpty,
+                        child: const Text('透かし…'),
                       ),
                     ],
                   ),

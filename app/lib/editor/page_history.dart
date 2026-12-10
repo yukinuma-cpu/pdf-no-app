@@ -9,21 +9,51 @@ enum PageEditKind {
   crop,
   resetCrop,
   resize,
+  pageNumbers,
+  textWatermark,
 }
 
 typedef PageSizeChange = ({double widthPt, double heightPt, bool contain});
 
+typedef PageNumberSettings = ({
+  String format,
+  String position,
+  double fontSizePt,
+  double marginPt,
+  int startNumber,
+});
+
+typedef WatermarkSettings = ({
+  String text,
+  double fontSizePt,
+  double colorR,
+  double colorG,
+  double colorB,
+  double opacity,
+  double angleDeg,
+  String position,
+});
+
 typedef OrganizedPage = ({int id, int? original, int? sizeSource, int turns});
 
 class PageEdit {
-  PageEdit(this.kind, List<int> indices, {this.turns = 0, this.crop, this.size})
-    : indices = List.unmodifiable(indices);
+  PageEdit(
+    this.kind,
+    List<int> indices, {
+    this.turns = 0,
+    this.crop,
+    this.size,
+    this.pageNumbers,
+    this.watermark,
+  }) : indices = List.unmodifiable(indices);
 
   final PageEditKind kind;
   final List<int> indices;
   final int turns;
   final Rect? crop;
   final PageSizeChange? size;
+  final PageNumberSettings? pageNumbers;
+  final WatermarkSettings? watermark;
 
   void apply(List<OrganizedPage> pages, List<int> newIds) {
     switch (kind) {
@@ -69,6 +99,8 @@ class PageEdit {
       case PageEditKind.crop:
       case PageEditKind.resetCrop:
       case PageEditKind.resize:
+      case PageEditKind.pageNumbers:
+      case PageEditKind.textWatermark:
         break;
     }
   }
@@ -157,6 +189,31 @@ class PageHistory {
     final selected = selectedIndices;
     if (selected.isNotEmpty) {
       _apply(PageEdit(PageEditKind.resize, selected, size: size));
+    }
+  }
+
+  List<int> get _selectedOrAllIndices {
+    final selected = selectedIndices;
+    return selected.isNotEmpty
+        ? selected
+        : List.generate(pages.length, (index) => index);
+  }
+
+  void addPageNumbers(PageNumberSettings settings) {
+    final targets = _selectedOrAllIndices;
+    if (targets.isNotEmpty) {
+      _apply(
+        PageEdit(PageEditKind.pageNumbers, targets, pageNumbers: settings),
+      );
+    }
+  }
+
+  void addTextWatermark(WatermarkSettings settings) {
+    final targets = _selectedOrAllIndices;
+    if (targets.isNotEmpty) {
+      _apply(
+        PageEdit(PageEditKind.textWatermark, targets, watermark: settings),
+      );
     }
   }
 

@@ -50,4 +50,49 @@ void main() {
     expect(history.pages, hasLength(2));
     expect(history.canUndo, isFalse);
   });
+
+  test(
+    'page numbers and watermark target selection or all pages with undo/redo',
+    () {
+      final history = PageHistory(3);
+      const numberSettings = (
+        format: '{n} / {total}',
+        position: 'bottom_center',
+        fontSizePt: 12.0,
+        marginPt: 24.0,
+        startNumber: 1,
+      );
+      const watermarkSettings = (
+        text: '社外秘',
+        fontSizePt: 48.0,
+        colorR: 0.5,
+        colorG: 0.5,
+        colorB: 0.5,
+        opacity: 0.25,
+        angleDeg: 45.0,
+        position: 'center',
+      );
+
+      // No selection -> applies to all pages.
+      history.addPageNumbers(numberSettings);
+      expect(history.edits.single.kind, PageEditKind.pageNumbers);
+      expect(history.edits.single.indices, [0, 1, 2]);
+      expect(history.edits.single.pageNumbers, numberSettings);
+
+      // With selection -> applies only to selected pages.
+      history
+        ..toggle(1)
+        ..addTextWatermark(watermarkSettings);
+      expect(history.edits.last.kind, PageEditKind.textWatermark);
+      expect(history.edits.last.indices, [1]);
+      expect(history.edits.last.watermark, watermarkSettings);
+
+      history.undo();
+      expect(history.edits, hasLength(1));
+      expect(history.edits.single.kind, PageEditKind.pageNumbers);
+      history.redo();
+      expect(history.edits, hasLength(2));
+      expect(history.edits.last.kind, PageEditKind.textWatermark);
+    },
+  );
 }

@@ -126,6 +126,29 @@ Future<int> writePageEdits(
             heightPt: size.heightPt,
             fit: size.contain ? 'contain' : 'none',
           );
+        case PageEditKind.pageNumbers:
+          final settings = edit.pageNumbers!;
+          await editor.addPageNumbers(
+            pages: edit.indices,
+            format: settings.format,
+            position: settings.position,
+            fontSizePt: settings.fontSizePt,
+            marginPt: settings.marginPt,
+            startNumber: settings.startNumber,
+          );
+        case PageEditKind.textWatermark:
+          final settings = edit.watermark!;
+          await editor.addTextWatermark(
+            pages: edit.indices,
+            text: settings.text,
+            fontSizePt: settings.fontSizePt,
+            colorR: settings.colorR,
+            colorG: settings.colorG,
+            colorB: settings.colorB,
+            opacity: settings.opacity,
+            angleDeg: settings.angleDeg,
+            position: settings.position,
+          );
       }
     }
     await write(editor);

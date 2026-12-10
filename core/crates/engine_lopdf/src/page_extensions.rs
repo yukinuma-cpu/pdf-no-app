@@ -300,7 +300,7 @@ impl LopdfEditor {
     }
 
     // Prepare changes without mutating existing objects until all pages validate.
-    fn allocate<T>(
+    pub(crate) fn allocate<T>(
         &mut self,
         action: impl FnOnce(&mut Document) -> Result<T, EditError>,
     ) -> Result<T, EditError> {

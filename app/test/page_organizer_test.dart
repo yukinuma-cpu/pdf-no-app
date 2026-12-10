@@ -142,4 +142,225 @@ void main() {
     expect(exported, [(start: 0, end: 2), (start: 2, end: 4)]);
     expect(history.edits.single.kind, PageEditKind.duplicate);
   }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('validates page number and watermark dialog inputs', () {
+    final numberSettings = parsePageNumberInput(
+      format: '- {n} -',
+      position: 'top_right',
+      fontSizeText: '14',
+      marginText: '20',
+      startNumberText: '3',
+    );
+    expect(numberSettings.format, '- {n} -');
+    expect(numberSettings.position, 'top_right');
+    expect(numberSettings.fontSizePt, 14.0);
+    expect(numberSettings.marginPt, 20.0);
+    expect(numberSettings.startNumber, 3);
+
+    expect(
+      () => parsePageNumberInput(
+        format: 'invalid',
+        position: 'bottom_center',
+        fontSizeText: '12',
+        marginText: '24',
+        startNumberText: '1',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parsePageNumberInput(
+        format: '{n}',
+        position: 'center',
+        fontSizeText: '12',
+        marginText: '24',
+        startNumberText: '1',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parsePageNumberInput(
+        format: '{n}',
+        position: 'bottom_center',
+        fontSizeText: '0',
+        marginText: '24',
+        startNumberText: '1',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parsePageNumberInput(
+        format: '{n}',
+        position: 'bottom_center',
+        fontSizeText: '12',
+        marginText: '-5',
+        startNumberText: '1',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parsePageNumberInput(
+        format: '{n}',
+        position: 'bottom_center',
+        fontSizeText: '12',
+        marginText: '24',
+        startNumberText: '0',
+      ),
+      throwsFormatException,
+    );
+
+    final watermarkSettings = parseWatermarkInput(
+      text: '社外秘',
+      fontSizeText: '42',
+      colorR: 0.5,
+      colorG: 0.5,
+      colorB: 0.5,
+      opacityPercentText: '30',
+      angleText: '-45',
+      position: 'tiled',
+    );
+    expect(watermarkSettings.text, '社外秘');
+    expect(watermarkSettings.fontSizePt, 42.0);
+    expect(watermarkSettings.opacity, closeTo(0.3, 1e-9));
+    expect(watermarkSettings.angleDeg, -45.0);
+    expect(watermarkSettings.position, 'tiled');
+
+    expect(
+      () => parseWatermarkInput(
+        text: '   ',
+        fontSizeText: '48',
+        colorR: 0.5,
+        colorG: 0.5,
+        colorB: 0.5,
+        opacityPercentText: '25',
+        angleText: '45',
+        position: 'center',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parseWatermarkInput(
+        text: 'DRAFT',
+        fontSizeText: '48',
+        colorR: 0.5,
+        colorG: 0.5,
+        colorB: 0.5,
+        opacityPercentText: '150',
+        angleText: '45',
+        position: 'center',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parseWatermarkInput(
+        text: 'DRAFT',
+        fontSizeText: '48',
+        colorR: 0.5,
+        colorG: 0.5,
+        colorB: 0.5,
+        opacityPercentText: '25',
+        angleText: '500',
+        position: 'center',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => parseWatermarkInput(
+        text: 'DRAFT',
+        fontSizeText: '48',
+        colorR: 0.5,
+        colorG: 0.5,
+        colorB: 0.5,
+        opacityPercentText: '25',
+        angleText: '45',
+        position: 'unknown',
+      ),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets(
+    'adds page numbers and watermark via menu with validation and undo',
+    (tester) async {
+      final history = PageHistory(3);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PageOrganizer(
+            title: 'test.pdf',
+            history: history,
+            thumbnail: (_) => const SizedBox.shrink(),
+            onSaveAs: (_) async {},
+            onExtract: (_, _) async {},
+          ),
+        ),
+      );
+
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> menu(String label) async {
+        await tap(find.byTooltip('ページ操作'));
+        await tap(find.text(label));
+      }
+
+      // With no selection, page numbers apply to all pages after validation passes.
+      await menu('ページ番号…');
+      await tester.enterText(
+        find.byKey(const ValueKey('page-number-start')),
+        '0',
+      );
+      await tap(find.widgetWithText(FilledButton, '適用'));
+      expect(find.text('開始番号は 1 以上の整数を入力してください。'), findsOneWidget);
+      expect(history.edits, isEmpty);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('page-number-start')),
+        '2',
+      );
+      await tap(find.widgetWithText(FilledButton, '適用'));
+      expect(history.edits, hasLength(1));
+      expect(history.edits.last.kind, PageEditKind.pageNumbers);
+      expect(history.edits.last.indices, [0, 1, 2]);
+      expect(history.edits.last.pageNumbers?.startNumber, 2);
+
+      // Select page 1 and apply watermark; empty text must be rejected first.
+      await tap(find.byKey(const ValueKey('organizer-page-1')));
+      await menu('透かし…');
+      await tap(find.widgetWithText(FilledButton, '適用'));
+      expect(find.text('透かしの文字を入力してください。'), findsOneWidget);
+      expect(history.edits, hasLength(1));
+
+      await tester.enterText(
+        find.byKey(const ValueKey('watermark-text')),
+        '社外秘',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('watermark-opacity')),
+        '150',
+      );
+      await tap(find.widgetWithText(FilledButton, '適用'));
+      expect(find.text('不透明度は 0〜100 の数値で入力してください。'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('watermark-opacity')),
+        '30',
+      );
+      await tap(find.widgetWithText(FilledButton, '適用'));
+      expect(history.edits, hasLength(2));
+      expect(history.edits.last.kind, PageEditKind.textWatermark);
+      expect(history.edits.last.indices, [1]);
+      expect(history.edits.last.watermark?.text, '社外秘');
+      expect(history.edits.last.watermark?.opacity, closeTo(0.3, 1e-9));
+
+      // Undo / Redo via toolbar buttons.
+      await tap(iconButton('元に戻す'));
+      expect(history.edits, hasLength(1));
+      expect(history.edits.single.kind, PageEditKind.pageNumbers);
+      await tap(iconButton('やり直す'));
+      expect(history.edits, hasLength(2));
+      expect(history.edits.last.kind, PageEditKind.textWatermark);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }
