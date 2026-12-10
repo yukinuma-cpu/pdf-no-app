@@ -99,7 +99,11 @@ pub(crate) fn validate(document: &Document) -> Result<usize, EditError> {
         let page = document.get_dictionary(*id).map_err(invalid)?;
         if let Some(annotations) = optional(document, page, b"Annots")? {
             for annotation in annotations.as_array().map_err(invalid)? {
-                let annotation = resolve(document, annotation)?.as_dict().map_err(invalid)?;
+                let annotation = resolve(document, annotation)?;
+                if annotation.is_null() {
+                    continue;
+                }
+                let annotation = annotation.as_dict().map_err(invalid)?;
                 if matches!(
                     annotation
                         .get_deref(b"Subtype", document)
