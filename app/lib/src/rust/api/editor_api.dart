@@ -49,6 +49,8 @@ abstract class EditorSession implements RustOpaqueInterface {
 
   Future<void> delete({required List<int> pages});
 
+  Future<void> duplicate({required List<int> pages});
+
   Future<void> extract({required List<int> pages, required String path});
 
   Future<void> insertBlank({required int index});
@@ -68,9 +70,34 @@ abstract class EditorSession implements RustOpaqueInterface {
 
   Future<void> reorder({required List<int> order});
 
+  Future<void> resetCropBox({required List<int> pages});
+
+  Future<void> resizePages({
+    required List<int> pages,
+    required double widthPt,
+    required double heightPt,
+    required String fit,
+  });
+
   Future<void> rotate({required List<int> pages, required int degrees});
 
   Future<void> save({required String path});
+
+  Future<void> setCropBox({
+    required List<int> pages,
+    required double left,
+    required double top,
+    required double right,
+    required double bottom,
+  });
+
+  /// Each pair is a zero-based start and an exclusive end.
+  Future<List<String>> split({
+    required List<int> starts,
+    required List<int> ends,
+    required String outputDir,
+    required String baseName,
+  });
 }
 
 class PendingPdfEdit {

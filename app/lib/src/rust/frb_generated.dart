@@ -72,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1998507578;
+  int get rustContentHash => -34299150;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -151,6 +151,11 @@ abstract class RustLibApi extends BaseApi {
     required List<int> pages,
   });
 
+  Future<void> crateApiEditorApiEditorSessionDuplicate({
+    required EditorSession that,
+    required List<int> pages,
+  });
+
   Future<void> crateApiEditorApiEditorSessionExtract({
     required EditorSession that,
     required List<int> pages,
@@ -180,6 +185,19 @@ abstract class RustLibApi extends BaseApi {
     required List<int> order,
   });
 
+  Future<void> crateApiEditorApiEditorSessionResetCropBox({
+    required EditorSession that,
+    required List<int> pages,
+  });
+
+  Future<void> crateApiEditorApiEditorSessionResizePages({
+    required EditorSession that,
+    required List<int> pages,
+    required double widthPt,
+    required double heightPt,
+    required String fit,
+  });
+
   Future<void> crateApiEditorApiEditorSessionRotate({
     required EditorSession that,
     required List<int> pages,
@@ -189,6 +207,23 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiEditorApiEditorSessionSave({
     required EditorSession that,
     required String path,
+  });
+
+  Future<void> crateApiEditorApiEditorSessionSetCropBox({
+    required EditorSession that,
+    required List<int> pages,
+    required double left,
+    required double top,
+    required double right,
+    required double bottom,
+  });
+
+  Future<List<String>> crateApiEditorApiEditorSessionSplit({
+    required EditorSession that,
+    required List<int> starts,
+    required List<int> ends,
+    required String outputDir,
+    required String baseName,
   });
 
   Future<int> crateApiHistoryApiBookmarkAdd({
@@ -883,6 +918,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiEditorApiEditorSessionDuplicate({
+    required EditorSession that,
+    required List<int> pages,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_32_loose(pages, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiEditorApiEditorSessionDuplicateConstMeta,
+        argValues: [that, pages],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorApiEditorSessionDuplicateConstMeta =>
+      const TaskConstMeta(
+        debugName: "EditorSession_duplicate",
+        argNames: ["that", "pages"],
+      );
+
+  @override
   Future<void> crateApiEditorApiEditorSessionExtract({
     required EditorSession that,
     required List<int> pages,
@@ -901,7 +974,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -939,7 +1012,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -972,7 +1045,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -1005,7 +1078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -1042,7 +1115,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -1080,7 +1153,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1102,6 +1175,88 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiEditorApiEditorSessionResetCropBox({
+    required EditorSession that,
+    required List<int> pages,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_32_loose(pages, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiEditorApiEditorSessionResetCropBoxConstMeta,
+        argValues: [that, pages],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorApiEditorSessionResetCropBoxConstMeta =>
+      const TaskConstMeta(
+        debugName: "EditorSession_reset_crop_box",
+        argNames: ["that", "pages"],
+      );
+
+  @override
+  Future<void> crateApiEditorApiEditorSessionResizePages({
+    required EditorSession that,
+    required List<int> pages,
+    required double widthPt,
+    required double heightPt,
+    required String fit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_32_loose(pages, serializer);
+          sse_encode_f_64(widthPt, serializer);
+          sse_encode_f_64(heightPt, serializer);
+          sse_encode_String(fit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiEditorApiEditorSessionResizePagesConstMeta,
+        argValues: [that, pages, widthPt, heightPt, fit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorApiEditorSessionResizePagesConstMeta =>
+      const TaskConstMeta(
+        debugName: "EditorSession_resize_pages",
+        argNames: ["that", "pages", "widthPt", "heightPt", "fit"],
+      );
+
+  @override
   Future<void> crateApiEditorApiEditorSessionRotate({
     required EditorSession that,
     required List<int> pages,
@@ -1120,7 +1275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1158,7 +1313,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1180,6 +1335,96 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiEditorApiEditorSessionSetCropBox({
+    required EditorSession that,
+    required List<int> pages,
+    required double left,
+    required double top,
+    required double right,
+    required double bottom,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_32_loose(pages, serializer);
+          sse_encode_f_64(left, serializer);
+          sse_encode_f_64(top, serializer);
+          sse_encode_f_64(right, serializer);
+          sse_encode_f_64(bottom, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiEditorApiEditorSessionSetCropBoxConstMeta,
+        argValues: [that, pages, left, top, right, bottom],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorApiEditorSessionSetCropBoxConstMeta =>
+      const TaskConstMeta(
+        debugName: "EditorSession_set_crop_box",
+        argNames: ["that", "pages", "left", "top", "right", "bottom"],
+      );
+
+  @override
+  Future<List<String>> crateApiEditorApiEditorSessionSplit({
+    required EditorSession that,
+    required List<int> starts,
+    required List<int> ends,
+    required String outputDir,
+    required String baseName,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_32_loose(starts, serializer);
+          sse_encode_list_prim_u_32_loose(ends, serializer);
+          sse_encode_String(outputDir, serializer);
+          sse_encode_String(baseName, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiEditorApiEditorSessionSplitConstMeta,
+        argValues: [that, starts, ends, outputDir, baseName],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEditorApiEditorSessionSplitConstMeta =>
+      const TaskConstMeta(
+        debugName: "EditorSession_split",
+        argNames: ["that", "starts", "ends", "outputDir", "baseName"],
+      );
+
+  @override
   Future<int> crateApiHistoryApiBookmarkAdd({
     required String docKey,
     required int page,
@@ -1197,7 +1442,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1228,7 +1473,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1256,7 +1501,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1288,7 +1533,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1315,7 +1560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1345,7 +1590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1376,7 +1621,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1411,7 +1656,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1441,7 +1686,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1471,7 +1716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1502,7 +1747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1537,7 +1782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1574,7 +1819,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1605,7 +1850,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1635,7 +1880,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1668,7 +1913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1707,7 +1952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1748,7 +1993,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1784,7 +2029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1811,7 +2056,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 47,
             port: port_,
           );
         },
@@ -1845,7 +2090,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 48,
             port: port_,
           );
         },
@@ -1886,7 +2131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 49,
             port: port_,
           );
         },
@@ -1921,7 +2166,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 50,
             port: port_,
           );
         },
@@ -1954,7 +2199,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 51,
             port: port_,
           );
         },
@@ -1985,7 +2230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 52,
             port: port_,
           );
         },
@@ -2018,7 +2263,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2052,7 +2297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2082,7 +2327,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2114,7 +2359,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2144,7 +2389,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2175,7 +2420,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 58,
             port: port_,
           );
         },
@@ -2208,7 +2453,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2245,7 +2490,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 60,
             port: port_,
           );
         },
@@ -2280,7 +2525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2311,7 +2556,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 62,
             port: port_,
           );
         },
@@ -4024,6 +4269,9 @@ class EditorSessionImpl extends RustOpaque implements EditorSession {
   Future<void> delete({required List<int> pages}) => RustLib.instance.api
       .crateApiEditorApiEditorSessionDelete(that: this, pages: pages);
 
+  Future<void> duplicate({required List<int> pages}) => RustLib.instance.api
+      .crateApiEditorApiEditorSessionDuplicate(that: this, pages: pages);
+
   Future<void> extract({required List<int> pages, required String path}) =>
       RustLib.instance.api.crateApiEditorApiEditorSessionExtract(
         that: this,
@@ -4040,6 +4288,22 @@ class EditorSessionImpl extends RustOpaque implements EditorSession {
   Future<void> reorder({required List<int> order}) => RustLib.instance.api
       .crateApiEditorApiEditorSessionReorder(that: this, order: order);
 
+  Future<void> resetCropBox({required List<int> pages}) => RustLib.instance.api
+      .crateApiEditorApiEditorSessionResetCropBox(that: this, pages: pages);
+
+  Future<void> resizePages({
+    required List<int> pages,
+    required double widthPt,
+    required double heightPt,
+    required String fit,
+  }) => RustLib.instance.api.crateApiEditorApiEditorSessionResizePages(
+    that: this,
+    pages: pages,
+    widthPt: widthPt,
+    heightPt: heightPt,
+    fit: fit,
+  );
+
   Future<void> rotate({required List<int> pages, required int degrees}) =>
       RustLib.instance.api.crateApiEditorApiEditorSessionRotate(
         that: this,
@@ -4049,4 +4313,33 @@ class EditorSessionImpl extends RustOpaque implements EditorSession {
 
   Future<void> save({required String path}) => RustLib.instance.api
       .crateApiEditorApiEditorSessionSave(that: this, path: path);
+
+  Future<void> setCropBox({
+    required List<int> pages,
+    required double left,
+    required double top,
+    required double right,
+    required double bottom,
+  }) => RustLib.instance.api.crateApiEditorApiEditorSessionSetCropBox(
+    that: this,
+    pages: pages,
+    left: left,
+    top: top,
+    right: right,
+    bottom: bottom,
+  );
+
+  /// Each pair is a zero-based start and an exclusive end.
+  Future<List<String>> split({
+    required List<int> starts,
+    required List<int> ends,
+    required String outputDir,
+    required String baseName,
+  }) => RustLib.instance.api.crateApiEditorApiEditorSessionSplit(
+    that: this,
+    starts: starts,
+    ends: ends,
+    outputDir: outputDir,
+    baseName: baseName,
+  );
 }
