@@ -72,8 +72,9 @@ impl EditorSession {
         self.with_editor(|editor| editor.save(Path::new(&path)))
     }
 
-    pub fn duplicate(&self, pages: Vec<u32>) -> Result<(), String> {
-        self.with_editor(|editor| editor.duplicate(&indices(pages)))
+    pub fn duplicate(&self, pages: Vec<u32>) -> Result<u32, String> {
+        let excluded = self.with_editor(|editor| editor.duplicate(&indices(pages)))?;
+        Ok(u32::try_from(excluded).unwrap_or(u32::MAX))
     }
 
     /// Each pair is a zero-based start and an exclusive end.

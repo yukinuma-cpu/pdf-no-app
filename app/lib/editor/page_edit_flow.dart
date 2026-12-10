@@ -103,13 +103,20 @@ Future<OrganizerResult?> organizePdf(
     }
     final history = PageHistory(count);
     final editedPath = '${directory.path}/edited.pdf';
-    Future<void> saveEdits() => writePageEdits(
+    Future<int> saveEdits() => writePageEdits(
       source.path,
       history.edits,
       (editor) => editor.save(path: editedPath),
     );
+    void notifyExcludedWidgets(int count) {
+      if (count > 0 && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('フォーム欄は複製されません')));
+      }
+    }
+
     final route = MaterialPageRoute<OrganizerResult>(
-      builder: (context) => PageOrganizer(
+      builder: (routeContext) => PageOrganizer(
         title: title,
         history: history,
         thumbnail: (page) {
@@ -139,7 +146,7 @@ Future<OrganizerResult?> organizePdf(
             ? null
             : () async {
                 final pageCount = history.pages.length;
-                await saveEdits();
+                final excluded = await saveEdits();
                 await writeBackVerifiedPdf(
                   access,
                   documentKey,
@@ -148,32 +155,35 @@ Future<OrganizerResult?> organizePdf(
                   pageCount: pageCount,
                   validate: validateOutput,
                 );
-                if (context.mounted) {
-                  Navigator.pop(context, (history: history, copy: null));
+                if (routeContext.mounted) {
+                  Navigator.pop(routeContext, (history: history, copy: null));
+                  notifyExcludedWidgets(excluded);
                 }
               },
         onSaveAs: (name) async {
           final pageCount = history.pages.length;
-          await saveEdits();
+          final excluded = await saveEdits();
           await requireValidSavedPdf(editedPath, pageCount, validateOutput);
           final copy = await createPdf(name, (path) async {
             await File(editedPath).copy(path);
           });
-          if (context.mounted) {
-            Navigator.pop(context, (history: history, copy: copy));
+          if (routeContext.mounted) {
+            Navigator.pop(routeContext, (history: history, copy: copy));
+            notifyExcludedWidgets(excluded);
           }
         },
         onExtract: (pages, name) async {
           final output = await directory.createTemp('extract-');
           try {
             final path = '${output.path}/${pdfName(name)}';
-            await writePageEdits(
+            final excluded = await writePageEdits(
               source.path,
               history.edits,
               (editor) => editor.extract(pages: pages, path: path),
             );
             await requireValidSavedPdf(path, pages.length, validateOutput);
             await access.exportPdf(path);
+            notifyExcludedWidgets(excluded);
           } finally {
             await output.delete(recursive: true);
           }
@@ -186,7 +196,9 @@ Future<OrganizerResult?> organizePdf(
             );
             final base = filename.substring(0, filename.length - 4);
             final paths = <String>[];
-            await writePageEdits(source.path, history.edits, (editor) async {
+            final excluded = await writePageEdits(source.path, history.edits, (
+              editor,
+            ) async {
               paths.addAll(
                 await editor.split(
                   starts: [for (final range in ranges) range.start],
@@ -206,6 +218,7 @@ Future<OrganizerResult?> organizePdf(
             for (final path in paths) {
               await access.exportPdf(path);
             }
+            notifyExcludedWidgets(excluded);
           } finally {
             await output.delete(recursive: true);
           }

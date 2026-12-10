@@ -87,12 +87,13 @@ Future<PickedDocument> createPdf(
   }
 }
 
-Future<void> writePageEdits(
+Future<int> writePageEdits(
   String source,
   Iterable<PageEdit> edits,
   Future<void> Function(EditorSession editor) write,
 ) async {
   final editor = await EditorSession.open(path: source);
+  var excludedWidgets = 0;
   try {
     for (final edit in edits) {
       switch (edit.kind) {
@@ -105,7 +106,7 @@ Future<void> writePageEdits(
         case PageEditKind.insertBlank:
           await editor.insertBlank(index: edit.indices.single);
         case PageEditKind.duplicate:
-          await editor.duplicate(pages: edit.indices);
+          excludedWidgets += await editor.duplicate(pages: edit.indices);
         case PageEditKind.crop:
           final crop = edit.crop!;
           await editor.setCropBox(
@@ -128,6 +129,7 @@ Future<void> writePageEdits(
       }
     }
     await write(editor);
+    return excludedWidgets;
   } finally {
     editor.dispose();
   }
