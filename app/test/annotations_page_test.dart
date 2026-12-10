@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kPrimaryButton, kPrimaryStylusButton;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
@@ -25,16 +26,26 @@ class _TextSource implements AnnotationTextSource {
 class _Store implements AnnotationStore {
   final rows = <String, AnnotationDto>{};
   final deletions = <(int, String)>[];
+  final listedPages = <int>[];
+  final _undoStack = <Map<String, AnnotationDto>>[];
+  final _redoStack = <Map<String, AnnotationDto>>[];
+  int _nextId = 0;
 
   @override
-  Future<List<AnnotationDto>> listPage(int page) async =>
-      rows.values.where((item) => item.page == page).toList();
+  Future<List<AnnotationDto>> listPage(int page) async {
+    listedPages.add(page);
+    return rows.values.where((item) => item.page == page).toList();
+  }
 
   @override
   Future<String> add(AnnotationDto annotation) async {
+    _undoStack.add(Map<String, AnnotationDto>.of(rows));
+    _redoStack.clear();
+    final id = _nextId == 0 ? 'added' : 'added-${_nextId + 1}';
+    _nextId++;
     // Like the Rust session, store the annotation under the id it assigns.
-    rows['added'] = AnnotationDto(
-      id: 'added',
+    rows[id] = AnnotationDto(
+      id: id,
       page: annotation.page,
       rect: annotation.rect,
       color: annotation.color,
@@ -52,14 +63,46 @@ class _Store implements AnnotationStore {
       icon: annotation.icon,
       unsupportedSubtype: annotation.unsupportedSubtype,
     );
-    return 'added';
+    return id;
   }
 
   @override
   Future<void> delete(int page, String id) async {
+    _undoStack.add(Map<String, AnnotationDto>.of(rows));
+    _redoStack.clear();
     deletions.add((page, id));
     rows.remove(id);
   }
+
+  @override
+  Future<bool> undo() async {
+    if (_undoStack.isEmpty) {
+      return false;
+    }
+    _redoStack.add(Map<String, AnnotationDto>.of(rows));
+    rows
+      ..clear()
+      ..addAll(_undoStack.removeLast());
+    return true;
+  }
+
+  @override
+  Future<bool> redo() async {
+    if (_redoStack.isEmpty) {
+      return false;
+    }
+    _undoStack.add(Map<String, AnnotationDto>.of(rows));
+    rows
+      ..clear()
+      ..addAll(_redoStack.removeLast());
+    return true;
+  }
+
+  @override
+  Future<bool> canUndo() async => _undoStack.isNotEmpty;
+
+  @override
+  Future<bool> canRedo() async => _redoStack.isNotEmpty;
 }
 
 AnnotationDto _existing(
@@ -87,6 +130,7 @@ Future<void> _open(
   PageGeometry? geometry,
   AnnotationTextSource? textSource,
   TransformationController? transformationController,
+  Future<void> Function()? refreshPreview,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -120,6 +164,7 @@ Future<void> _open(
                   store: store,
                   textSource: textSource,
                   transformationController: transformationController,
+                  refreshPreview: refreshPreview,
                   canOverwrite: true,
                   save: (_) async => true,
                 ),
@@ -143,6 +188,23 @@ Offset _at(WidgetTester tester, double x, double y) {
 Future<void> _showRoute(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
+}
+
+Future<void> _pressShortcut(
+  WidgetTester tester,
+  List<LogicalKeyboardKey> modifiers,
+  LogicalKeyboardKey key,
+) async {
+  for (final modifier in modifiers) {
+    await tester.sendKeyDownEvent(modifier);
+  }
+  await tester.sendKeyDownEvent(key);
+  await tester.sendKeyUpEvent(key);
+  for (final modifier in modifiers.reversed) {
+    await tester.sendKeyUpEvent(modifier);
+  }
+  await tester.pump();
+  await tester.pump();
 }
 
 Future<void> _addNote(WidgetTester tester) async {
@@ -723,4 +785,179 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  testWidgets('updates store, display, preview, and buttons on undo and redo', (
+    tester,
+  ) async {
+    final store = _Store();
+    var refreshCount = 0;
+    await _open(
+      tester,
+      store,
+      refreshPreview: () async {
+        refreshCount++;
+      },
+    );
+
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await _addNote(tester);
+    expect(store.rows.keys, ['added']);
+    expect(store.rows['added']?.id, 'added');
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.textContaining('確認事項'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+
+    store.listedPages.clear();
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(store.rows, isEmpty);
+    expect(refreshCount, 1);
+    // 一覧の読み直しと付箋（C15 で Flutter 描画）の読み直しで 2 回。
+    expect(store.listedPages, [1, 1]);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNotNull);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('注釈はありません'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+
+    store.listedPages.clear();
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(store.rows.keys, ['added']);
+    expect(refreshCount, 2);
+    expect(store.listedPages, [1, 1]);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.textContaining('確認事項'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('reloads current page without moving on cross-page undo', (
+    tester,
+  ) async {
+    final store = _Store();
+    var refreshCount = 0;
+    await _open(
+      tester,
+      store,
+      refreshPreview: () async {
+        refreshCount++;
+      },
+    );
+
+    await _addNote(tester);
+    expect(store.rows.values.single.page, 1);
+
+    await tester.tap(_button('前のページ'));
+    await tester.pump();
+    expect(find.text('1 / 2'), findsOneWidget);
+
+    store.listedPages.clear();
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(store.rows, isEmpty);
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(store.listedPages, [0, 0]);
+    expect(refreshCount, 1);
+
+    // Undo after an edit still treats the session as having unsaved changes.
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+    expect(find.text('注釈の変更を破棄しますか？'), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('restores a deleted annotation on undo', (tester) async {
+    final store = _Store();
+    store.rows['note'] = _existing(AnnotationSubtype.text, 'note');
+    await _open(tester, store);
+
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(_button('削除'));
+    await _showRoute(tester);
+
+    expect(store.rows, isEmpty);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(store.rows.keys, ['note']);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNotNull);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('supports keyboard shortcuts for undo and redo', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    await _addNote(tester);
+    expect(store.rows.keys, ['added']);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.controlLeft,
+    ], LogicalKeyboardKey.keyZ);
+    expect(store.rows, isEmpty);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNotNull);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.controlLeft,
+      LogicalKeyboardKey.shiftLeft,
+    ], LogicalKeyboardKey.keyZ);
+    expect(store.rows.keys, ['added']);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.metaLeft,
+    ], LogicalKeyboardKey.keyZ);
+    expect(store.rows, isEmpty);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNotNull);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.metaLeft,
+      LogicalKeyboardKey.shiftLeft,
+    ], LogicalKeyboardKey.keyZ);
+    expect(store.rows.keys, ['added']);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.controlLeft,
+    ], LogicalKeyboardKey.keyZ);
+    expect(store.rows, isEmpty);
+
+    await _pressShortcut(tester, [
+      LogicalKeyboardKey.controlLeft,
+    ], LogicalKeyboardKey.keyY);
+    expect(store.rows.keys, ['added']);
+    expect(tester.widget<IconButton>(_button('元に戻す')).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(_button('やり直す')).onPressed, isNull);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
