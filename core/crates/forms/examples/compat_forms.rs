@@ -70,6 +70,7 @@ fn base_document() -> (Document, ObjectId, ObjectId, ObjectId) {
         "MediaBox" => rect_array(PAGE1_BOX),
         "CropBox" => rect_array(PAGE1_BOX),
         "Rotate" => 0,
+        "Resources" => dictionary! {},
     });
     let page2 = doc.add_object(dictionary! {
         "Type" => "Page",
@@ -77,6 +78,7 @@ fn base_document() -> (Document, ObjectId, ObjectId, ObjectId) {
         "MediaBox" => rect_array(PAGE2_BOX),
         "CropBox" => rect_array(PAGE2_BOX),
         "Rotate" => 90,
+        "Resources" => dictionary! {},
     });
     doc.objects.insert(
         pages,

@@ -124,7 +124,8 @@ if (scriptArgs[0] === "--forms") {
                     widgetItem.has_ap = true;
                     extractEmbeddedCmap(ap.N, widgetItem);
                 } else if (ap.N.isDictionary() && asState) {
-                    var stateStream = ap.N[asState];
+                    // 状態名が "1" のような数字だと N[asState] は配列添字として扱われるため get() を使う。
+                    var stateStream = ap.N.get(asState);
                     if (stateStream && stateStream.isStream()) {
                         widgetItem.has_ap = true;
                     }
