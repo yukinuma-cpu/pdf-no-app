@@ -40,6 +40,11 @@ abstract interface class SettingsStore {
   Future<void> saveHomeLayout(HomeLayout layout);
   Future<DisplaySettings> loadDisplaySettings();
   Future<void> saveDisplaySettings(DisplaySettings settings);
+  Future<BindingDirection?> loadDocumentBindingDirection(String documentKey);
+  Future<void> saveDocumentBindingDirection(
+    String documentKey,
+    BindingDirection direction,
+  );
   Future<bool> loadAutoRestoreWorkspace();
   Future<void> saveAutoRestoreWorkspace(bool enabled);
   Future<bool> loadFormScriptNoticeSeen();
@@ -67,6 +72,50 @@ class JsonSettingsStore implements SettingsStore {
 
   @override
   Future<void> saveFormScriptNoticeSeen() => _write(_formNoticeFile, true);
+
+  File get _directionsFile => File('${file.path}.directions.json');
+  Future<void> _directionWrite = Future.value();
+
+  Future<Map<String, Object?>> _readDirections() async {
+    try {
+      final data = jsonDecode(await _directionsFile.readAsString());
+      if (data is Map<String, dynamic>) {
+        return data;
+      }
+    } on FileSystemException {
+      if (await _directionsFile.exists()) {
+        rethrow;
+      }
+    } on FormatException {
+      return {};
+    }
+    return {};
+  }
+
+  @override
+  Future<BindingDirection?> loadDocumentBindingDirection(
+    String documentKey,
+  ) async {
+    await _directionWrite;
+    final name = (await _readDirections())[documentKey];
+    return BindingDirection.values
+        .where((value) => value.name == name)
+        .firstOrNull;
+  }
+
+  @override
+  Future<void> saveDocumentBindingDirection(
+    String documentKey,
+    BindingDirection direction,
+  ) {
+    final write = _directionWrite.then((_) async {
+      final directions = await _readDirections();
+      directions[documentKey] = direction.name;
+      await _write(_directionsFile, directions);
+    });
+    _directionWrite = write.catchError((Object _) {});
+    return write;
+  }
 
   @override
   Future<bool> loadAutoRestoreWorkspace() async {
@@ -161,6 +210,21 @@ class InMemorySettingsStore implements SettingsStore {
   @override
   Future<void> saveFormScriptNoticeSeen() async {
     _formScriptNoticeSeen = true;
+  }
+
+  final _directions = <String, BindingDirection>{};
+
+  @override
+  Future<BindingDirection?> loadDocumentBindingDirection(
+    String documentKey,
+  ) async => _directions[documentKey];
+
+  @override
+  Future<void> saveDocumentBindingDirection(
+    String documentKey,
+    BindingDirection direction,
+  ) async {
+    _directions[documentKey] = direction;
   }
 
   @override
