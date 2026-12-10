@@ -15,6 +15,8 @@ use crate::read::{collect_pages, dict_get_deref, read_text_string, safe_deref};
 
 /// PDF annotation flag bit 3 (`Print`): display and print the annotation across viewers.
 const ANNOT_FLAG_PRINT: i64 = 4;
+const ANNOT_FLAG_NO_ZOOM: i64 = 8;
+const ANNOT_FLAG_NO_ROTATE: i64 = 16;
 
 const MAX_DEREF_DEPTH: usize = 32;
 
@@ -635,6 +637,7 @@ fn build_annotation_dict(
     ap_id: ObjectId,
     existing: Option<Dictionary>,
 ) -> Dictionary {
+    let is_new = existing.is_none();
     let mut dict = existing.unwrap_or_default();
     for &key in MANAGED_KEYS {
         dict.remove(key);
@@ -655,7 +658,13 @@ fn build_annotation_dict(
         ],
     );
     dict.set("P", page_id);
-    if !dict.has(b"F") {
+    let is_text = matches!(annotation.kind, AnnotationKind::Text { .. });
+    if is_new && is_text {
+        dict.set(
+            "F",
+            ANNOT_FLAG_PRINT | ANNOT_FLAG_NO_ZOOM | ANNOT_FLAG_NO_ROTATE,
+        );
+    } else if !is_text && !dict.has(b"F") {
         dict.set("F", ANNOT_FLAG_PRINT);
     }
     dict.set("NM", encode_pdf_text_string(&annotation.id));
