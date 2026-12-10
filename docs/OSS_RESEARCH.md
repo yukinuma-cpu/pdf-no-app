@@ -87,6 +87,10 @@
 | R10 | [printing 5.15.1](https://pub.dev/packages/printing/versions/5.15.1)（`DavBfr/dart_pdf`） | `Printing.layoutPdf`（`PdfPrintAdapter` / `PrintingPdfAdapter` で隔離） | 通常依存（pub: `printing: 5.15.1`） | Apache-2.0（§3.1） | Android/iOS（PDFium 不使用） | 閲覧中 PDF の OS 標準印刷ダイアログ呼び出し | モック MethodChannel テストは CI 確認予定、実機印刷は未検証 |
 | R11 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
 
+| R12 | subsetter 0.2.6（Typst） | `subset`、`GlyphRemapper` | 通常依存（annotations） | MIT OR Apache-2.0 | 純 Rust | FreeText 用 CFF サブセット化 | 採用（ローカルのクレート配布物で確認）。外部ビューア検証は RD-18 |
+| R13 | ttf-parser 0.25.1 | `Face`、cmap・字幅・CFF charset | 通常依存（annotations） | MIT OR Apache-2.0 | 純 Rust | FreeText の文字・字幅・CID の取得 | 採用（ローカルのクレート配布物で確認） |
+| R14 | Noto Sans JP Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/JP） | `app/rust/assets/fonts/NotoSansJP-Regular.otf` | アプリ同梱フォント | OFL-1.1 | Android/iOS | FreeText のグリフ | 同梱ファイルと OFL 原文を確認。SHA-256 は `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
+
 ### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）
 
 - **採用バージョン**: `printing: 5.15.1`（`app/pubspec.yaml` / `app/pubspec.lock`、sha256: `0f72f29f2e08b8453b7a45b6c7781eb792b1da3468bf0910be0eb3b1d6781f49`）

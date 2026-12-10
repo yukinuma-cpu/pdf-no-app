@@ -1772,3 +1772,157 @@ fn rect_bbox_alignment_oriented_quads_cropbox_and_encoding_extremes() -> TestRes
 
     Ok(())
 }
+
+fn freetext_annotation(text: &str) -> Annotation {
+    Annotation {
+        id: "embedded-freetext".to_owned(),
+        author: None,
+        modified: None,
+        contents: Some(text.to_owned()),
+        page: 0,
+        rect: Rect::new(20.0, 20.0, 220.0, 120.0),
+        color: None,
+        opacity: 1.0,
+        kind: AnnotationKind::FreeText {
+            text: text.to_owned(),
+            font_size: 12.0,
+            text_color: RgbColor::BLACK,
+            border_color: Some(RgbColor::BLACK),
+            border_width: 1.0,
+        },
+    }
+}
+
+fn noto_sans_jp() -> TestResult<std::sync::Arc<[u8]>> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../app/rust/assets/fonts/NotoSansJP-Regular.otf");
+    Ok(std::fs::read(path)?.into())
+}
+
+fn appearance_text<'a>(doc: &'a Document, id: &str) -> TestResult<(&'a Dictionary, Vec<Vec<u8>>)> {
+    let stream = doc
+        .get_object(assert_has_valid_ap_n(doc, id)?)?
+        .as_stream()?;
+    let fonts = stream
+        .dict
+        .get_deref(b"Resources", doc)?
+        .as_dict()?
+        .get(b"Font")?
+        .as_dict()?;
+    assert_eq!(fonts.len(), 1);
+    let (resource_name, font_ref) = fonts.iter().next().ok_or("missing /Font resource")?;
+    let font = doc.dereference(font_ref)?.1.as_dict()?;
+    let content = lopdf::content::Content::decode(&stream.get_plain_content()?)?;
+    let mut lines = Vec::new();
+    for op in content.operations {
+        if op.operator == "Tf" {
+            assert_eq!(op.operands[0].as_name()?, resource_name);
+        }
+        if op.operator == "Tj" {
+            lines.push(op.operands[0].as_str()?.to_vec());
+        }
+    }
+    Ok((font, lines))
+}
+
+#[test]
+fn embedded_cff_survives_save_and_round_trip_with_supplementary_kanji() -> TestResult {
+    let bytes = noto_sans_jp()?;
+    let original = ttf_parser::Face::parse(&bytes, 0)?;
+    let text = "日本語ABC𠮷A";
+    let annotation = freetext_annotation(text);
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc.set_text_font(bytes.clone());
+    doc.add(&annotation)?;
+    let doc = AnnotationDocument::from_bytes(&doc.save_to_bytes()?)?;
+    assert_eq!(doc.list(), vec![annotation.clone()]);
+    let raw = doc.document();
+    let (font, lines) = appearance_text(raw, &annotation.id)?;
+    assert_eq!(font.get(b"Subtype")?.as_name()?, b"Type0");
+    assert_eq!(font.get(b"Encoding")?.as_name()?, b"Identity-H");
+    let descendants = font.get(b"DescendantFonts")?.as_array()?;
+    let cid_font = raw.dereference(&descendants[0])?.1.as_dict()?;
+    assert_eq!(cid_font.get(b"Subtype")?.as_name()?, b"CIDFontType0");
+    assert!(!cid_font.has(b"CIDToGIDMap"));
+    let descriptor = cid_font.get_deref(b"FontDescriptor", raw)?.as_dict()?;
+    let name = descriptor.get(b"FontName")?.as_name()?;
+    assert!(name[..6].iter().all(u8::is_ascii_uppercase));
+    assert_eq!(&name[6..], b"+NotoSansJP-Regular");
+    assert_eq!(font.get(b"BaseFont")?.as_name()?, name);
+    assert_eq!(cid_font.get(b"BaseFont")?.as_name()?, name);
+
+    let font_file = descriptor.get_deref(b"FontFile3", raw)?.as_stream()?;
+    assert_eq!(font_file.dict.get(b"Subtype")?.as_name()?, b"CIDFontType0C");
+    let cff_bytes = font_file.get_plain_content()?;
+    assert!(cff_bytes.len() < 200_000 && cff_bytes.len() * 10 < bytes.len());
+    let cff = ttf_parser::cff::Table::parse(&cff_bytes).ok_or("invalid embedded CFF")?;
+
+    assert_eq!(lines.len(), 1);
+    let encoding = font.get_font_encoding(raw)?;
+    assert!(matches!(encoding, lopdf::Encoding::UnicodeMapEncoding(_)));
+    assert_eq!(encoding.bytes_to_string(&lines[0])?, text);
+    let widths = cid_font.get(b"W")?.as_array()?;
+    assert_eq!(widths.len(), 2 * text.chars().collect::<HashSet<_>>().len());
+    for (code, ch) in lines[0].chunks_exact(2).zip(text.chars()) {
+        let cid = u16::from_be_bytes([code[0], code[1]]);
+        assert_ne!(cid, 0);
+        // subsetter uses identity in the rewritten CFF charset.
+        assert_eq!(cff.glyph_cid(ttf_parser::GlyphId(cid)), Some(cid));
+        let width = widths
+            .chunks_exact(2)
+            .find(|pair| pair[0].as_i64().ok() == Some(i64::from(cid)))
+            .ok_or("missing CID width")?[1]
+            .as_array()?[0]
+            .as_float()?;
+        let gid = original.glyph_index(ch).ok_or("missing source glyph")?;
+        let expected = 1000.0
+            * f32::from(original.glyph_hor_advance(gid).ok_or("missing advance")?)
+            / f32::from(original.units_per_em());
+        assert!((width - expected).abs() < 0.01);
+    }
+    Ok(())
+}
+
+#[test]
+fn embedded_freetext_updates_wraps_and_replaces_missing_glyphs() -> TestResult {
+    let mut annotation = freetext_annotation("ASCII");
+    annotation.rect = Rect::new(20.0, 20.0, 52.0, 160.0);
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc.add(&annotation)?;
+    let (font, _) = appearance_text(doc.document(), &annotation.id)?;
+    assert_eq!(font.get(b"BaseFont")?.as_name()?, b"Helvetica");
+
+    doc.set_text_font(noto_sans_jp()?);
+    doc.update(&annotation)?;
+    let (font, _) = appearance_text(doc.document(), &annotation.id)?;
+    assert_eq!(font.get(b"Encoding")?.as_name()?, b"Identity-H");
+    let first_name = font.get(b"BaseFont")?.as_name()?.to_vec();
+
+    let original = "IIIIII\r\nWWWW\r\u{10ffff}";
+    let AnnotationKind::FreeText { text, .. } = &mut annotation.kind else {
+        unreachable!();
+    };
+    *text = original.to_owned();
+    annotation.contents = Some(original.to_owned());
+    doc.update_on_page(0, &annotation)?;
+    assert_eq!(doc.list(), vec![annotation.clone()]);
+    let (font, lines) = appearance_text(doc.document(), &annotation.id)?;
+    assert_ne!(font.get(b"BaseFont")?.as_name()?, first_name);
+    let encoding = font.get_font_encoding(doc.document())?;
+    let rendered = lines
+        .iter()
+        .map(|line| encoding.bytes_to_string(line))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(rendered, ["IIIIII", "WW", "WW", "？"]);
+    Ok(())
+}
+
+#[test]
+fn embedded_freetext_with_lone_carriage_return_does_not_panic() -> TestResult {
+    let annotation = freetext_annotation("\u{3042}\r\u{3044}\r\n\u{3046}");
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc.set_text_font(noto_sans_jp()?);
+    doc.add(&annotation)?;
+    assert_has_valid_ap_n(doc.document(), &annotation.id)?;
+    Ok(())
+}

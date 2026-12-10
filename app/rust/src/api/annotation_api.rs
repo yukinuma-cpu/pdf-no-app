@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use annotations::{
     Annotation, AnnotationDocument, AnnotationError, AnnotationKind, Point, QuadPoints, Rect,
@@ -8,6 +8,8 @@ use annotations::{
 use flutter_rust_bridge::frb;
 
 use super::editor_api::workspace_for_path;
+
+static TEXT_FONT: OnceLock<Arc<[u8]>> = OnceLock::new();
 
 /// Thread-safe handle to an open PDF annotation session exposed to Dart via FRB.
 #[frb(opaque)]
@@ -20,7 +22,11 @@ impl AnnotationSession {
     pub fn open(path: String) -> Result<Self, String> {
         let target = Path::new(&path);
         let workspace = workspace_for_path(target);
-        let doc = AnnotationDocument::open_in(target, &workspace).map_err(annotation_error)?;
+        let mut doc = AnnotationDocument::open_in(target, &workspace).map_err(annotation_error)?;
+        let font = TEXT_FONT.get_or_init(|| {
+            Arc::from(include_bytes!("../../assets/fonts/NotoSansJP-Regular.otf").as_slice())
+        });
+        doc.set_text_font(Arc::clone(font));
         Ok(Self {
             doc: Mutex::new(doc),
         })

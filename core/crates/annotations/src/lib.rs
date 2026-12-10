@@ -9,6 +9,7 @@
 //! modifying existing annotations, AcroForm fields, outlines, or links.
 
 mod appearance;
+mod embedded_font;
 pub mod encoding;
 mod model;
 mod read;
@@ -17,6 +18,7 @@ mod write;
 use std::fs;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lopdf::{Document, LoadOptions};
 use pdfapp_core::recovery;
@@ -47,6 +49,7 @@ pub struct AnnotationDocument {
     workspace: PathBuf,
     source_sha256: Option<[u8; 32]>,
     source_path: Option<PathBuf>,
+    text_font: Option<Arc<[u8]>>,
 }
 
 impl AnnotationDocument {
@@ -83,6 +86,7 @@ impl AnnotationDocument {
             workspace: recovery::default_workspace(),
             source_sha256: Some(sha256_bytes(bytes)),
             source_path: None,
+            text_font: None,
         };
         doc.ensure_writable()?;
         Ok(doc)
@@ -95,6 +99,7 @@ impl AnnotationDocument {
             workspace: recovery::default_workspace(),
             source_sha256: None,
             source_path: None,
+            text_font: None,
         }
     }
 
@@ -105,6 +110,7 @@ impl AnnotationDocument {
             workspace: workspace.to_path_buf(),
             source_sha256: None,
             source_path: None,
+            text_font: None,
         }
     }
 
@@ -117,6 +123,14 @@ impl AnnotationDocument {
             return Err(AnnotationError::DigitallySigned);
         }
         Ok(())
+    }
+
+    /// Supply a CFF OpenType font for subsequent FreeText appearances.
+    ///
+    /// Unsupported characters display as a fullwidth question mark when available.
+    /// The annotation contents retain the original text.
+    pub fn set_text_font(&mut self, bytes: Arc<[u8]>) {
+        self.text_font = Some(bytes);
     }
 
     pub fn document(&self) -> &Document {
@@ -154,7 +168,7 @@ impl AnnotationDocument {
     /// Returns the assigned `/NM` identifier.
     pub fn add(&mut self, annotation: &Annotation) -> Result<String, AnnotationError> {
         self.ensure_writable()?;
-        add_annotation(&mut self.document, annotation)
+        write::add_annotation_impl(&mut self.document, annotation, self.text_font.as_deref())
     }
 
     /// Update an existing annotation identified by `annotation.id` (`/NM`) and
@@ -163,7 +177,12 @@ impl AnnotationDocument {
     /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
     pub fn update(&mut self, annotation: &Annotation) -> Result<(), AnnotationError> {
         self.ensure_writable()?;
-        update_annotation(&mut self.document, annotation)
+        write::update_annotation_impl(
+            &mut self.document,
+            None,
+            annotation,
+            self.text_font.as_deref(),
+        )
     }
 
     /// Update an existing annotation located on `source_page` identified by
@@ -174,7 +193,12 @@ impl AnnotationDocument {
         annotation: &Annotation,
     ) -> Result<(), AnnotationError> {
         self.ensure_writable()?;
-        update_annotation_on_page(&mut self.document, source_page, annotation)
+        write::update_annotation_impl(
+            &mut self.document,
+            Some(source_page),
+            annotation,
+            self.text_font.as_deref(),
+        )
     }
 
     /// Delete an annotation identified by `/NM`, removing it from `/Annots` and
