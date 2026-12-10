@@ -12,6 +12,7 @@ class FakeFileAccess implements FileAccessApi {
 
   List<PickedDocument>? nextSelection;
   final selectionPaths = <String, String>{};
+  final pendingWriteBackReviews = <String>{};
   int _nextHandle = 0;
 
   @override
@@ -74,6 +75,7 @@ class FakeFileAccess implements FileAccessApi {
     String sourcePath, {
     String? expectedOriginal,
   }) async {
+    _requireResolved(documentKey);
     final path = _existingPath(documentKey);
     if (expectedOriginal != null &&
         !listEquals(files[path], files[expectedOriginal])) {
@@ -85,13 +87,24 @@ class FakeFileAccess implements FileAccessApi {
   }
 
   @override
-  Future<void> recoverWriteBack(String documentKey) async {}
+  Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey) async =>
+      pendingWriteBackReviews.contains(documentKey)
+      ? WriteBackRecoveryResult.needsReview
+      : WriteBackRecoveryResult.resolved;
+
+  void _requireResolved(String documentKey) {
+    if (pendingWriteBackReviews.contains(documentKey)) {
+      throw PlatformException(code: 'needs_review');
+    }
+  }
 
   @override
   Future<List<String>> persistedDocumentKeys() async =>
       _persisted.keys.toList();
 
   @override
-  Future<void> forget(String documentKey) async =>
-      _persisted.remove(documentKey);
+  Future<void> forget(String documentKey) async {
+    _requireResolved(documentKey);
+    _persisted.remove(documentKey);
+  }
 }
