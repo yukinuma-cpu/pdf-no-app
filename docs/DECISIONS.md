@@ -34,3 +34,4 @@
 | [0006](adr/0006-app-identifier.md) | アプリ識別子 `jp.pdfnoapp.app`（暫定・変更可能に管理） | 承認（暫定） |
 | [0007](adr/0007-test-environment.md) | テスト環境: クラウド CI・エミュレータ/シミュレータ中心、実機項目の別管理 | 承認 |
 | [0008](adr/0008-project-license.md) | プロジェクトライセンス: Apache-2.0、NOTICE・サードパーティ一覧の生成、商標は別管理 | 承認 |
+| [0009](adr/0009-freetext-japanese-font.md) | FreeText の日本語: Noto Sans JP 同梱＋使用文字のサブセット埋め込み（ToUnicode・/AP 必須） | 承認 |
