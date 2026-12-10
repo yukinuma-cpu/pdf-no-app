@@ -69,6 +69,7 @@ flutter:
   assets:
     # サードパーティライセンス（tool/gen_third_party_licenses.py が生成）
     - assets/licenses/
+    - integration_test/assets/acroform.pdf
     - integration_test/assets/password_protected.pdf
 
   # To add assets to your application, add an assets section, like this:
