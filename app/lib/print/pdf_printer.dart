@@ -11,6 +11,8 @@ import 'pdf_print_validator.dart';
 /// OS 印刷ダイアログの結果。
 enum PdfPrintStatus { printed, cancelled }
 
+const protectedPdfMessage = 'パスワードで保護された PDF は編集できません（閲覧のみ対応）';
+
 /// ファイルサイズを取得できない入力（パイプや仮想ストリーム等）を印刷用に読み込む際の上限（64 MiB）。
 /// チャンク蓄積と結合による一時的な 2 倍のメモリ消費で OOM になるのを防ぐ。
 const int defaultMaxUnknownSizePrintBytes = 64 * 1024 * 1024;
@@ -39,7 +41,7 @@ class PdfPrintException implements Exception {
   String get userMessage => switch (reason) {
     PdfPrintFailureReason.empty => 'PDFデータが空のため印刷できません。',
     PdfPrintFailureReason.unreadable => 'PDFを読み込めないため印刷できません。',
-    PdfPrintFailureReason.passwordProtected => 'パスワードで保護されたPDFは印刷できません。',
+    PdfPrintFailureReason.passwordProtected => protectedPdfMessage,
     PdfPrintFailureReason.fileAccessDenied =>
       'ファイルへのアクセス権限がないため印刷できません。PDFを選び直してください。',
     PdfPrintFailureReason.fileNotFound => 'PDFファイルが見つからないため印刷できません。',

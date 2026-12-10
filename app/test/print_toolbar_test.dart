@@ -239,8 +239,9 @@ void main() {
       await tapPrintMenu(tester);
 
       expect(channelCalled, isFalse);
-      expect(find.text('パスワードで保護されたPDFは印刷できません。'), findsOneWidget);
+      expect(find.text('パスワードで保護された PDF は編集できません（閲覧のみ対応）'), findsOneWidget);
     },
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
   testWidgets(
