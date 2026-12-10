@@ -35,3 +35,4 @@
 | [0007](adr/0007-test-environment.md) | テスト環境: クラウド CI・エミュレータ/シミュレータ中心、実機項目の別管理 | 承認 |
 | [0008](adr/0008-project-license.md) | プロジェクトライセンス: Apache-2.0、NOTICE・サードパーティ一覧の生成、商標は別管理 | 承認 |
 | [0009](adr/0009-freetext-japanese-font.md) | FreeText の日本語: Noto Sans JP 同梱＋使用文字のサブセット埋め込み（ToUnicode・/AP 必須） | 承認 |
+| [0010](adr/0010-ci-and-parallel-development.md) | CI: 作業ブランチは PR だけで検証、PR の古い実行を取り消し、統合テストを並列化、キャッシュは develop/main で保存。CI 待ちで止めない並行開発 | 承認 |
