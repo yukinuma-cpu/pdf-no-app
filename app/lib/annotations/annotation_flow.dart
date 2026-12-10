@@ -104,7 +104,40 @@ Future<AnnotationEditResult?> editAnnotations(
     Future<PdfDocument> openPreview(String path) =>
         PdfDocument.openFile(path, useProgressiveLoading: false);
 
-    final current = preview = ValueNotifier(await openPreview(source.path));
+    // Use a separate session to exclude Text appearances from the editor
+    // preview while retaining the other PDFium appearances.
+    Future<({PdfDocument document, String? filteredPath})> openEditorPreview(
+      String path,
+    ) async {
+      final filtered = await AnnotationSession.open(path: path);
+      try {
+        var changed = false;
+        for (var page = 0; page < count; page++) {
+          final annotations = await filtered.listPage(page: page);
+          for (final annotation in annotations) {
+            if (annotation.subtype == AnnotationSubtype.text) {
+              await filtered.delete(page: page, id: annotation.id);
+              changed = true;
+            }
+          }
+        }
+        if (!changed) {
+          return (document: await openPreview(path), filteredPath: null);
+        }
+        final filteredPath = '$path.preview.pdf';
+        await filtered.save(path: filteredPath);
+        return (
+          document: await openPreview(filteredPath),
+          filteredPath: filteredPath,
+        );
+      } finally {
+        filtered.dispose();
+      }
+    }
+
+    final initialPreview = await openEditorPreview(source.path);
+    previewPath = initialPreview.filteredPath;
+    final current = preview = ValueNotifier(initialPreview.document);
     if (count == 0 || current.value.pages.length != count) {
       throw StateError(
         'The annotation session and preview disagree on the page count.',
@@ -132,14 +165,17 @@ Future<AnnotationEditResult?> editAnnotations(
     Future<void> refreshPreview() async {
       final path = nextOutput();
       await editing.save(path: path);
-      final next = await openPreview(path);
+      final next = await openEditorPreview(path);
       final previous = current.value;
       final previousPath = previewPath;
-      previewPath = path;
-      current.value = next;
+      previewPath = next.filteredPath ?? path;
+      current.value = next.document;
       await WidgetsBinding.instance.endOfFrame;
       try {
         await previous.dispose();
+        if (next.filteredPath != null) {
+          await File(path).delete();
+        }
         if (previousPath != null) {
           await File(previousPath).delete();
         }

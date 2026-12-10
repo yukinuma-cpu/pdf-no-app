@@ -53,6 +53,7 @@ enum _AnnotationColor {
   final ColorDto pdf;
 }
 
+const _noteSize = 20.0;
 const _inkWidth = 2.0;
 const _minimumPinchSpan = 8.0;
 const _highlightColor = ColorDto(r: 1, g: 1, b: 0);
@@ -99,6 +100,8 @@ class _AnnotationsPageState<T extends Object>
   bool _canUndo = false;
   bool _canRedo = false;
   bool _confirmingDiscard = false;
+  Map<String, AnnotationDto> _notes = {};
+  int _noteRequest = 0;
   final _added = <String, AnnotationDto>{};
   bool _syncedFromStore = false;
   int _historyRequest = 0;
@@ -131,6 +134,7 @@ class _AnnotationsPageState<T extends Object>
     super.initState();
     _loadPageText();
     _loadInitialHistory();
+    _loadNotes();
   }
 
   @override
@@ -228,7 +232,9 @@ class _AnnotationsPageState<T extends Object>
         setState(() {
           _added.clear();
           for (final annotation in annotations) {
-            _added[annotation.id] = annotation;
+            if (annotation.subtype != AnnotationSubtype.text) {
+              _added[annotation.id] = annotation;
+            }
           }
         });
       }
@@ -280,16 +286,42 @@ class _AnnotationsPageState<T extends Object>
       if (refresh == null) {
         _syncedFromStore = true;
         for (final annotation in pageAnnotations) {
-          _added[annotation.id] = annotation;
+          if (annotation.subtype != AnnotationSubtype.text) {
+            _added[annotation.id] = annotation;
+          }
         }
       }
     });
+    // 付箋は PDFium のプレビューから除いて Flutter で描く（C15）ので、取り消し後も読み直す。
+    await _loadNotes();
   });
+
+  Future<void> _loadNotes() async {
+    final request = ++_noteRequest;
+    try {
+      final annotations = await widget.store.listPage(_page);
+      if (mounted && request == _noteRequest) {
+        setState(() {
+          _notes = {
+            for (final item in annotations)
+              if (item.subtype == AnnotationSubtype.text) item.id: item,
+          };
+        });
+      }
+    } catch (error) {
+      if (mounted && request == _noteRequest) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+      }
+    }
+  }
 
   void _move(int page) {
     _resetView();
     setState(() {
       _page = page;
+      _notes = {};
       _tool = null;
       _characters = null;
       _textLoadFailed = false;
@@ -300,6 +332,7 @@ class _AnnotationsPageState<T extends Object>
     if (widget.refreshPreview == null && _syncedFromStore) {
       _loadPageOverlay(page);
     }
+    _loadNotes();
   }
 
   PointDto _point(Offset local, Size display) => pdfPointFromLocal(
@@ -318,9 +351,16 @@ class _AnnotationsPageState<T extends Object>
     }
     setState(() {
       _pageSyncRequest++;
-      _added[id] = annotation;
+      if (annotation.subtype == AnnotationSubtype.text) {
+        _notes[id] = annotation;
+      } else {
+        _added[id] = annotation;
+      }
       _dirty = true;
     });
+    if (annotation.subtype == AnnotationSubtype.text) {
+      await _loadNotes();
+    }
     await _syncHistory();
   }
 
@@ -355,7 +395,12 @@ class _AnnotationsPageState<T extends Object>
       AnnotationDto(
         id: '',
         page: _page,
-        rect: anchoredAnnotationRect(point, _geometry, const Size(20, 20)),
+        rect: RectDto(
+          x1: point.x,
+          y1: point.y - _noteSize,
+          x2: point.x + _noteSize,
+          y2: point.y,
+        ),
         opacity: 1,
         contents: input,
         subtype: AnnotationSubtype.text,
@@ -551,9 +596,11 @@ class _AnnotationsPageState<T extends Object>
     );
   }
 
-  Future<void> _showAnnotations() => _run(() async {
+  Future<void> _showAnnotations({String? noteId}) => _run(() async {
     final page = _page;
-    final annotations = await widget.store.listPage(page);
+    final annotations = (await widget.store.listPage(page))
+        .where((item) => noteId == null || item.id == noteId)
+        .toList();
     if (!mounted) {
       return;
     }
@@ -563,7 +610,7 @@ class _AnnotationsPageState<T extends Object>
       builder: (context) => ListView(
         shrinkWrap: true,
         children: [
-          const ListTile(title: Text('注釈一覧')),
+          ListTile(title: Text(noteId == null ? '注釈一覧' : '付箋の内容')),
           if (annotations.isEmpty) const ListTile(title: Text('注釈はありません')),
           for (final annotation in annotations)
             ListTile(
@@ -594,13 +641,15 @@ class _AnnotationsPageState<T extends Object>
     if (!mounted) {
       return;
     }
-    final wasOverlay = _added.containsKey(id);
+    final wasOverlay = _added.containsKey(id) || _notes.containsKey(id);
     setState(() {
       _pageSyncRequest++;
       _dirty = true;
       _added.remove(id);
+      _notes.remove(id);
     });
     await _syncHistory();
+    await _loadNotes();
     final refresh = widget.refreshPreview;
     if (!wasOverlay && refresh != null) {
       await refresh();
@@ -821,6 +870,21 @@ class _AnnotationsPageState<T extends Object>
     } else if (!_dragged &&
         (event.localPosition - start).distance <= kTouchSlop &&
         page.contains(_transform.toScene(event.localPosition))) {
+      if (_tool == null || _tool == _Tool.note) {
+        final local = _transform.toScene(event.localPosition) - page.topLeft;
+        final zoom = _transform.value.getMaxScaleOnAxis();
+        for (final entry in _notes.entries.toList().reversed) {
+          if (_noteBounds(
+            entry.value.rect,
+            _geometry,
+            page.size,
+            zoom,
+          ).contains(local)) {
+            _showAnnotations(noteId: entry.key);
+            return;
+          }
+        }
+      }
       if (_tool == _Tool.note && page.contains(_transform.toScene(start))) {
         _addNote(point);
       } else if (_tool == _Tool.freeText) {
@@ -890,28 +954,32 @@ class _AnnotationsPageState<T extends Object>
         child: ClipRect(
           child: ValueListenableBuilder<Matrix4>(
             valueListenable: _transform,
-            builder: (context, matrix, child) =>
-                Transform(transform: matrix, child: child),
-            child: Center(
-              child: SizedBox.fromSize(
-                size: page.size,
-                child: ClipRect(
-                  key: const ValueKey('annotation-canvas'),
-                  child: CustomPaint(
-                    foregroundPainter: _AnnotationOverlay(
-                      geometry: _geometry,
-                      annotations: _added.values
-                          .where((item) => item.page == _page)
-                          .toList(),
-                      draft: _draft,
-                      color: _color.preview,
-                    ),
-                    child: RepaintBoundary(
-                      child: SizedBox.expand(child: widget.preview(_page)),
+            builder: (context, matrix, preview) => Transform(
+              transform: matrix,
+              child: Center(
+                child: SizedBox.fromSize(
+                  size: page.size,
+                  child: ClipRect(
+                    key: const ValueKey('annotation-canvas'),
+                    child: CustomPaint(
+                      foregroundPainter: _AnnotationOverlay(
+                        geometry: _geometry,
+                        annotations: [
+                          ..._added.values.where((item) => item.page == _page),
+                          ..._notes.values,
+                        ],
+                        zoom: matrix.getMaxScaleOnAxis(),
+                        draft: _draft,
+                        color: _color.preview,
+                      ),
+                      child: preview,
                     ),
                   ),
                 ),
               ),
+            ),
+            child: RepaintBoundary(
+              child: SizedBox.expand(child: widget.preview(_page)),
             ),
           ),
         ),
@@ -1105,16 +1173,32 @@ class _AnnotationDraft {
   final HighlightSelection? highlight;
 }
 
+Rect _noteBounds(
+  RectDto rect,
+  PageGeometry geometry,
+  Size display,
+  double zoom,
+) {
+  final anchor = localFromPdfPoint(
+    PointDto(x: rect.x1, y: rect.y2),
+    geometry,
+    display,
+  );
+  return anchor & Size.square(_noteSize / zoom);
+}
+
 class _AnnotationOverlay extends CustomPainter {
   _AnnotationOverlay({
     required this.geometry,
     required this.annotations,
+    required this.zoom,
     required this.draft,
     required this.color,
   }) : super(repaint: draft);
 
   final PageGeometry geometry;
   final List<AnnotationDto> annotations;
+  final double zoom;
   final ValueNotifier<_AnnotationDraft> draft;
   final Color color;
 
@@ -1164,8 +1248,16 @@ class _AnnotationOverlay extends CustomPainter {
 
     for (final annotation in annotations) {
       if (annotation.subtype == AnnotationSubtype.text) {
-        canvas.drawRect(
-          toLocalRect(annotation.rect),
+        final rect = _noteBounds(annotation.rect, geometry, display, zoom);
+        final fold = rect.width / 4;
+        canvas.drawPath(
+          Path()
+            ..moveTo(rect.left, rect.top)
+            ..lineTo(rect.right - fold, rect.top)
+            ..lineTo(rect.right, rect.top + fold)
+            ..lineTo(rect.right, rect.bottom)
+            ..lineTo(rect.left, rect.bottom)
+            ..close(),
           Paint()..color = Colors.amber,
         );
       } else if (annotation.subtype == AnnotationSubtype.freeText) {

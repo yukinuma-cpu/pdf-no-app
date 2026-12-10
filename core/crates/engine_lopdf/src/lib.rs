@@ -16,6 +16,30 @@ use pdfapp_core::recovery;
 
 use page_tree::{PageTree, INHERITED};
 
+/// Returns the explicit right-to-left reading preference, if present.
+pub fn pdf_reading_direction(path: &Path) -> Option<&'static str> {
+    // lopdf loads the whole file to resolve references, including object streams.
+    // Reuse the strict reader without doing the editor's page-tree traversal.
+    let bytes = fs::read(path).ok()?;
+    let document = load(&bytes).ok()?;
+    let preferences = document
+        .catalog()
+        .ok()?
+        .get_deref(b"ViewerPreferences", &document)
+        .ok()?
+        .as_dict()
+        .ok()?;
+    match preferences
+        .get_deref(b"Direction", &document)
+        .ok()?
+        .as_name()
+        .ok()?
+    {
+        b"R2L" => Some("r2l"),
+        _ => None,
+    }
+}
+
 /// An editable PDF loaded into memory.
 ///
 /// In-place page edits preserve the surrounding document and adjust PageLabels.

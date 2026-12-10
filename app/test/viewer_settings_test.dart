@@ -15,6 +15,88 @@ import 'package:pdf_no_app/workspace/workspace.dart';
 
 void main() {
   test(
+    'document binding overrides PDF metadata and the display default',
+    () async {
+      final settings = InMemorySettingsStore();
+      const key = 'content://documents/first';
+      var pdfDirection = 'r2l';
+      var reads = 0;
+      Future<BindingDirection> direction(BindingDirection fallback) async =>
+          await readDocumentBindingDirection(
+            settings: settings,
+            documentKey: key,
+            path: Future.value('/cache/first.pdf'),
+            readPdfDirection: ({required path}) async {
+              expect(path, '/cache/first.pdf');
+              reads++;
+              return pdfDirection;
+            },
+          ) ??
+          fallback;
+
+      expect(
+        await direction(BindingDirection.leftToRight),
+        BindingDirection.rightToLeft,
+      );
+      pdfDirection = 'l2r';
+      expect(
+        await direction(BindingDirection.rightToLeft),
+        BindingDirection.rightToLeft,
+      );
+      await settings.saveDocumentBindingDirection(
+        key,
+        BindingDirection.leftToRight,
+      );
+      pdfDirection = 'r2l';
+      expect(
+        await direction(BindingDirection.rightToLeft),
+        BindingDirection.leftToRight,
+      );
+      expect(reads, 2);
+    },
+  );
+
+  test(
+    'document binding writes survive reopening and concurrent changes',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'document-binding',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/home_layout.json');
+      final settings = JsonSettingsStore(file);
+      await Future.wait([
+        settings.saveDocumentBindingDirection(
+          'first',
+          BindingDirection.rightToLeft,
+        ),
+        settings.saveDocumentBindingDirection(
+          'second',
+          BindingDirection.rightToLeft,
+        ),
+        settings.saveDocumentBindingDirection(
+          'first',
+          BindingDirection.leftToRight,
+        ),
+      ]);
+      final restarted = JsonSettingsStore(file);
+      expect(
+        await restarted.loadDocumentBindingDirection('first'),
+        BindingDirection.leftToRight,
+      );
+      expect(
+        await restarted.loadDocumentBindingDirection('second'),
+        BindingDirection.rightToLeft,
+      );
+      expect(await restarted.loadDocumentBindingDirection('third'), isNull);
+      expect(
+        (await restarted.loadDisplaySettings()).bindingDirection,
+        BindingDirection.leftToRight,
+      );
+    },
+  );
+
+  test(
     'display settings survive a new store and preserve legacy layout',
     () async {
       final directory = await Directory.systemTemp.createTemp(

@@ -14,6 +14,7 @@ import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_store.dart';
+import 'pdf_password.dart';
 import 'workspace_view.dart';
 
 class PdfNoApp extends StatefulWidget {
@@ -113,6 +114,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   late Workspace _workspace = Workspace.empty(_ids);
   late final _documents = WorkspaceDocuments(widget.services);
+  // Tabs outlive the workspace route, including when returning to the home page.
+  final _passwords = <String, ViewerPassword>{};
   WorkspaceAutosave? _autosave;
   bool _restoring = false;
   bool _canResume = false;
@@ -207,6 +210,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    for (final password in _passwords.values) {
+      password.close();
+    }
     unawaited(_autosave?.flush());
     _releaseViews(_workspace);
     super.dispose();
@@ -342,6 +348,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           display: widget.display,
           onDisplayChanged: widget.onDisplayChanged,
           onChanged: _workspaceChanged,
+          passwords: _passwords,
         ),
       ),
     );

@@ -105,10 +105,14 @@ class _Store implements AnnotationStore {
   Future<bool> canRedo() async => _redoStack.isNotEmpty;
 }
 
-AnnotationDto _existing(AnnotationSubtype subtype, String id) => AnnotationDto(
+AnnotationDto _existing(
+  AnnotationSubtype subtype,
+  String id, {
+  RectDto rect = const RectDto(x1: 0, y1: 0, x2: 20, y2: 20),
+}) => AnnotationDto(
   id: id,
   page: 1,
-  rect: const RectDto(x1: 0, y1: 0, x2: 20, y2: 20),
+  rect: rect,
   opacity: 1,
   contents: '既存の注釈',
   author: '作成者 A',
@@ -123,6 +127,7 @@ Future<void> _open(
   WidgetTester tester,
   _Store store, {
   bool rotated = false,
+  PageGeometry? geometry,
   AnnotationTextSource? textSource,
   TransformationController? transformationController,
   Future<void> Function()? refreshPreview,
@@ -142,7 +147,9 @@ Future<void> _open(
                       cropBox: RectDto(x1: 0, y1: 0, x2: 200, y2: 200),
                       rotation: 0,
                     ),
-                    if (rotated)
+                    if (geometry != null)
+                      geometry
+                    else if (rotated)
                       const PageGeometry(
                         cropBox: RectDto(x1: 100, y1: 200, x2: 300, y2: 500),
                         rotation: 90,
@@ -242,6 +249,77 @@ Future<void> _zoomAtPageCenter(
 }
 
 void main() {
+  for (final (rotation, x, y) in [
+    (0, .4, .55),
+    (90, .45, .4),
+    (180, .6, .45),
+    (270, .55, .6),
+  ]) {
+    testWidgets('paints and selects an upright existing Note at $rotation°', (
+      tester,
+    ) async {
+      final store = _Store();
+      store.rows['note'] = _existing(
+        AnnotationSubtype.text,
+        'note',
+        rect: const RectDto(x1: 180, y1: 295, x2: 220, y2: 335),
+      );
+      final controller = _zoomController();
+      await _open(
+        tester,
+        store,
+        geometry: PageGeometry(
+          cropBox: const RectDto(x1: 100, y1: 200, x2: 300, y2: 500),
+          rotation: rotation,
+        ),
+        transformationController: controller,
+      );
+
+      final canvas = find.byKey(_canvas);
+      final paint = find
+          .descendant(
+            of: canvas,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CustomPaint && widget.foregroundPainter != null,
+            ),
+          )
+          .first;
+      void expectIcon(double zoom) {
+        final size = tester.getSize(canvas);
+        final anchor = Offset(size.width * x, size.height * y);
+        Offset at(double dx, double dy) =>
+            anchor + Offset(dx / zoom, dy / zoom);
+        final painter = tester.widget<CustomPaint>(paint).foregroundPainter!;
+        expect(
+          (Canvas canvas) => painter.paint(canvas, size),
+          paints..path(
+            color: Colors.amber,
+            includes: [at(1, 1), at(19, 19)],
+            excludes: [at(19, 1), at(-1, 1), at(21, 10)],
+          ),
+        );
+      }
+
+      expectIcon(1);
+      await _zoomAtPageCenter(tester, controller);
+      expectIcon(1.5);
+      final anchor = _at(tester, x, y);
+      await tester.tapAt(anchor + const Offset(25, 10));
+      await tester.pump();
+      expect(find.text('付箋の内容'), findsNothing);
+
+      await tester.tapAt(anchor + const Offset(10, 10));
+      await _showRoute(tester);
+      expect(find.text('付箋の内容'), findsOneWidget);
+      expect(find.textContaining('既存の注釈'), findsOneWidget);
+
+      await tester.tap(_button('削除'));
+      await _showRoute(tester);
+      expect(store.deletions, [(1, 'note')]);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  }
+
   testWidgets('places a Note at the same PDF coordinate while zoomed', (
     tester,
   ) async {
@@ -696,9 +774,14 @@ void main() {
       await _addNote(tester);
       final rect = store.rows.values.single.rect;
       expect(rect.x1, closeTo(160, .001));
-      expect(rect.y1, closeTo(275, .001));
+      expect(rect.y1, closeTo(255, .001));
       expect(rect.x2, closeTo(180, .001));
-      expect(rect.y2, closeTo(295, .001));
+      expect(rect.y2, closeTo(275, .001));
+
+      await tester.tapAt(_at(tester, .25, .30) + const Offset(10, 10));
+      await _showRoute(tester);
+      expect(find.textContaining('確認事項'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
     },
     timeout: const Timeout(Duration(seconds: 60)),
   );

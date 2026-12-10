@@ -1,0 +1,128 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
+
+typedef OpenViewerPdf = Future<PdfDocument> Function(
+  String path,
+  PdfPasswordProvider provider,
+);
+
+Future<PdfDocument> openViewerPdf(
+  String path,
+  PdfPasswordProvider provider,
+) async {
+  await pdfrxFlutterInitialize();
+  return PdfDocument.openFile(
+    path,
+    passwordProvider: provider,
+    useProgressiveLoading: true,
+  );
+}
+
+class ViewerPasswordCancelled implements Exception {
+  const ViewerPasswordCancelled();
+}
+
+/// Shared by the views of an open document. Only a successful attempt is kept.
+class ViewerPassword {
+  String? _password;
+  bool _closed = false;
+
+  void close() {
+    _closed = true;
+    _password = null;
+  }
+
+  Future<PdfDocument> open(
+    String path, {
+    required OpenViewerPdf openPdf,
+    required Future<String?> Function(bool incorrect) prompt,
+  }) async {
+    var candidate = _password;
+    var attempted = false;
+    // PDFium tries the empty password first and calls back after rejection.
+    final document = await openPdf(path, () async {
+      if (_closed) {
+        throw const ViewerPasswordCancelled();
+      }
+      if (attempted || candidate == null) {
+        candidate = await prompt(attempted);
+      }
+      if (_closed || candidate == null) {
+        throw const ViewerPasswordCancelled();
+      }
+      attempted = true;
+      return candidate;
+    });
+    if (!_closed) {
+      _password = attempted ? candidate : null;
+    }
+    return document;
+  }
+}
+
+Future<String?> showPdfPasswordDialog(
+  BuildContext context, {
+  required bool incorrect,
+}) => showDialog<String>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _PdfPasswordDialog(incorrect: incorrect),
+);
+
+class _PdfPasswordDialog extends StatefulWidget {
+  const _PdfPasswordDialog({required this.incorrect});
+
+  final bool incorrect;
+
+  @override
+  State<_PdfPasswordDialog> createState() => _PdfPasswordDialogState();
+}
+
+class _PdfPasswordDialogState extends State<_PdfPasswordDialog> {
+  final _input = TextEditingController();
+  bool _obscure = true;
+
+  void _submit() => Navigator.of(context).pop(_input.text);
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('PDFのパスワードを入力'),
+    content: TextField(
+      controller: _input,
+      autofocus: true,
+      obscureText: _obscure,
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => _submit(),
+      decoration: InputDecoration(
+        labelText: 'パスワード',
+        errorText: widget.incorrect ? 'パスワードが違います' : null,
+        suffixIcon: IconButton(
+          tooltip: _obscure ? 'パスワードを表示' : 'パスワードを隠す',
+          icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+          onPressed: () {
+            setState(() {
+              _obscure = !_obscure;
+            });
+          },
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('キャンセル'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('開く')),
+    ],
+  );
+}

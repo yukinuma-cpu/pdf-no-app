@@ -9,6 +9,7 @@
 import 'api/annotation_api.dart';
 import 'api/core_api.dart';
 import 'api/editor_api.dart';
+import 'api/forms_api.dart';
 import 'api/history_api.dart';
 
 import 'dart:async';
@@ -34,6 +35,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   get rust_arc_decrement_strong_count_EditorSessionPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession;
 
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_FormSessionPtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession;
+
   @protected
   AnnotationSession
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
@@ -47,6 +52,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FormSession
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    dynamic raw,
+  );
+
+  @protected
   AnnotationSession
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
     dynamic raw,
@@ -55,6 +66,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   EditorSession
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+    dynamic raw,
+  );
+
+  @protected
+  FormSession
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
     dynamic raw,
   );
 
@@ -77,6 +94,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FormSession
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -93,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnnotationDto dco_decode_box_autoadd_annotation_dto(dynamic raw);
+
+  @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
   ColorDto dco_decode_box_autoadd_color_dto(dynamic raw);
@@ -116,6 +142,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FormFieldDto dco_decode_form_field_dto(dynamic raw);
+
+  @protected
+  FormOptionDto dco_decode_form_option_dto(dynamic raw);
+
+  @protected
+  FormWidgetDto dco_decode_form_widget_dto(dynamic raw);
+
+  @protected
   HistoryEntryDto dco_decode_history_entry_dto(dynamic raw);
 
   @protected
@@ -137,6 +172,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalendarDay> dco_decode_list_calendar_day(dynamic raw);
 
   @protected
+  List<FormFieldDto> dco_decode_list_form_field_dto(dynamic raw);
+
+  @protected
+  List<FormOptionDto> dco_decode_list_form_option_dto(dynamic raw);
+
+  @protected
+  List<FormWidgetDto> dco_decode_list_form_widget_dto(dynamic raw);
+
+  @protected
   List<HistoryEntryDto> dco_decode_list_history_entry_dto(dynamic raw);
 
   @protected
@@ -147,6 +191,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PointDto> dco_decode_list_point_dto(dynamic raw);
+
+  @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
@@ -173,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
   ColorDto? dco_decode_opt_box_autoadd_color_dto(dynamic raw);
 
   @protected
@@ -180,6 +230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  Float32List? dco_decode_opt_list_prim_f_32_strict(dynamic raw);
 
   @protected
   PageGeometryDto dco_decode_page_geometry_dto(dynamic raw);
@@ -230,6 +283,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FormSession
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   AnnotationSession
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
     SseDeserializer deserializer,
@@ -238,6 +297,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   EditorSession
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FormSession
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
     SseDeserializer deserializer,
   );
 
@@ -260,6 +325,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FormSession
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -278,6 +349,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnnotationDto sse_decode_box_autoadd_annotation_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   ColorDto sse_decode_box_autoadd_color_dto(SseDeserializer deserializer);
@@ -303,6 +377,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FormFieldDto sse_decode_form_field_dto(SseDeserializer deserializer);
+
+  @protected
+  FormOptionDto sse_decode_form_option_dto(SseDeserializer deserializer);
+
+  @protected
+  FormWidgetDto sse_decode_form_widget_dto(SseDeserializer deserializer);
+
+  @protected
   HistoryEntryDto sse_decode_history_entry_dto(SseDeserializer deserializer);
 
   @protected
@@ -326,6 +409,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CalendarDay> sse_decode_list_calendar_day(SseDeserializer deserializer);
 
   @protected
+  List<FormFieldDto> sse_decode_list_form_field_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FormOptionDto> sse_decode_list_form_option_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FormWidgetDto> sse_decode_list_form_widget_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<HistoryEntryDto> sse_decode_list_history_entry_dto(
     SseDeserializer deserializer,
   );
@@ -342,6 +440,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PointDto> sse_decode_list_point_dto(SseDeserializer deserializer);
+
+  @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
@@ -370,6 +471,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   ColorDto? sse_decode_opt_box_autoadd_color_dto(SseDeserializer deserializer);
 
   @protected
@@ -379,6 +483,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  Float32List? sse_decode_opt_list_prim_f_32_strict(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PageGeometryDto sse_decode_page_geometry_dto(SseDeserializer deserializer);
@@ -434,6 +543,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    FormSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
     AnnotationSession self,
     SseSerializer serializer,
@@ -443,6 +559,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     EditorSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    FormSession self,
     SseSerializer serializer,
   );
 
@@ -463,6 +586,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     EditorSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    FormSession self,
     SseSerializer serializer,
   );
 
@@ -491,6 +621,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_color_dto(
     ColorDto self,
     SseSerializer serializer,
@@ -516,6 +649,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_field_dto(FormFieldDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_option_dto(FormOptionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_form_widget_dto(FormWidgetDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_history_entry_dto(
@@ -551,6 +693,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_form_field_dto(
+    List<FormFieldDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_form_option_dto(
+    List<FormOptionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_form_widget_dto(
+    List<FormWidgetDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_history_entry_dto(
     List<HistoryEntryDto> self,
     SseSerializer serializer,
@@ -570,6 +730,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_point_dto(List<PointDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_32_loose(
@@ -608,6 +774,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_color_dto(
     ColorDto? self,
     SseSerializer serializer,
@@ -621,6 +790,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_f_32_strict(
+    Float32List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_page_geometry_dto(
@@ -707,6 +882,22 @@ class RustLibWire implements BaseWire {
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
         ptr,
       );
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+        ptr,
+      );
 }
 
 @JS('wasm_bindgen')
@@ -732,6 +923,16 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external void
   rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+    int ptr,
+  );
+
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFormSession(
     int ptr,
   );
 }

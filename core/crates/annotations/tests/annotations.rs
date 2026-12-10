@@ -2027,6 +2027,47 @@ fn history_note() -> Annotation {
 }
 
 #[test]
+fn text_flags_are_set_on_add_and_preserved_on_update_and_save() -> TestResult {
+    let mut source = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let id = source.add(&history_note())?;
+    assert_eq!(
+        find_annot_dict_by_nm(source.document(), &id)
+            .ok_or("missing new note")?
+            .get(b"F")?
+            .as_i64()?,
+        28
+    );
+
+    let dir = tempfile::tempdir()?;
+    for flags in [None, Some(4), Some(132)] {
+        let mut raw = source.document().clone();
+        let dictionary = raw
+            .objects
+            .values_mut()
+            .filter_map(|object| object.as_dict_mut().ok())
+            .find(|dict| dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Text"))
+            .ok_or("missing note dictionary")?;
+        if let Some(flags) = flags {
+            dictionary.set("F", flags);
+        } else {
+            dictionary.remove(b"F");
+        }
+        let mut bytes = Vec::new();
+        raw.save_to(&mut bytes)?;
+        let mut loaded = AnnotationDocument::from_bytes(&bytes)?;
+        let mut note = loaded.list().pop().ok_or("missing loaded note")?;
+        note.contents = Some("updated".to_owned());
+        loaded.update_on_page(0, &note)?;
+        let path = dir.path().join(format!("flags-{flags:?}.pdf"));
+        loaded.save(&path)?;
+        let saved = Document::load(path)?;
+        let dict = find_annot_dict_by_nm(&saved, &id).ok_or("missing saved note")?;
+        assert_eq!(dict.get(b"F").and_then(Object::as_i64).ok(), flags);
+    }
+    Ok(())
+}
+
+#[test]
 fn undo_redo_add_and_update_restores_values_and_page_order() -> TestResult {
     let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(2)?)?;
     assert!(!doc.undo()?);
