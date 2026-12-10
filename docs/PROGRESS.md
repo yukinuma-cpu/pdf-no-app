@@ -48,6 +48,8 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **C2 保存安全策**（PR #16）: 中断した書き戻しが要確認なら編集を開始しない、電子署名付き PDF の警告、保存前に pdfrx でページ数を照合して失敗時は原本に触れず中止
 - [x] **A4 注釈 API**（PR #17）: `AnnotationSession`（FRB）。平坦な `AnnotationDto` + `AnnotationSubtype`（freezed 不要）。エラーは `code: message`
 - [x] iOS 統合テストの検索欄オープン後は settle せず欄の出現を待つ（PR #18）
+- [x] **A5 注釈 UI 最小版**（PR #20、M3 着手）: 付箋・手書き（赤/青/黒）・一覧/削除。保存はページ整理と同じ前処理・保存前検証・書き戻し。署名付き PDF は開かない。回転ページは追加不可。RD-17
+- [x] **C8 見開き表示**（PR #21）: 1ページ / 見開き / 見開き（表紙単独）。全タブ共通設定、切り替え後に現在ページへ戻す。左綴じのみ
 
 ## 未検証（完了扱いにしない）
 - BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証（オーナーによる Secrets 登録待ち）
@@ -60,9 +62,9 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. M3 注釈 UI（A5）: `AnnotationSession` を閲覧画面に接続。ハイライト（テキスト選択から）・手書き（Ink）・付箋（Text）・FreeText の追加/一覧/削除と保存（C2 と同じ保存前検証・書き戻し）
-2. 見開き表示（C8、`app/lib/ui/`）
-3. FreeText の日本語フォント方針を決める（埋め込み or 標準フォント参照）
+1. FreeText の日本語フォント方針を ADR にする（候補: Noto Sans JP をサブセット埋め込み / 標準 CJK フォント参照）→ 注釈コアで実装 → UI に FreeText とハイライト（テキスト選択から）を追加
+2. 注釈の配置を CropBox/MediaBox の原点ずれに対応、回転ページ対応
+3. 右綴じ見開き（縦書き文書向け）
 4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
 5. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
 
@@ -78,4 +80,4 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - BrowserStack: Firebase で検証できない項目。App Automate は無料 100 分、App Live は 1 端末 2 分
 
 ## 最新コミット
-- develop: PR #16 統合後（2026-12-10）。main: `0ddb975`（M1）
+- develop: PR #21 統合後（2026-12-10）。main: `0ddb975`（M1）
