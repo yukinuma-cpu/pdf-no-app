@@ -24,6 +24,9 @@ PdfNoApp _app(SettingsStore settings) => PdfNoApp(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // iOS のカーソルはフェード・アニメーションで常にフレームを要求し、
+  // 検索欄にフォーカスがある間 settle() が終わらない（2026-12-10 CI で再発）。
+  EditableText.debugDeterministicCursor = true;
   setUpAll(registerAppLicenses);
 
   testWidgets('home customization survives app rebuild', (tester) async {

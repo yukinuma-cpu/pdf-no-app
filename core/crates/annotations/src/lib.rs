@@ -1,0 +1,281 @@
+//! Pure-Rust PDF annotation read/write and appearance stream core built on `lopdf`.
+//!
+//! All created and updated annotations receive an explicit `/AP /N` Form XObject
+//! appearance stream so that Acrobat Reader, Apple Preview, Chrome (PDFium), and
+//! pdf.js render consistent visuals.
+//!
+//! Safe file persistence reuses the atomic journal (`pdfapp_core::recovery`) and
+//! strict post-save structural validation (`engine_lopdf::validate`) without
+//! modifying existing annotations, AcroForm fields, outlines, or links.
+
+mod appearance;
+pub mod encoding;
+mod model;
+mod read;
+mod write;
+
+use std::fs;
+use std::io::{self, BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+
+use lopdf::{Document, LoadOptions};
+use pdfapp_core::recovery;
+use sha2::{Digest as _, Sha256};
+
+pub use encoding::{ASCII_FONT_NAME, JAPANESE_FONT_NAME};
+pub use model::{
+    Annotation, AnnotationError, AnnotationKind, LineEnding, Point, QuadPoints, Rect, RgbColor,
+    TextIcon,
+};
+pub use read::{list_annotations, list_page_annotations};
+pub use write::{
+    add_annotation, delete_annotation, delete_annotation_on_page, update_annotation,
+    update_annotation_on_page,
+};
+
+/// Compute the SHA-256 digest of a byte slice.
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
+/// An editable PDF document focused on reading, adding, updating, deleting,
+/// and safely saving PDF annotations.
+pub struct AnnotationDocument {
+    document: Document,
+    workspace: PathBuf,
+    source_sha256: Option<[u8; 32]>,
+    source_path: Option<PathBuf>,
+}
+
+impl AnnotationDocument {
+    /// Open a PDF file via the safe working-copy path (`pdfapp_core::recovery`).
+    pub fn open(path: &Path) -> Result<Self, AnnotationError> {
+        Self::open_in(path, &recovery::default_workspace())
+    }
+
+    /// Open a PDF file using an explicit safe-save journal workspace directory.
+    pub fn open_in(path: &Path, workspace: &Path) -> Result<Self, AnnotationError> {
+        let bytes = recovery::read_working_copy(workspace, path)?;
+        let mut doc = Self::from_bytes(&bytes)?;
+        doc.workspace = workspace.to_path_buf();
+        doc.source_path = Some(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+        Ok(doc)
+    }
+
+    /// Load a PDF from memory bytes with strict parsing.
+    ///
+    /// Encrypted PDFs and digitally signed PDFs are rejected to match
+    /// `engine_lopdf`'s safety guarantees.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, AnnotationError> {
+        let options = LoadOptions {
+            strict: true,
+            ..LoadOptions::default()
+        };
+        let document =
+            Document::load_mem_with_options(bytes, options).map_err(|err| match err {
+                lopdf::Error::Decryption(_) => AnnotationError::Encrypted,
+                other => AnnotationError::InvalidPdf(other.to_string()),
+            })?;
+        let doc = Self {
+            document,
+            workspace: recovery::default_workspace(),
+            source_sha256: Some(sha256_bytes(bytes)),
+            source_path: None,
+        };
+        doc.ensure_writable()?;
+        Ok(doc)
+    }
+
+    /// Wrap an already-loaded `lopdf::Document` directly.
+    pub fn from_document(document: Document) -> Self {
+        Self {
+            document,
+            workspace: recovery::default_workspace(),
+            source_sha256: None,
+            source_path: None,
+        }
+    }
+
+    /// Wrap an already-loaded `lopdf::Document` with an explicit journal workspace.
+    pub fn from_document_in(document: Document, workspace: &Path) -> Self {
+        Self {
+            document,
+            workspace: workspace.to_path_buf(),
+            source_sha256: None,
+            source_path: None,
+        }
+    }
+
+    /// Verify that the document is neither encrypted nor digitally signed.
+    fn ensure_writable(&self) -> Result<(), AnnotationError> {
+        if self.document.was_encrypted() || self.document.trailer.has(b"Encrypt") {
+            return Err(AnnotationError::Encrypted);
+        }
+        if read::has_digital_signature(&self.document) {
+            return Err(AnnotationError::DigitallySigned);
+        }
+        Ok(())
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    pub fn document_mut(&mut self) -> &mut Document {
+        &mut self.document
+    }
+
+    pub fn into_document(self) -> Document {
+        self.document
+    }
+
+    pub fn page_count(&self) -> usize {
+        read::collect_pages(&self.document).len()
+    }
+
+    /// List all annotations across every page in document order.
+    ///
+    /// Unsupported subtypes are returned as [`AnnotationKind::Unsupported`] with
+    /// their subtype name and bounding rectangle. Malformed `/Annots` entries
+    /// (non-arrays, missing references, circular references) are skipped safely.
+    pub fn list(&self) -> Vec<Annotation> {
+        list_annotations(&self.document)
+    }
+
+    /// List all annotations on a specific zero-based page.
+    pub fn list_page(&self, page: usize) -> Result<Vec<Annotation>, AnnotationError> {
+        list_page_annotations(&self.document, page)
+    }
+
+    /// Add an annotation with a generated `/AP /N` appearance stream.
+    ///
+    /// Returns the assigned `/NM` identifier.
+    pub fn add(&mut self, annotation: &Annotation) -> Result<String, AnnotationError> {
+        self.ensure_writable()?;
+        add_annotation(&mut self.document, annotation)
+    }
+
+    /// Update an existing annotation identified by `annotation.id` (`/NM`) and
+    /// regenerate its `/AP /N` appearance stream.
+    ///
+    /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
+    pub fn update(&mut self, annotation: &Annotation) -> Result<(), AnnotationError> {
+        self.ensure_writable()?;
+        update_annotation(&mut self.document, annotation)
+    }
+
+    /// Update an existing annotation located on `source_page` identified by
+    /// `annotation.id` (`/NM`), moving it to `annotation.page` if different.
+    pub fn update_on_page(
+        &mut self,
+        source_page: usize,
+        annotation: &Annotation,
+    ) -> Result<(), AnnotationError> {
+        self.ensure_writable()?;
+        update_annotation_on_page(&mut self.document, source_page, annotation)
+    }
+
+    /// Delete an annotation identified by `/NM`, removing it from `/Annots` and
+    /// cleaning up `/Popup` and `/IRT` references.
+    ///
+    /// Returns [`AnnotationError::AmbiguousId`] if multiple annotations share `/NM`.
+    pub fn delete(&mut self, id: &str) -> Result<(), AnnotationError> {
+        self.ensure_writable()?;
+        delete_annotation(&mut self.document, id)
+    }
+
+    /// Delete an annotation on a specific zero-based `page` identified by `/NM`.
+    pub fn delete_on_page(&mut self, page: usize, id: &str) -> Result<(), AnnotationError> {
+        self.ensure_writable()?;
+        delete_annotation_on_page(&mut self.document, page, id)
+    }
+
+    /// Save atomically through `pdfapp_core::recovery::save` and verify the
+    /// output with `engine_lopdf::validate` (same safe-save path as `LopdfEditor`).
+    ///
+    /// If the document was loaded with a known SHA-256 digest and the target
+    /// file was modified externally since opening, returns [`AnnotationError::Conflict`]
+    /// without overwriting.
+    pub fn save(&mut self, target: &Path) -> Result<(), AnnotationError> {
+        self.ensure_writable()?;
+        if let Some(expected_hash) = self.source_sha256 {
+            check_save_conflict(target, self.source_path.as_deref(), expected_hash)?;
+        }
+
+        let expected_pages = self.page_count();
+        let expected_hash = self.source_sha256;
+        let source_path = self.source_path.clone();
+        let mut conflict_detected = false;
+        let mut new_hash: Option<[u8; 32]> = None;
+
+        let save_result = recovery::save(
+            &self.workspace,
+            target,
+            |file| {
+                let mut writer = BufWriter::new(file);
+                self.document.save_to(&mut writer)?;
+                writer.flush()
+            },
+            |staged_path| {
+                let saved_pages =
+                    engine_lopdf::validate(staged_path).map_err(|err| err.to_string())?;
+                if saved_pages != expected_pages {
+                    return Err(format!(
+                        "page count changed while saving: expected {expected_pages}, got {saved_pages}"
+                    ));
+                }
+                if let Some(hash) = expected_hash {
+                    if let Err(err) = check_save_conflict(target, source_path.as_deref(), hash) {
+                        conflict_detected = true;
+                        return Err(err.to_string());
+                    }
+                }
+                let staged_bytes = fs::read(staged_path).map_err(|err| err.to_string())?;
+                new_hash = Some(sha256_bytes(&staged_bytes));
+                Ok(())
+            },
+        );
+        if conflict_detected {
+            return Err(AnnotationError::Conflict);
+        }
+        save_result?;
+        if let Some(hash) = new_hash {
+            self.source_sha256 = Some(hash);
+        }
+        self.source_path = Some(fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()));
+        Ok(())
+    }
+
+    /// Serialize the current PDF into an in-memory byte vector.
+    pub fn save_to_bytes(&mut self) -> Result<Vec<u8>, AnnotationError> {
+        self.ensure_writable()?;
+        let mut bytes = Vec::new();
+        self.document.save_to(&mut bytes)?;
+        Ok(bytes)
+    }
+}
+
+fn check_save_conflict(
+    target: &Path,
+    source_path: Option<&Path>,
+    expected_hash: [u8; 32],
+) -> Result<(), AnnotationError> {
+    match fs::read(target) {
+        Ok(disk_bytes) => {
+            if sha256_bytes(&disk_bytes) != expected_hash {
+                return Err(AnnotationError::Conflict);
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            // If we opened this exact file path and it disappeared externally, treat as conflict.
+            if source_path.is_some_and(|src| src == target) {
+                return Err(AnnotationError::Conflict);
+            }
+            Ok(())
+        }
+        Err(err) => Err(AnnotationError::Io(err)),
+    }
+}

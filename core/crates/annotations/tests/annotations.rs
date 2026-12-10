@@ -1,0 +1,1774 @@
+use std::collections::HashSet;
+use std::error::Error;
+use std::time::Instant;
+
+use annotations::{
+    add_annotation, delete_annotation, delete_annotation_on_page, list_annotations,
+    list_page_annotations, Annotation, AnnotationDocument, AnnotationError, AnnotationKind,
+    LineEnding, Point, QuadPoints, Rect, RgbColor, TextIcon, JAPANESE_FONT_NAME,
+};
+use lopdf::{
+    dictionary, Dictionary, Document, EncryptionState, EncryptionVersion, Object, ObjectId,
+    Permissions, Stream, StringFormat,
+};
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+fn make_blank_pdf(page_count: usize) -> TestResult<Vec<u8>> {
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+
+    let mut kids = Vec::with_capacity(page_count);
+    for idx in 0..page_count {
+        let content = doc.add_object(Stream::new(
+            Dictionary::new(),
+            format!("BT /F1 12 Tf 50 750 Td (Page {}) Tj ET", idx + 1).into_bytes(),
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => resources_id,
+            "Contents" => content,
+        });
+        kids.push(Object::Reference(page_id));
+    }
+
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => page_count as i64,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn find_annot_dict_by_nm<'a>(doc: &'a Document, nm: &str) -> Option<&'a Dictionary> {
+    for obj in doc.objects.values() {
+        let Ok(dict) = obj.as_dict() else {
+            continue;
+        };
+        let Ok(Object::String(bytes, _)) = dict.get_deref(b"NM", doc) else {
+            continue;
+        };
+        if annotations::encoding::decode_pdf_text_string(bytes) == nm {
+            return Some(dict);
+        }
+    }
+    None
+}
+
+fn assert_all_references_valid(doc: &Document) -> TestResult {
+    let mut stack: Vec<&Object> = doc
+        .trailer
+        .iter()
+        .map(|(_, v)| v)
+        .chain(doc.objects.values())
+        .collect();
+    while let Some(obj) = stack.pop() {
+        match obj {
+            Object::Reference(id) => {
+                assert!(
+                    doc.objects.contains_key(id),
+                    "dangling indirect reference found: {id:?}"
+                );
+            }
+            Object::Array(items) => stack.extend(items),
+            Object::Dictionary(dict) => stack.extend(dict.iter().map(|(_, v)| v)),
+            Object::Stream(stream) => stack.extend(stream.dict.iter().map(|(_, v)| v)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn assert_has_valid_ap_n(doc: &Document, nm: &str) -> TestResult<ObjectId> {
+    let annot = find_annot_dict_by_nm(doc, nm).ok_or("annotation dict not found")?;
+    let ap = annot.get_deref(b"AP", doc)?.as_dict()?;
+    let ap_n_id = ap.get(b"N")?.as_reference()?;
+    let stream = doc.get_object(ap_n_id)?.as_stream()?;
+    assert_eq!(stream.dict.get(b"Type")?.as_name()?, b"XObject");
+    assert_eq!(stream.dict.get(b"Subtype")?.as_name()?, b"Form");
+    assert!(stream.dict.has(b"BBox"));
+    let content = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    assert!(
+        !content.is_empty(),
+        "/AP /N stream content must not be empty"
+    );
+    Ok(ap_n_id)
+}
+
+#[test]
+fn round_trip_all_supported_annotation_kinds() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("all_kinds.pdf");
+
+    let base_bytes = make_blank_pdf(2)?;
+    let mut doc = AnnotationDocument::from_bytes(&base_bytes)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    let hl_rect = Rect::new(50.0, 700.0, 250.0, 720.0);
+    let ul_rect = Rect::new(50.0, 660.0, 250.0, 676.0);
+    let so_rect = Rect::new(50.0, 620.0, 250.0, 636.0);
+    let ink_strokes = vec![
+        vec![
+            Point::new(60.0, 520.0),
+            Point::new(90.0, 560.0),
+            Point::new(130.0, 530.0),
+        ],
+        vec![Point::new(160.0, 540.0)],
+    ];
+    let ink_rect =
+        Annotation::suggested_ink_rect(&ink_strokes, 2.5).ok_or("ink rect calculation failed")?;
+    let line_start = Point::new(60.0, 120.0);
+    let line_end = Point::new(260.0, 190.0);
+    let line_endings = (LineEnding::OpenArrow, LineEnding::ClosedArrow);
+    let line_rect = Annotation::suggested_line_rect(line_start, line_end, 2.0, &line_endings);
+
+    let expected = vec![
+        Annotation {
+            id: "rt-highlight".to_owned(),
+            page: 0,
+            rect: hl_rect,
+            color: Some(RgbColor::YELLOW),
+            opacity: 0.55,
+            author: Some("山田太郎".to_owned()),
+            modified: Some("D:20261209120000+09'00'".to_owned()),
+            contents: Some("重要な箇所".to_owned()),
+            kind: AnnotationKind::Highlight {
+                quad_points: vec![QuadPoints::from_rect(hl_rect)],
+            },
+        },
+        Annotation {
+            id: "rt-underline".to_owned(),
+            page: 0,
+            rect: ul_rect,
+            color: Some(RgbColor::GREEN),
+            opacity: 0.9,
+            author: Some("Alice".to_owned()),
+            modified: Some("D:20261209120100Z".to_owned()),
+            contents: Some("Underline note".to_owned()),
+            kind: AnnotationKind::Underline {
+                quad_points: vec![QuadPoints::from_rect(ul_rect)],
+            },
+        },
+        Annotation {
+            id: "rt-strikeout".to_owned(),
+            page: 0,
+            rect: so_rect,
+            color: Some(RgbColor::RED),
+            opacity: 0.85,
+            author: Some("Bob".to_owned()),
+            modified: Some("D:20261209120200Z".to_owned()),
+            contents: None,
+            kind: AnnotationKind::StrikeOut {
+                quad_points: vec![QuadPoints::from_rect(so_rect)],
+            },
+        },
+        Annotation {
+            id: "rt-ink".to_owned(),
+            page: 0,
+            rect: ink_rect,
+            color: Some(RgbColor::BLUE),
+            opacity: 0.8,
+            author: Some("手書き太郎".to_owned()),
+            modified: Some("D:20261209120300Z".to_owned()),
+            contents: Some("自由手書き".to_owned()),
+            kind: AnnotationKind::Ink {
+                strokes: ink_strokes,
+                border_width: 2.5,
+            },
+        },
+        Annotation {
+            id: "rt-text".to_owned(),
+            page: 0,
+            rect: Rect::new(300.0, 700.0, 324.0, 724.0),
+            color: Some(RgbColor::YELLOW),
+            opacity: 1.0,
+            author: Some("付箋テスト".to_owned()),
+            modified: Some("D:20261209120400Z".to_owned()),
+            contents: Some("これは日本語の付箋メモです。".to_owned()),
+            kind: AnnotationKind::Text {
+                icon: TextIcon::Comment,
+                open: true,
+            },
+        },
+        Annotation {
+            id: "rt-freetext-jp".to_owned(),
+            page: 0,
+            rect: Rect::new(300.0, 560.0, 520.0, 650.0),
+            color: Some(RgbColor::new(1.0, 0.98, 0.9)),
+            opacity: 0.95,
+            author: Some("佐藤花子".to_owned()),
+            modified: Some("D:20261209120500Z".to_owned()),
+            contents: Some("日本語テキスト注釈\n2行目のテスト".to_owned()),
+            kind: AnnotationKind::FreeText {
+                text: "日本語テキスト注釈\n2行目のテスト".to_owned(),
+                font_size: 14.0,
+                text_color: RgbColor::new(0.1, 0.2, 0.5),
+                border_color: Some(RgbColor::new(0.2, 0.2, 0.2)),
+                border_width: 1.5,
+            },
+        },
+        Annotation {
+            id: "rt-freetext-ascii".to_owned(),
+            page: 1,
+            rect: Rect::new(60.0, 600.0, 260.0, 660.0),
+            color: None,
+            opacity: 1.0,
+            author: Some("Carol".to_owned()),
+            modified: Some("D:20261209120600Z".to_owned()),
+            contents: Some("Plain ASCII FreeText".to_owned()),
+            kind: AnnotationKind::FreeText {
+                text: "Plain ASCII FreeText".to_owned(),
+                font_size: 11.0,
+                text_color: RgbColor::BLACK,
+                border_color: None,
+                border_width: 0.0,
+            },
+        },
+        Annotation {
+            id: "rt-square".to_owned(),
+            page: 1,
+            rect: Rect::new(60.0, 420.0, 200.0, 520.0),
+            color: Some(RgbColor::RED),
+            opacity: 0.7,
+            author: Some("図形担当".to_owned()),
+            modified: Some("D:20261209120700Z".to_owned()),
+            contents: Some("四角形".to_owned()),
+            kind: AnnotationKind::Square {
+                border_width: 2.0,
+                interior_color: Some(RgbColor::new(1.0, 0.9, 0.9)),
+            },
+        },
+        Annotation {
+            id: "rt-circle".to_owned(),
+            page: 1,
+            rect: Rect::new(240.0, 420.0, 380.0, 520.0),
+            color: Some(RgbColor::BLUE),
+            opacity: 0.65,
+            author: Some("図形担当".to_owned()),
+            modified: Some("D:20261209120800Z".to_owned()),
+            contents: Some("楕円".to_owned()),
+            kind: AnnotationKind::Circle {
+                border_width: 3.0,
+                interior_color: Some(RgbColor::new(0.85, 0.92, 1.0)),
+            },
+        },
+        Annotation {
+            id: "rt-line".to_owned(),
+            page: 1,
+            rect: line_rect,
+            color: Some(RgbColor::GREEN),
+            opacity: 1.0,
+            author: Some("矢印担当".to_owned()),
+            modified: Some("D:20261209120900Z".to_owned()),
+            contents: Some("矢印ライン".to_owned()),
+            kind: AnnotationKind::Line {
+                start: line_start,
+                end: line_end,
+                line_endings,
+                border_width: 2.0,
+                interior_color: Some(RgbColor::YELLOW),
+            },
+        },
+    ];
+
+    for annot in &expected {
+        let assigned_id = doc.add(annot)?;
+        assert_eq!(assigned_id, annot.id);
+    }
+
+    doc.save(&target)?;
+
+    // Reload via safe working copy path and verify every single annotation matches.
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let listed = reloaded.list();
+    assert_eq!(listed, expected);
+
+    // Verify per-page listing.
+    assert_eq!(reloaded.list_page(0)?.len(), 6);
+    assert_eq!(reloaded.list_page(1)?.len(), 4);
+
+    // Verify /AP /N exists for every annotation and check Highlight Multiply & FreeText CID font.
+    let raw = reloaded.document();
+    for annot in &expected {
+        let ap_id = assert_has_valid_ap_n(raw, &annot.id)?;
+        let ap_stream = raw.get_object(ap_id)?.as_stream()?;
+        let resources = ap_stream.dict.get_deref(b"Resources", raw)?.as_dict()?;
+        let ext_gs_map = resources.get_deref(b"ExtGState", raw)?.as_dict()?;
+        let gs = ext_gs_map.get_deref(b"GS0", raw)?.as_dict()?;
+        let ca = gs.get(b"ca")?.as_float()?;
+        assert!((ca - annot.opacity).abs() < 1e-4);
+
+        if matches!(annot.kind, AnnotationKind::Highlight { .. }) {
+            assert_eq!(gs.get(b"BM")?.as_name()?, b"Multiply");
+        }
+    }
+
+    // Verify Japanese FreeText uses unembedded Adobe-Japan1 CID font + /DA + /DS.
+    let jp_annot = find_annot_dict_by_nm(raw, "rt-freetext-jp")
+        .ok_or("Japanese FreeText annotation missing")?;
+    let da = annotations::encoding::decode_pdf_text_string(jp_annot.get(b"DA")?.as_str()?);
+    let ds = annotations::encoding::decode_pdf_text_string(jp_annot.get(b"DS")?.as_str()?);
+    assert!(da.contains(JAPANESE_FONT_NAME), "unexpected /DA: {da}");
+    assert!(da.contains("14 Tf"), "unexpected /DA: {da}");
+    assert!(ds.contains(JAPANESE_FONT_NAME), "unexpected /DS: {ds}");
+    assert!(ds.contains("14pt"), "unexpected /DS: {ds}");
+
+    let jp_ap_id = jp_annot
+        .get_deref(b"AP", raw)?
+        .as_dict()?
+        .get(b"N")?
+        .as_reference()?;
+    let jp_ap = raw.get_object(jp_ap_id)?.as_stream()?;
+    let jp_fonts = jp_ap
+        .dict
+        .get_deref(b"Resources", raw)?
+        .as_dict()?
+        .get_deref(b"Font", raw)?
+        .as_dict()?;
+    let type0 = jp_fonts
+        .get_deref(JAPANESE_FONT_NAME.as_bytes(), raw)?
+        .as_dict()?;
+    assert_eq!(type0.get(b"Subtype")?.as_name()?, b"Type0");
+    assert_eq!(type0.get(b"Encoding")?.as_name()?, b"UniJIS-UTF16-H");
+    let descendants = type0.get_deref(b"DescendantFonts", raw)?.as_array()?;
+    let cid = raw.dereference(&descendants[0])?.1.as_dict()?;
+    assert_eq!(cid.get(b"Subtype")?.as_name()?, b"CIDFontType0");
+    let csi = cid.get_deref(b"CIDSystemInfo", raw)?.as_dict()?;
+    assert_eq!(csi.get(b"Registry")?.as_str()?, b"Adobe");
+    assert_eq!(csi.get(b"Ordering")?.as_str()?, b"Japan1");
+    let descriptor = cid.get_deref(b"FontDescriptor", raw)?.as_dict()?;
+    assert!(!descriptor.has(b"FontFile"));
+    assert!(!descriptor.has(b"FontFile2"));
+    assert!(!descriptor.has(b"FontFile3"));
+
+    assert_all_references_valid(raw)?;
+    Ok(())
+}
+
+#[test]
+fn update_by_nm_updates_properties_and_moves_page() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("updated.pdf");
+
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(2)?)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    // Auto-generated /NM when id is empty.
+    let id = doc.add(&Annotation {
+        id: String::new(),
+        page: 0,
+        rect: Rect::new(10.0, 10.0, 110.0, 60.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: Some("Author1".to_owned()),
+        modified: Some("D:20261209100000Z".to_owned()),
+        contents: Some("Before".to_owned()),
+        kind: AnnotationKind::Square {
+            border_width: 1.0,
+            interior_color: None,
+        },
+    })?;
+    assert!(!id.is_empty());
+
+    let updated = Annotation {
+        id: id.clone(),
+        page: 1,
+        rect: Rect::new(50.0, 100.0, 200.0, 220.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 0.5,
+        author: Some("更新者".to_owned()),
+        modified: Some("D:20261209110000Z".to_owned()),
+        contents: Some("After".to_owned()),
+        kind: AnnotationKind::Circle {
+            border_width: 3.0,
+            interior_color: Some(RgbColor::YELLOW),
+        },
+    };
+    doc.update(&updated)?;
+    doc.save(&target)?;
+
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    assert!(reloaded.list_page(0)?.is_empty());
+    let page1 = reloaded.list_page(1)?;
+    assert_eq!(page1, vec![updated]);
+    assert_has_valid_ap_n(reloaded.document(), &id)?;
+    assert_all_references_valid(reloaded.document())?;
+
+    // Updating non-existent ID fails cleanly.
+    let mut doc_mut = reloaded;
+    let missing = Annotation {
+        id: "does-not-exist".to_owned(),
+        page: 0,
+        rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+        color: None,
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Note,
+            open: false,
+        },
+    };
+    assert!(matches!(
+        doc_mut.update(&missing),
+        Err(AnnotationError::NotFound(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn adding_annotations_preserves_existing_annots_forms_outlines_and_links() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("preserved.pdf");
+
+    let mut raw = Document::load_mem(&make_blank_pdf(2)?)?;
+    let pages: Vec<ObjectId> = raw.get_pages().values().copied().collect();
+    let p0 = pages[0];
+    let p1 = pages[1];
+
+    // Existing Link annotation on page 0 jumping to page 1.
+    let link_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![20.into(), 20.into(), 120.into(), 40.into()],
+        "NM" => Object::String(b"existing-link".to_vec(), StringFormat::Literal),
+        "Dest" => vec![Object::Reference(p1), Object::Name(b"Fit".to_vec())],
+    });
+
+    // Existing unsupported Stamp annotation on page 0.
+    let stamp_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Stamp",
+        "Name" => "Approved",
+        "Rect" => vec![200.into(), 200.into(), 320.into(), 260.into()],
+        "NM" => Object::String(b"existing-stamp".to_vec(), StringFormat::Literal),
+        "Contents" => Object::String(b"Pre-existing stamp".to_vec(), StringFormat::Literal),
+    });
+
+    // Existing AcroForm Widget on page 0.
+    let widget_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "FT" => "Tx",
+        "T" => Object::String(b"CustomerName".to_vec(), StringFormat::Literal),
+        "V" => Object::String(b"Initial Value".to_vec(), StringFormat::Literal),
+        "Rect" => vec![50.into(), 300.into(), 250.into(), 325.into()],
+        "P" => p0,
+        "NM" => Object::String(b"existing-widget".to_vec(), StringFormat::Literal),
+    });
+
+    raw.get_dictionary_mut(p0)?.set(
+        "Annots",
+        vec![
+            Object::Reference(link_id),
+            Object::Reference(stamp_id),
+            Object::Reference(widget_id),
+        ],
+    );
+
+    // Existing Outlines (bookmark pointing to page 1).
+    let outline_root = raw.new_object_id();
+    let outline_item = raw.add_object(dictionary! {
+        "Title" => Object::String(b"Chapter 2".to_vec(), StringFormat::Literal),
+        "Parent" => outline_root,
+        "Dest" => vec![Object::Reference(p1), Object::Name(b"Fit".to_vec())],
+    });
+    raw.objects.insert(
+        outline_root,
+        Object::Dictionary(dictionary! {
+            "Type" => "Outlines",
+            "First" => outline_item,
+            "Last" => outline_item,
+            "Count" => 1,
+        }),
+    );
+
+    let acro_form = raw.add_object(dictionary! {
+        "Fields" => vec![Object::Reference(widget_id)],
+    });
+
+    let catalog = raw.catalog_mut()?;
+    catalog.set("Outlines", outline_root);
+    catalog.set("AcroForm", acro_form);
+
+    let mut initial_bytes = Vec::new();
+    raw.save_to(&mut initial_bytes)?;
+
+    let mut doc = AnnotationDocument::from_bytes(&initial_bytes)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    // Unsupported existing annotations must be listed with subtype name and rect.
+    let before = doc.list();
+    assert_eq!(before.len(), 3);
+    assert_eq!(
+        before[0].kind,
+        AnnotationKind::Unsupported {
+            subtype: "Link".to_owned()
+        }
+    );
+    assert_eq!(before[0].rect, Rect::new(20.0, 20.0, 120.0, 40.0));
+    assert_eq!(
+        before[1].kind,
+        AnnotationKind::Unsupported {
+            subtype: "Stamp".to_owned()
+        }
+    );
+    assert_eq!(before[1].rect, Rect::new(200.0, 200.0, 320.0, 260.0));
+    assert_eq!(
+        before[2].kind,
+        AnnotationKind::Unsupported {
+            subtype: "Widget".to_owned()
+        }
+    );
+
+    // Add a new Highlight annotation and save safely.
+    let new_hl = Annotation {
+        id: "added-hl".to_owned(),
+        page: 0,
+        rect: Rect::new(50.0, 740.0, 180.0, 760.0),
+        color: Some(RgbColor::YELLOW),
+        opacity: 0.5,
+        author: Some("Reviewer".to_owned()),
+        modified: Some("D:20261209130000Z".to_owned()),
+        contents: None,
+        kind: AnnotationKind::Highlight {
+            quad_points: vec![QuadPoints::from_rect(Rect::new(50.0, 740.0, 180.0, 760.0))],
+        },
+    };
+    doc.add(&new_hl)?;
+    doc.save(&target)?;
+
+    // Reload and verify all pre-existing annotations and structures are unchanged.
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let after = reloaded.list();
+    assert_eq!(after.len(), 4);
+    assert_eq!(&after[0..3], before.as_slice());
+    assert_eq!(after[3], new_hl);
+
+    // Verify Outlines, AcroForm, and Link destination survived verbatim.
+    let saved = reloaded.document();
+    let saved_catalog = saved.catalog()?;
+    let saved_outlines = saved_catalog.get_deref(b"Outlines", saved)?.as_dict()?;
+    assert_eq!(saved_outlines.get(b"Count")?.as_i64()?, 1);
+    let saved_form = saved_catalog.get_deref(b"AcroForm", saved)?.as_dict()?;
+    let fields = saved_form.get_deref(b"Fields", saved)?.as_array()?;
+    assert_eq!(fields.len(), 1);
+    let field_dict = saved.dereference(&fields[0])?.1.as_dict()?;
+    assert_eq!(field_dict.get(b"V")?.as_str()?, b"Initial Value");
+
+    let saved_link = find_annot_dict_by_nm(saved, "existing-link").ok_or("link lost")?;
+    assert!(saved_link.has(b"Dest"));
+    let saved_stamp = find_annot_dict_by_nm(saved, "existing-stamp").ok_or("stamp lost")?;
+    assert_eq!(saved_stamp.get(b"Name")?.as_name()?, b"Approved");
+
+    assert_all_references_valid(saved)?;
+    Ok(())
+}
+
+#[test]
+fn delete_cleans_annots_popup_and_irt_without_dangling_references() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("after_delete.pdf");
+
+    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let page_id = *raw.get_pages().values().next().ok_or("missing page")?;
+
+    // Add primary annotation via our API.
+    let primary_id_nm = add_annotation(
+        &mut raw,
+        &Annotation {
+            id: "primary-note".to_owned(),
+            page: 0,
+            rect: Rect::new(100.0, 500.0, 124.0, 524.0),
+            color: Some(RgbColor::YELLOW),
+            opacity: 1.0,
+            author: Some("Alice".to_owned()),
+            modified: None,
+            contents: Some("Parent note".to_owned()),
+            kind: AnnotationKind::Text {
+                icon: TextIcon::Note,
+                open: false,
+            },
+        },
+    )?;
+
+    // Add reply annotation via our API.
+    let reply_id_nm = add_annotation(
+        &mut raw,
+        &Annotation {
+            id: "reply-note".to_owned(),
+            page: 0,
+            rect: Rect::new(100.0, 460.0, 124.0, 484.0),
+            color: Some(RgbColor::GREEN),
+            opacity: 1.0,
+            author: Some("Bob".to_owned()),
+            modified: None,
+            contents: Some("Reply to parent".to_owned()),
+            kind: AnnotationKind::Text {
+                icon: TextIcon::Comment,
+                open: false,
+            },
+        },
+    )?;
+
+    // Locate object IDs for primary and reply annotations.
+    let page_annots = raw
+        .get_dictionary(page_id)?
+        .get_deref(b"Annots", &raw)?
+        .as_array()?
+        .clone();
+    let primary_oid = page_annots[0].as_reference()?;
+    let reply_oid = page_annots[1].as_reference()?;
+
+    // Attach a /Popup to primary AND link reply via /IRT -> primary (with /RT /R).
+    let popup_oid = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Popup",
+        "Rect" => vec![140.into(), 450.into(), 320.into(), 540.into()],
+        "Parent" => primary_oid,
+        "Open" => false,
+    });
+    // Also attach a second reverse-only Popup (points to primary via /Parent without primary /Popup).
+    let reverse_popup_oid = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Popup",
+        "Rect" => vec![140.into(), 350.into(), 320.into(), 440.into()],
+        "Parent" => primary_oid,
+        "Open" => false,
+    });
+
+    raw.get_dictionary_mut(primary_oid)?.set("Popup", popup_oid);
+    raw.get_dictionary_mut(reply_oid)?.set("IRT", primary_oid);
+    raw.get_dictionary_mut(reply_oid)?.set("RT", "R");
+
+    if let Object::Array(annots) = raw.get_dictionary_mut(page_id)?.get_mut(b"Annots")? {
+        annots.push(Object::Reference(popup_oid));
+        annots.push(Object::Reference(reverse_popup_oid));
+    }
+
+    let mut doc = AnnotationDocument::from_document_in(raw, &workspace);
+    assert_eq!(doc.list().len(), 4);
+
+    // Delete primary annotation.
+    doc.delete(&primary_id_nm)?;
+    doc.save(&target)?;
+
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let remaining = reloaded.list();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, reply_id_nm);
+
+    // Verify no /Popup or /IRT or /RT dangling refs remain anywhere.
+    let saved_raw = reloaded.document();
+    assert_all_references_valid(saved_raw)?;
+    let reply_dict = find_annot_dict_by_nm(saved_raw, &reply_id_nm).ok_or("reply missing")?;
+    assert!(!reply_dict.has(b"IRT"), "/IRT must be cleared on reply");
+    assert!(!reply_dict.has(b"RT"), "/RT must be cleared with /IRT");
+
+    // Ensure neither popup object remains.
+    for obj in saved_raw.objects.values() {
+        if let Ok(dict) = obj.as_dict() {
+            assert_ne!(
+                dict.get(b"Subtype").and_then(Object::as_name).ok(),
+                Some(b"Popup".as_slice()),
+                "orphaned /Popup should have been removed"
+            );
+        }
+    }
+
+    // Deleting the last remaining annotation removes /Annots cleanly.
+    let mut doc_final = reloaded;
+    doc_final.delete(&reply_id_nm)?;
+    doc_final.save(&target)?;
+    let empty_reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    assert!(empty_reloaded.list().is_empty());
+    let final_page_id = *empty_reloaded
+        .document()
+        .get_pages()
+        .values()
+        .next()
+        .ok_or("missing page")?;
+    assert!(!empty_reloaded
+        .document()
+        .get_dictionary(final_page_id)?
+        .has(b"Annots"));
+    assert_all_references_valid(empty_reloaded.document())?;
+
+    Ok(())
+}
+
+#[test]
+fn broken_annots_never_panic_on_list_add_or_delete() -> TestResult {
+    // Case 1: /Annots is a non-array (Integer, Dictionary, Name).
+    for broken_value in [
+        Object::Integer(42),
+        Object::Dictionary(dictionary! { "Foo" => "Bar" }),
+        Object::Name(b"NotAnArray".to_vec()),
+        Object::Null,
+    ] {
+        let mut doc = Document::load_mem(&make_blank_pdf(1)?)?;
+        let page_id = *doc.get_pages().values().next().ok_or("missing page")?;
+        doc.get_dictionary_mut(page_id)?.set("Annots", broken_value);
+
+        assert!(list_annotations(&doc).is_empty());
+        assert!(list_page_annotations(&doc, 0)?.is_empty());
+        assert!(matches!(
+            delete_annotation(&mut doc, "missing"),
+            Err(AnnotationError::NotFound(_))
+        ));
+        // Adding to a page with broken non-array /Annots returns InvalidPdf without overwriting.
+        let err = add_annotation(
+            &mut doc,
+            &Annotation {
+                id: "recovered".to_owned(),
+                page: 0,
+                rect: Rect::new(10.0, 10.0, 50.0, 50.0),
+                color: Some(RgbColor::RED),
+                opacity: 1.0,
+                author: None,
+                modified: None,
+                contents: None,
+                kind: AnnotationKind::Square {
+                    border_width: 1.0,
+                    interior_color: None,
+                },
+            },
+        );
+        assert!(matches!(err, Err(AnnotationError::InvalidPdf(_))));
+        assert!(list_annotations(&doc).is_empty());
+    }
+
+    // Case 2: /Annots itself is a circular indirect reference (a -> b -> a).
+    {
+        let mut doc = Document::load_mem(&make_blank_pdf(1)?)?;
+        let page_id = *doc.get_pages().values().next().ok_or("missing page")?;
+        let cyc_a = doc.new_object_id();
+        let cyc_b = doc.new_object_id();
+        doc.objects.insert(cyc_a, Object::Reference(cyc_b));
+        doc.objects.insert(cyc_b, Object::Reference(cyc_a));
+        doc.get_dictionary_mut(page_id)?
+            .set("Annots", Object::Reference(cyc_a));
+
+        assert!(list_annotations(&doc).is_empty());
+        let err = add_annotation(
+            &mut doc,
+            &Annotation {
+                id: "cyc-fail".to_owned(),
+                page: 0,
+                rect: Rect::new(10.0, 10.0, 50.0, 50.0),
+                color: Some(RgbColor::RED),
+                opacity: 1.0,
+                author: None,
+                modified: None,
+                contents: None,
+                kind: AnnotationKind::Square {
+                    border_width: 1.0,
+                    interior_color: None,
+                },
+            },
+        );
+        assert!(matches!(err, Err(AnnotationError::InvalidPdf(_))));
+    }
+
+    // Case 3: /Annots array mixes circular ref, self-ref, missing ref, primitives, and a valid annot.
+    {
+        let mut doc = Document::load_mem(&make_blank_pdf(1)?)?;
+        let page_id = *doc.get_pages().values().next().ok_or("missing page")?;
+        let self_ref = doc.new_object_id();
+        doc.objects.insert(self_ref, Object::Reference(self_ref));
+
+        let cyc1 = doc.new_object_id();
+        let cyc2 = doc.new_object_id();
+        doc.objects.insert(cyc1, Object::Reference(cyc2));
+        doc.objects.insert(cyc2, Object::Reference(cyc1));
+
+        let missing_ref: ObjectId = (99_999, 0);
+        let valid_annot = doc.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![10.into(), 20.into(), 34.into(), 44.into()],
+            "NM" => Object::String(b"surviving".to_vec(), StringFormat::Literal),
+            "Contents" => Object::String(b"Still readable".to_vec(), StringFormat::Literal),
+        });
+
+        doc.get_dictionary_mut(page_id)?.set(
+            "Annots",
+            vec![
+                Object::Reference(self_ref),
+                Object::Reference(cyc1),
+                Object::Reference(missing_ref),
+                Object::Integer(123),
+                Object::Null,
+                Object::Reference(valid_annot),
+                // Duplicate reference to same annotation should not duplicate output.
+                Object::Reference(valid_annot),
+            ],
+        );
+
+        let annots = list_annotations(&doc);
+        assert_eq!(annots.len(), 1);
+        assert_eq!(annots[0].id, "surviving");
+        assert_eq!(annots[0].contents.as_deref(), Some("Still readable"));
+
+        delete_annotation(&mut doc, "surviving")?;
+        assert!(list_annotations(&doc).is_empty());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn huge_ink_10000_points_saves_within_one_second() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("huge_ink.pdf");
+
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    // 10 strokes x 1,000 points = 10,000 points on a single page.
+    let mut strokes = Vec::with_capacity(10);
+    for s in 0..10 {
+        let mut pts = Vec::with_capacity(1_000);
+        let y_base = 80.0 + (s as f32) * 70.0;
+        for i in 0..1_000 {
+            let x = 30.0 + (i as f32) * 0.53;
+            let y = y_base + ((i as f32) * 0.08).sin() * 20.0;
+            pts.push(Point::new(x, y));
+        }
+        strokes.push(pts);
+    }
+    let total_points: usize = strokes.iter().map(Vec::len).sum();
+    assert_eq!(total_points, 10_000);
+
+    let ink_rect =
+        Annotation::suggested_ink_rect(&strokes, 1.5).ok_or("failed to compute ink rect")?;
+    let ink = Annotation {
+        id: "huge-ink-10k".to_owned(),
+        page: 0,
+        rect: ink_rect,
+        color: Some(RgbColor::BLUE),
+        opacity: 0.9,
+        author: Some("PerfTest".to_owned()),
+        modified: Some("D:20261209140000Z".to_owned()),
+        contents: None,
+        kind: AnnotationKind::Ink {
+            strokes,
+            border_width: 1.5,
+        },
+    };
+
+    let start = Instant::now();
+    doc.add(&ink)?;
+    doc.save(&target)?;
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed.as_secs_f64() < 1.0,
+        "saving 10,000-point Ink took {:.3}s (limit: 1.0s)",
+        elapsed.as_secs_f64()
+    );
+
+    // Verify all 10,000 points survive round-trip cleanly.
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let list = reloaded.list();
+    assert_eq!(list.len(), 1);
+    match &list[0].kind {
+        AnnotationKind::Ink { strokes, .. } => {
+            let count: usize = strokes.iter().map(Vec::len).sum();
+            assert_eq!(count, 10_000);
+        }
+        other => return Err(format!("expected Ink, got {other:?}").into()),
+    }
+    assert_has_valid_ap_n(reloaded.document(), "huge-ink-10k")?;
+    Ok(())
+}
+
+#[test]
+fn rejects_encrypted_and_digitally_signed_pdfs_and_invalid_inputs() -> TestResult {
+    // Encrypted PDF
+    let mut enc_doc = Document::load_mem(&make_blank_pdf(1)?)?;
+    enc_doc.trailer.set(
+        "ID",
+        vec![
+            Object::String(b"0123456789abcdef".to_vec(), StringFormat::Literal),
+            Object::String(b"0123456789abcdef".to_vec(), StringFormat::Literal),
+        ],
+    );
+    let state = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &enc_doc,
+        owner_password: "owner",
+        user_password: "user",
+        key_length: 128,
+        permissions: Permissions::all(),
+    })?;
+    enc_doc.encrypt(&state)?;
+    let mut enc_bytes = Vec::new();
+    enc_doc.save_to(&mut enc_bytes)?;
+    assert!(matches!(
+        AnnotationDocument::from_bytes(&enc_bytes),
+        Err(AnnotationError::Encrypted)
+    ));
+
+    // Digitally signed PDF (/Type /Sig + /ByteRange)
+    let mut signed_doc = Document::load_mem(&make_blank_pdf(1)?)?;
+    let sig_id = signed_doc.add_object(dictionary! {
+        "Type" => "Sig",
+        "Filter" => "Adobe.PPKLite",
+        "ByteRange" => vec![0.into(), 10.into(), 20.into(), 30.into()],
+    });
+    let page_id = *signed_doc
+        .get_pages()
+        .values()
+        .next()
+        .ok_or("missing page")?;
+    let widget_id = signed_doc.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "FT" => "Sig",
+        "V" => sig_id,
+        "Rect" => vec![0.into(), 0.into(), 100.into(), 30.into()],
+        "P" => page_id,
+    });
+    signed_doc
+        .get_dictionary_mut(page_id)?
+        .set("Annots", vec![Object::Reference(widget_id)]);
+    let mut signed_bytes = Vec::new();
+    signed_doc.save_to(&mut signed_bytes)?;
+    assert!(matches!(
+        AnnotationDocument::from_bytes(&signed_bytes),
+        Err(AnnotationError::DigitallySigned)
+    ));
+
+    // Input validation checks
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    // Duplicate /NM
+    let sample = Annotation {
+        id: "dup-id".to_owned(),
+        page: 0,
+        rect: Rect::new(10.0, 10.0, 40.0, 40.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Note,
+            open: false,
+        },
+    };
+    doc.add(&sample)?;
+    assert!(matches!(
+        doc.add(&sample),
+        Err(AnnotationError::DuplicateId(_))
+    ));
+
+    // Out-of-range page
+    let mut oob = sample.clone();
+    oob.id = "oob".to_owned();
+    oob.page = 5;
+    assert!(matches!(
+        doc.add(&oob),
+        Err(AnnotationError::PageOutOfRange { .. })
+    ));
+
+    // Invalid opacity
+    let mut bad_opacity = sample.clone();
+    bad_opacity.id = "bad-op".to_owned();
+    bad_opacity.opacity = 1.5;
+    assert!(matches!(
+        doc.add(&bad_opacity),
+        Err(AnnotationError::InvalidProperty(_))
+    ));
+
+    // Unsupported kind cannot be added
+    let mut unsupported = sample;
+    unsupported.id = "unsup".to_owned();
+    unsupported.kind = AnnotationKind::Unsupported {
+        subtype: "Stamp".to_owned(),
+    };
+    assert!(matches!(
+        doc.add(&unsupported),
+        Err(AnnotationError::UnsupportedKind(_))
+    ));
+
+    Ok(())
+}
+
+#[test]
+fn indirect_annots_array_and_inline_annot_crud() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("indirect_annots.pdf");
+
+    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let page_id = *raw.get_pages().values().next().ok_or("missing page")?;
+
+    // Store an inline annotation dictionary inside an indirect /Annots array object.
+    let inline_dict = Object::Dictionary(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![10.into(), 20.into(), 34.into(), 44.into()],
+        "NM" => Object::String(b"inline-note".to_vec(), StringFormat::Literal),
+        "Contents" => Object::String(b"Inline original".to_vec(), StringFormat::Literal),
+    });
+    let annots_array_id = raw.add_object(Object::Array(vec![inline_dict]));
+    raw.get_dictionary_mut(page_id)?
+        .set("Annots", Object::Reference(annots_array_id));
+
+    let mut doc = AnnotationDocument::from_document_in(raw, &workspace);
+    assert_eq!(doc.list().len(), 1);
+    assert_eq!(doc.list()[0].id, "inline-note");
+
+    // Add a second annotation into the indirect /Annots array.
+    let second_id = doc.add(&Annotation {
+        id: "second-note".to_owned(),
+        page: 0,
+        rect: Rect::new(50.0, 50.0, 74.0, 74.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: Some("Second".to_owned()),
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Help,
+            open: false,
+        },
+    })?;
+    assert_eq!(second_id, "second-note");
+
+    // Update the inline annotation (promotes it to an indirect object cleanly).
+    doc.update(&Annotation {
+        id: "inline-note".to_owned(),
+        page: 0,
+        rect: Rect::new(15.0, 25.0, 39.0, 49.0),
+        color: Some(RgbColor::GREEN),
+        opacity: 0.8,
+        author: Some("Updater".to_owned()),
+        modified: None,
+        contents: Some("Updated inline".to_owned()),
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Key,
+            open: true,
+        },
+    })?;
+
+    doc.save(&target)?;
+    let mut reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    assert_eq!(reloaded.list().len(), 2);
+    assert_eq!(
+        reloaded.list()[0].contents.as_deref(),
+        Some("Updated inline")
+    );
+
+    // Delete both annotations and verify /Annots is cleaned up.
+    reloaded.delete("inline-note")?;
+    reloaded.delete("second-note")?;
+    reloaded.save(&target)?;
+    let empty = AnnotationDocument::open_in(&target, &workspace)?;
+    assert!(empty.list().is_empty());
+    assert_all_references_valid(empty.document())?;
+    Ok(())
+}
+
+#[test]
+fn line_endings_all_styles_and_encoding_edge_cases() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("line_endings.pdf");
+
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    let pairs = [
+        (LineEnding::None, LineEnding::OpenArrow),
+        (LineEnding::ClosedArrow, LineEnding::ROpenArrow),
+        (LineEnding::RClosedArrow, LineEnding::Square),
+        (LineEnding::Circle, LineEnding::Diamond),
+        (LineEnding::Butt, LineEnding::Slash),
+    ];
+
+    for (idx, endings) in pairs.into_iter().enumerate() {
+        let y = 100.0 + (idx as f32) * 80.0;
+        let start = Point::new(60.0, y);
+        let end = Point::new(260.0, y + 25.0);
+        doc.add(&Annotation {
+            id: format!("line-{idx}"),
+            page: 0,
+            rect: Annotation::suggested_line_rect(start, end, 2.0, &endings),
+            color: Some(RgbColor::BLUE),
+            opacity: 0.9,
+            author: Some("矢印テスト€—".to_owned()),
+            modified: None,
+            contents: Some(format!("Line {idx}: 日本語と絵文字😀")),
+            kind: AnnotationKind::Line {
+                start,
+                end,
+                line_endings: endings,
+                border_width: 2.0,
+                interior_color: Some(RgbColor::YELLOW),
+            },
+        })?;
+    }
+
+    doc.save(&target)?;
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let items = reloaded.list();
+    assert_eq!(items.len(), 5);
+    assert_eq!(items[0].author.as_deref(), Some("矢印テスト€—"));
+    assert_eq!(
+        items[0].contents.as_deref(),
+        Some("Line 0: 日本語と絵文字😀")
+    );
+    for idx in 0..5 {
+        assert_has_valid_ap_n(reloaded.document(), &format!("line-{idx}"))?;
+    }
+
+    // Encoding edge cases: PDFDocEncoding Euro, UTF-8 BOM, malformed UTF-16BE.
+    assert_eq!(
+        annotations::encoding::decode_pdf_text_string(&[0xA0, 0x84]),
+        "€—"
+    );
+    assert_eq!(
+        annotations::encoding::decode_pdf_text_string(
+            b"\xEF\xBB\xBF\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"
+        ),
+        "日本語"
+    );
+    // Odd trailing byte / lone surrogate in UTF-16BE must not panic.
+    let malformed = annotations::encoding::decode_pdf_text_string(&[0xFE, 0xFF, 0xD8, 0x00, 0x30]);
+    assert_eq!(malformed, "\u{FFFD}");
+
+    Ok(())
+}
+
+#[test]
+fn interoperates_with_engine_lopdf_editor_safe_save() -> TestResult {
+    use engine_lopdf::LopdfEditor;
+    use pdfapp_core::editor::PdfEditor as _;
+
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("interop.pdf");
+
+    // 1. Create a blank PDF using engine_lopdf::LopdfEditor.
+    let mut editor = LopdfEditor::new_blank_in(595.0, 842.0, 2, &workspace)?;
+    editor.save(&target)?;
+
+    // 2. Add an annotation via AnnotationDocument and save safely.
+    let mut annot_doc = AnnotationDocument::open_in(&target, &workspace)?;
+    let id = annot_doc.add(&Annotation {
+        id: "interop-note".to_owned(),
+        page: 0,
+        rect: Rect::new(40.0, 700.0, 200.0, 760.0),
+        color: Some(RgbColor::YELLOW),
+        opacity: 1.0,
+        author: Some("編集者".to_owned()),
+        modified: Some("D:20261209150000Z".to_owned()),
+        contents: Some("エンジン連携確認".to_owned()),
+        kind: AnnotationKind::FreeText {
+            text: "エンジン連携確認".to_owned(),
+            font_size: 12.0,
+            text_color: RgbColor::BLACK,
+            border_color: None,
+            border_width: 0.0,
+        },
+    })?;
+    annot_doc.save(&target)?;
+
+    // 3. Reopen with LopdfEditor, rotate page 0, and save safely again.
+    let mut editor2 = LopdfEditor::open_in(&target, &workspace)?;
+    editor2.rotate_pages(&[0], 90)?;
+    editor2.save(&target)?;
+
+    // 4. Verify the annotation survived LopdfEditor's save intact.
+    let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
+    let items = reloaded.list();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, id);
+    assert_eq!(items[0].contents.as_deref(), Some("エンジン連携確認"));
+    Ok(())
+}
+
+#[test]
+fn p05_sample_pdf_generation_and_validation() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let out_path = match std::env::var_os("P05_SAMPLE_OUT") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => dir.path().join("p05_annotations_sample.pdf"),
+    };
+
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc = AnnotationDocument::from_document_in(doc.into_document(), &workspace);
+
+    let items = vec![
+        Annotation {
+            id: "sample-hl".to_owned(),
+            page: 0,
+            rect: Rect::new(50.0, 740.0, 220.0, 758.0),
+            color: Some(RgbColor::YELLOW),
+            opacity: 0.6,
+            author: Some("P05テスト".to_owned()),
+            modified: Some("D:20261209120000Z".to_owned()),
+            contents: Some("蛍光ペン".to_owned()),
+            kind: AnnotationKind::Highlight {
+                quad_points: vec![QuadPoints::from_rect(Rect::new(50.0, 740.0, 220.0, 758.0))],
+            },
+        },
+        Annotation {
+            id: "sample-ft".to_owned(),
+            page: 0,
+            rect: Rect::new(50.0, 620.0, 300.0, 700.0),
+            color: Some(RgbColor::new(1.0, 0.98, 0.88)),
+            opacity: 1.0,
+            author: Some("P05テスト".to_owned()),
+            modified: Some("D:20261209120000Z".to_owned()),
+            contents: Some("日本語フリーテキスト表示確認".to_owned()),
+            kind: AnnotationKind::FreeText {
+                text: "日本語フリーテキスト表示確認".to_owned(),
+                font_size: 13.0,
+                text_color: RgbColor::BLACK,
+                border_color: Some(RgbColor::BLUE),
+                border_width: 1.0,
+            },
+        },
+    ];
+
+    for item in &items {
+        doc.add(item)?;
+    }
+    doc.save(&out_path)?;
+
+    let validated_pages = engine_lopdf::validate(&out_path)?;
+    assert_eq!(validated_pages, 1);
+
+    let reloaded = AnnotationDocument::open_in(&out_path, &workspace)?;
+    let nms: HashSet<String> = reloaded.list().into_iter().map(|a| a.id).collect();
+    assert!(nms.contains("sample-hl"));
+    assert!(nms.contains("sample-ft"));
+    Ok(())
+}
+
+#[test]
+fn save_conflict_detection_prevents_overwriting_external_changes() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("shared.pdf");
+    std::fs::write(&target, &make_blank_pdf(1)?)?;
+
+    let mut session_a = AnnotationDocument::open_in(&target, &workspace)?;
+    let mut session_b = AnnotationDocument::open_in(&target, &workspace)?;
+
+    session_a.add(&Annotation {
+        id: "from-a".to_owned(),
+        page: 0,
+        rect: Rect::new(20.0, 20.0, 80.0, 80.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: Some("Session A".to_owned()),
+        kind: AnnotationKind::Square {
+            border_width: 1.0,
+            interior_color: None,
+        },
+    })?;
+    session_a.save(&target)?;
+
+    session_b.add(&Annotation {
+        id: "from-b".to_owned(),
+        page: 0,
+        rect: Rect::new(100.0, 100.0, 160.0, 160.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: Some("Session B".to_owned()),
+        kind: AnnotationKind::Square {
+            border_width: 1.0,
+            interior_color: None,
+        },
+    })?;
+    assert!(matches!(
+        session_b.save(&target),
+        Err(AnnotationError::Conflict)
+    ));
+
+    // Disk file must still contain Session A's annotation, not Session B's.
+    let on_disk = AnnotationDocument::open_in(&target, &workspace)?;
+    let ids: Vec<String> = on_disk.list().into_iter().map(|a| a.id).collect();
+    assert_eq!(ids, vec!["from-a"]);
+
+    // Session A can continue saving sequentially because its source hash updated.
+    session_a.add(&Annotation {
+        id: "from-a-2".to_owned(),
+        page: 0,
+        rect: Rect::new(200.0, 200.0, 260.0, 260.0),
+        color: Some(RgbColor::GREEN),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Square {
+            border_width: 1.0,
+            interior_color: None,
+        },
+    })?;
+    session_a.save(&target)?;
+    let after_second = AnnotationDocument::open_in(&target, &workspace)?;
+    assert_eq!(after_second.list().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn rejects_omitted_type_signatures_doctimestamp_perms_and_guards_all_save_paths() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("should_not_exist.pdf");
+
+    // 1. Signature omitting /Type /Sig (only /ByteRange + /Filter + /Contents)
+    {
+        let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+        let sig_id = raw.add_object(dictionary! {
+            "Filter" => "Adobe.PPKLite",
+            "ByteRange" => vec![0.into(), 10.into(), 20.into(), 30.into()],
+            "Contents" => Object::String(vec![0x30, 0x82], StringFormat::Hexadecimal),
+        });
+        let page_id = *raw.get_pages().values().next().ok_or("missing page")?;
+        let widget_id = raw.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Widget",
+            "FT" => "Sig",
+            "V" => sig_id,
+            "Rect" => vec![0.into(), 0.into(), 100.into(), 30.into()],
+            "P" => page_id,
+        });
+        raw.get_dictionary_mut(page_id)?
+            .set("Annots", vec![Object::Reference(widget_id)]);
+
+        let mut bytes = Vec::new();
+        raw.save_to(&mut bytes)?;
+        assert!(matches!(
+            AnnotationDocument::from_bytes(&bytes),
+            Err(AnnotationError::DigitallySigned)
+        ));
+
+        // Even when wrapped via from_document_in, both save and save_to_bytes reject it.
+        let mut wrapped = AnnotationDocument::from_document_in(raw, &workspace);
+        assert!(matches!(
+            wrapped.save(&target),
+            Err(AnnotationError::DigitallySigned)
+        ));
+        assert!(matches!(
+            wrapped.save_to_bytes(),
+            Err(AnnotationError::DigitallySigned)
+        ));
+        assert!(!target.exists());
+    }
+
+    // 2. DocTimeStamp (/Type /DocTimeStamp + /SubFilter /ETSI.RFC3161)
+    {
+        let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+        let _ts_id = raw.add_object(dictionary! {
+            "Type" => "DocTimeStamp",
+            "SubFilter" => "ETSI.RFC3161",
+            "ByteRange" => vec![0.into(), 10.into(), 20.into(), 30.into()],
+        });
+        let mut bytes = Vec::new();
+        raw.save_to(&mut bytes)?;
+        assert!(matches!(
+            AnnotationDocument::from_bytes(&bytes),
+            Err(AnnotationError::DigitallySigned)
+        ));
+    }
+
+    // 3. Catalog /Perms (/DocMDP without /Type)
+    {
+        let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+        let mdp_id = raw.add_object(dictionary! {
+            "Filter" => "Adobe.PPKLite",
+        });
+        let perms_id = raw.add_object(dictionary! {
+            "DocMDP" => mdp_id,
+        });
+        raw.catalog_mut()?.set("Perms", perms_id);
+        let mut bytes = Vec::new();
+        raw.save_to(&mut bytes)?;
+        assert!(matches!(
+            AnnotationDocument::from_bytes(&bytes),
+            Err(AnnotationError::DigitallySigned)
+        ));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn ambiguous_nm_across_pages_requires_page_scoped_update_and_delete() -> TestResult {
+    let mut raw = Document::load_mem(&make_blank_pdf(2)?)?;
+    let pages: Vec<ObjectId> = raw.get_pages().values().copied().collect();
+    for (idx, &page_id) in pages.iter().enumerate() {
+        let annot_id = raw.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Text",
+            "Rect" => vec![10.into(), 20.into(), 34.into(), 44.into()],
+            "NM" => Object::String(b"shared-nm".to_vec(), StringFormat::Literal),
+            "Contents" => Object::String(format!("Page {idx}").into_bytes(), StringFormat::Literal),
+        });
+        raw.get_dictionary_mut(page_id)?
+            .set("Annots", vec![Object::Reference(annot_id)]);
+    }
+
+    let mut doc = AnnotationDocument::from_document(raw);
+    let updated_p1 = Annotation {
+        id: "shared-nm".to_owned(),
+        page: 1,
+        rect: Rect::new(50.0, 50.0, 74.0, 74.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: Some("Updated page 1".to_owned()),
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Key,
+            open: false,
+        },
+    };
+
+    // Unscoped update/delete must fail as ambiguous.
+    assert!(matches!(
+        doc.update(&updated_p1),
+        Err(AnnotationError::AmbiguousId(_))
+    ));
+    assert!(matches!(
+        doc.delete("shared-nm"),
+        Err(AnnotationError::AmbiguousId(_))
+    ));
+
+    // Page-scoped update and delete target the exact page.
+    doc.update_on_page(1, &updated_p1)?;
+    assert_eq!(doc.list_page(0)?[0].contents.as_deref(), Some("Page 0"));
+    assert_eq!(
+        doc.list_page(1)?[0].contents.as_deref(),
+        Some("Updated page 1")
+    );
+
+    doc.delete_on_page(0, "shared-nm")?;
+    assert!(doc.list_page(0)?.is_empty());
+    assert_eq!(doc.list_page(1)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn rejects_widget_and_unsupported_update_delete_and_preserves_flags() -> TestResult {
+    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let page_id = *raw.get_pages().values().next().ok_or("missing page")?;
+
+    let widget_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Widget",
+        "FT" => "Tx",
+        "V" => Object::String(b"KeepMe".to_vec(), StringFormat::Literal),
+        "Rect" => vec![50.into(), 300.into(), 200.into(), 325.into()],
+        "NM" => Object::String(b"form-widget".to_vec(), StringFormat::Literal),
+    });
+    let square_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Square",
+        "Rect" => vec![50.into(), 400.into(), 150.into(), 500.into()],
+        "F" => 134, // Print (4) | Hidden (2) | Locked (128)
+        "Subj" => Object::String(b"CustomSubject".to_vec(), StringFormat::Literal),
+        "NM" => Object::String(b"flagged-square".to_vec(), StringFormat::Literal),
+    });
+    raw.get_dictionary_mut(page_id)?.set(
+        "Annots",
+        vec![Object::Reference(widget_id), Object::Reference(square_id)],
+    );
+    let acro_form = raw.add_object(dictionary! {
+        "Fields" => vec![Object::Reference(widget_id)],
+    });
+    raw.catalog_mut()?.set("AcroForm", acro_form);
+
+    let mut doc = AnnotationDocument::from_document(raw);
+
+    // Deleting or updating a Widget must be rejected.
+    assert!(matches!(
+        doc.delete("form-widget"),
+        Err(AnnotationError::UnsupportedKind(_))
+    ));
+    assert!(matches!(
+        doc.update(&Annotation {
+            id: "form-widget".to_owned(),
+            page: 0,
+            rect: Rect::new(50.0, 300.0, 200.0, 325.0),
+            color: Some(RgbColor::RED),
+            opacity: 1.0,
+            author: None,
+            modified: None,
+            contents: None,
+            kind: AnnotationKind::Square {
+                border_width: 1.0,
+                interior_color: None,
+            },
+        }),
+        Err(AnnotationError::UnsupportedKind(_))
+    ));
+
+    // Updating Square preserves /F (134) and unmanaged /Subj.
+    doc.update(&Annotation {
+        id: "flagged-square".to_owned(),
+        page: 0,
+        rect: Rect::new(60.0, 410.0, 160.0, 510.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 0.8,
+        author: None,
+        modified: None,
+        contents: Some("Updated".to_owned()),
+        kind: AnnotationKind::Square {
+            border_width: 2.0,
+            interior_color: None,
+        },
+    })?;
+
+    let updated_dict =
+        find_annot_dict_by_nm(doc.document(), "flagged-square").ok_or("square missing")?;
+    assert_eq!(updated_dict.get(b"F")?.as_i64()?, 134);
+    assert_eq!(updated_dict.get(b"Subj")?.as_str()?, b"CustomSubject");
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn shared_indirect_annots_ref_chains_and_popup_validation() -> TestResult {
+    let mut raw = Document::load_mem(&make_blank_pdf(2)?)?;
+    let pages: Vec<ObjectId> = raw.get_pages().values().copied().collect();
+
+    // Shared indirect /Annots array referenced by both page 0 and page 1,
+    // containing a reference chain (wrapper_ref -> annot_id).
+    let annot_id = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![10.into(), 10.into(), 34.into(), 34.into()],
+        "NM" => Object::String(b"chained-note".to_vec(), StringFormat::Literal),
+    });
+    let wrapper_ref = raw.add_object(Object::Reference(annot_id));
+    let shared_annots = raw.add_object(Object::Array(vec![Object::Reference(wrapper_ref)]));
+    raw.get_dictionary_mut(pages[0])?
+        .set("Annots", Object::Reference(shared_annots));
+    raw.get_dictionary_mut(pages[1])?
+        .set("Annots", Object::Reference(shared_annots));
+
+    // Add a malformed /Popup on annot_id pointing to an unrelated Popup whose /Parent is different.
+    let other_annot = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![50.into(), 50.into(), 74.into(), 74.into()],
+        "NM" => Object::String(b"other-note".to_vec(), StringFormat::Literal),
+    });
+    let foreign_popup = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Popup",
+        "Rect" => vec![80.into(), 80.into(), 180.into(), 140.into()],
+        "Parent" => other_annot,
+    });
+    raw.get_dictionary_mut(annot_id)?
+        .set("Popup", foreign_popup);
+
+    // Delete on page 0 only: page 0 copies /Annots and removes wrapper_ref,
+    // while page 1's shared_annots and foreign_popup remain intact!
+    delete_annotation_on_page(&mut raw, 0, "chained-note")?;
+    assert!(list_page_annotations(&raw, 0)?.is_empty());
+    assert_eq!(list_page_annotations(&raw, 1)?.len(), 1);
+    assert!(raw.objects.contains_key(&foreign_popup));
+    assert_all_references_valid(&raw)?;
+    Ok(())
+}
+
+#[test]
+fn rect_bbox_alignment_oriented_quads_cropbox_and_encoding_extremes() -> TestResult {
+    // 1. Degenerate rect and non-finite coords must be rejected.
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let degenerate = Annotation {
+        id: "degen".to_owned(),
+        page: 0,
+        rect: Rect::new(10.0, 10.0, 10.0, 50.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Square {
+            border_width: 1.0,
+            interior_color: None,
+        },
+    };
+    assert!(matches!(
+        doc.add(&degenerate),
+        Err(AnnotationError::InvalidGeometry(_))
+    ));
+
+    // 2. Sub-1pt rect must match /BBox dimensions 1:1.
+    doc.add(&Annotation {
+        id: "sub-1pt".to_owned(),
+        page: 0,
+        rect: Rect::new(10.0, 20.0, 10.5, 20.5),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Square {
+            border_width: 0.2,
+            interior_color: None,
+        },
+    })?;
+    let sub_dict = find_annot_dict_by_nm(doc.document(), "sub-1pt").ok_or("sub-1pt missing")?;
+    let sub_ap_id = sub_dict
+        .get_deref(b"AP", doc.document())?
+        .as_dict()?
+        .get(b"N")?
+        .as_reference()?;
+    let sub_bbox = doc
+        .document()
+        .get_object(sub_ap_id)?
+        .as_stream()?
+        .dict
+        .get(b"BBox")?
+        .as_array()?;
+    assert!((sub_bbox[2].as_float()? - 0.5).abs() < 1e-4);
+    assert!((sub_bbox[3].as_float()? - 0.5).abs() < 1e-4);
+
+    // 3. Vertical / 90-degree rotated Underline QuadPoints draws along the vertical edge.
+    let vert_quad = QuadPoints::new([
+        Point::new(100.0, 500.0), // TL
+        Point::new(100.0, 300.0), // TR (vertical downward)
+        Point::new(116.0, 500.0), // BL
+        Point::new(116.0, 300.0), // BR
+    ]);
+    doc.add(&Annotation {
+        id: "vert-ul".to_owned(),
+        page: 0,
+        rect: vert_quad.bounding_rect(),
+        color: Some(RgbColor::GREEN),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Underline {
+            quad_points: vec![vert_quad],
+        },
+    })?;
+    let ul_ap_id = assert_has_valid_ap_n(doc.document(), "vert-ul")?;
+    let ul_stream = doc.document().get_object(ul_ap_id)?.as_stream()?;
+    let ul_content = String::from_utf8_lossy(
+        &ul_stream
+            .decompressed_content()
+            .unwrap_or_else(|_| ul_stream.content.clone()),
+    )
+    .into_owned();
+    // Vertical line: y spans ~200pt (from 200 to 0 in local space), x stays near ~15pt.
+    assert!(
+        ul_content.contains(" 200 m ") || ul_content.contains(" 0 l S"),
+        "expected vertical underline coordinates in stream: {ul_content}"
+    );
+
+    // 4. ISO 32000-1 CCW QuadPoints [BL, BR, TR, TL] reads back as canonical Z-order [TL, TR, BL, BR].
+    let mut raw_ccw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let p0 = *raw_ccw.get_pages().values().next().ok_or("missing page")?;
+    let ccw_annot = raw_ccw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Highlight",
+        "Rect" => vec![50.into(), 700.into(), 200.into(), 720.into()],
+        "QuadPoints" => vec![
+            50.into(), 700.into(),  // BL
+            200.into(), 700.into(), // BR
+            200.into(), 720.into(), // TR
+            50.into(), 720.into(),  // TL
+        ],
+        "NM" => Object::String(b"ccw-hl".to_vec(), StringFormat::Literal),
+    });
+    raw_ccw
+        .get_dictionary_mut(p0)?
+        .set("Annots", vec![Object::Reference(ccw_annot)]);
+    let listed_ccw = list_annotations(&raw_ccw);
+    assert_eq!(listed_ccw.len(), 1);
+    assert_eq!(
+        listed_ccw[0].kind,
+        AnnotationKind::Highlight {
+            quad_points: vec![QuadPoints::from_rect(Rect::new(50.0, 700.0, 200.0, 720.0))],
+        }
+    );
+
+    // 5. Shifted CropBox (negative origin) round-trips cleanly.
+    let mut raw_crop = Document::load_mem(&make_blank_pdf(1)?)?;
+    let cp0 = *raw_crop.get_pages().values().next().ok_or("missing page")?;
+    raw_crop.get_dictionary_mut(cp0)?.set(
+        "CropBox",
+        vec![(-100).into(), (-50).into(), 495.into(), 792.into()],
+    );
+    let mut crop_doc = AnnotationDocument::from_document(raw_crop);
+    crop_doc.add(&Annotation {
+        id: "crop-sq".to_owned(),
+        page: 0,
+        rect: Rect::new(-80.0, -30.0, 40.0, 60.0),
+        color: Some(RgbColor::BLUE),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Square {
+            border_width: 2.0,
+            interior_color: None,
+        },
+    })?;
+    let crop_bytes = crop_doc.save_to_bytes()?;
+    let reloaded_crop = AnnotationDocument::from_bytes(&crop_bytes)?;
+    assert_eq!(
+        reloaded_crop.list()[0].rect,
+        Rect::new(-80.0, -30.0, 40.0, 60.0)
+    );
+
+    // 6. encoding::push_f32 extreme finite / non-finite values never produce "inf" or "NaN".
+    for val in [
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ] {
+        let formatted = annotations::encoding::format_f32(val);
+        assert!(!formatted.contains("inf"), "got inf for {val}: {formatted}");
+        assert!(!formatted.contains("NaN"), "got NaN for {val}: {formatted}");
+    }
+
+    Ok(())
+}

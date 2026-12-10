@@ -1,0 +1,174 @@
+name: BrowserStack real device tests
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'BrowserStack device and OS (use the exact catalog value, e.g. iPhone 16 Pro-18)'
+        required: true
+        type: string
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+concurrency:
+  group: browserstack-real-devices
+  cancel-in-progress: false
+
+jobs:
+  package-ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      - run: flutter build ios --config-only --release --no-codesign
+      - name: Configure a standalone XCUITest runner
+        working-directory: app/ios
+        run: |
+          mkdir -p BrowserStackUITests
+          cat > BrowserStackUITests/HomeSmokeTests.swift <<'SWIFT'
+          import XCTest
+
+          final class HomeSmokeTests: XCTestCase {
+            func testHomeShowsFileActions() {
+              let app = XCUIApplication()
+              app.launch()
+
+              XCTAssertTrue(
+                app.buttons["PDFを開く（複数選択可）"].waitForExistence(timeout: 30)
+              )
+              XCTAssertTrue(app.staticTexts["最近のファイル"].exists)
+            }
+          }
+          SWIFT
+
+          # CocoaPods uses xcodeproj, which is available on the macOS runner.
+          # Create the UI-test target only in the CI checkout.
+          ruby <<'RUBY'
+          require 'xcodeproj'
+          require 'rexml/document'
+
+          project = Xcodeproj::Project.open('Runner.xcodeproj')
+          runner = project.targets.find { |target| target.name == 'Runner' }
+          test = project.new_target(:ui_test_bundle, 'BrowserStackUITests', :ios, '15.0')
+          test.add_dependency(runner)
+          test.add_file_references([project.new_file('BrowserStackUITests/HomeSmokeTests.swift')])
+          test.build_configurations.each do |configuration|
+            configuration.build_settings.merge!(
+              'GENERATE_INFOPLIST_FILE' => 'YES',
+              'PRODUCT_BUNDLE_IDENTIFIER' => 'jp.pdfnoapp.app.BrowserStackUITests',
+              'SWIFT_VERSION' => '5.0',
+              'TARGETED_DEVICE_FAMILY' => '1,2',
+              'TEST_TARGET_NAME' => runner.name
+            )
+          end
+          project.root_object.attributes['TargetAttributes'][test.uuid] = {
+            'TestTargetID' => runner.uuid
+          }
+          project.save
+
+          schemes = 'Runner.xcodeproj/xcshareddata/xcschemes'
+          scheme = REXML::Document.new(File.read("#{schemes}/Runner.xcscheme"))
+          testable = REXML::XPath.first(scheme, '//Testables/TestableReference')
+          testable.attributes['parallelizable'] = 'NO'
+          reference = testable.elements['BuildableReference']
+          reference.attributes['BlueprintIdentifier'] = test.uuid
+          reference.attributes['BlueprintName'] = test.name
+          reference.attributes['BuildableName'] = 'BrowserStackUITests.xctest'
+          File.open("#{schemes}/BrowserStack.xcscheme", 'w') { |file| scheme.write(file) }
+          RUBY
+      - name: Build the iOS app and XCUITest runner
+        working-directory: app/ios
+        run: |
+          xcodebuild build-for-testing \
+            -workspace Runner.xcworkspace -scheme BrowserStack \
+            -xcconfig Flutter/Release.xcconfig -configuration Release \
+            -derivedDataPath ../build/ios_integ -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+      - name: Package app and XCTest suite for upload
+        run: |
+          products=build/ios_integ/Build/Products/Release-iphoneos
+          app_bundle="$products/Runner.app"
+          test_runner="$products/BrowserStackUITests-Runner.app"
+          test -d "$test_runner/PlugIns/BrowserStackUITests.xctest"
+          mkdir -p "$RUNNER_TEMP/browserstack/Payload"
+          ditto "$app_bundle" "$RUNNER_TEMP/browserstack/Payload/Runner.app"
+          ditto -c -k --keepParent "$test_runner" "$RUNNER_TEMP/browserstack/tests.zip"
+          cd "$RUNNER_TEMP/browserstack"
+          zip -qry app.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browserstack-ios
+          path: |
+            ${{ runner.temp }}/browserstack/app.ipa
+            ${{ runner.temp }}/browserstack/tests.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  xcuitest:
+    needs: package-ios
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: browserstack-ios
+      - name: Upload, run and check XCTest
+        env:
+          BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
+          BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
+          DEVICE: ${{ inputs.device }}
+          API: https://api-cloud.browserstack.com/app-automate/xcuitest/v2
+        run: |
+          if [[ -z "$BROWSERSTACK_USERNAME" || -z "$BROWSERSTACK_ACCESS_KEY" ]]; then
+            echo "::error::Set the BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY Actions secrets."
+            exit 1
+          fi
+          request() {
+            curl --fail --silent --show-error --max-time 180 \
+              --user "$BROWSERSTACK_USERNAME:$BROWSERSTACK_ACCESS_KEY" "$@"
+          }
+
+          app=$(request -F 'file=@app.ipa' "$API/app" | jq -er '.app_url | select(startswith("bs://"))')
+          suite=$(request -F 'file=@tests.zip' "$API/test-suite" | jq -er '.test_suite_url | select(startswith("bs://"))')
+          payload=$(jq -n --arg app "$app" --arg suite "$suite" --arg device "$DEVICE" \
+            '{app: $app, testSuite: $suite, devices: [$device]}')
+          build=$(request -H 'Content-Type: application/json' --data "$payload" "$API/build" \
+            | jq -er '.build_id | select(test("^[A-Za-z0-9_-]+$"))')
+
+          printf 'BrowserStack XCTest build `%s`\n\n' "$build" >> "$GITHUB_STEP_SUMMARY"
+          deadline=$((SECONDS + 1200))
+          while (( SECONDS < deadline )); do
+            status=$(request "$API/builds/$build" | jq -er '.status | ascii_downcase')
+            case "$status" in
+              passed)
+                echo "Status: passed" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              failed|error|timed_out|timeout|skipped|stopped|cancelled|canceled)
+                printf 'Status: %s\n' "$status" >> "$GITHUB_STEP_SUMMARY"
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "::error::BrowserStack did not report a final test result before the polling deadline."
+          exit 1
