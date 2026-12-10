@@ -61,6 +61,50 @@ fn make_blank_pdf(page_count: usize) -> TestResult<Vec<u8>> {
     Ok(bytes)
 }
 
+#[test]
+fn page_geometry_resolves_inherited_boxes_and_rotation() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(2)?)?;
+    let pdf = doc.document_mut();
+    let pages = pdf.get_pages();
+    let first = pages[&1];
+    let second = pages[&2];
+    let parent = pdf.get_dictionary(first)?.get(b"Parent")?.as_reference()?;
+    let crop = pdf.add_object(vec![100.into(), 200.into(), 400.into(), 650.into()]);
+    let parent = pdf.get_dictionary_mut(parent)?;
+    parent.set(
+        "MediaBox",
+        vec![10.into(), 20.into(), 595.into(), 842.into()],
+    );
+    parent.set("CropBox", crop);
+    parent.set("Rotate", 90);
+    pdf.get_dictionary_mut(first)?.remove(b"MediaBox");
+    let second_page = pdf.get_dictionary_mut(second)?;
+    second_page.set("CropBox", vec![0.into(), 0.into(), 600.into(), 850.into()]);
+    second_page.set("Rotate", -90);
+
+    let mut geometries = doc.page_geometries().into_iter();
+    let first_geometry = geometries.next().ok_or("missing first page")??;
+    assert_eq!(
+        first_geometry.crop_box,
+        Rect::new(100.0, 200.0, 400.0, 650.0)
+    );
+    assert_eq!(first_geometry.rotation, 90);
+    let second_geometry = geometries.next().ok_or("missing second page")??;
+    assert_eq!(second_geometry.crop_box, Rect::new(0.0, 0.0, 595.0, 842.0));
+    assert_eq!(second_geometry.rotation, 270);
+
+    let pdf = doc.document_mut();
+    let parent = pdf.get_dictionary(first)?.get(b"Parent")?.as_reference()?;
+    let parent = pdf.get_dictionary_mut(parent)?;
+    parent.remove(b"CropBox");
+    parent.remove(b"Rotate");
+    let fallback = doc.page_geometries().remove(0)?;
+    assert_eq!(fallback.crop_box, Rect::new(10.0, 20.0, 595.0, 842.0));
+    assert_eq!(fallback.rotation, 0);
+    assert!(geometries.next().is_none());
+    Ok(())
+}
+
 fn find_annot_dict_by_nm<'a>(doc: &'a Document, nm: &str) -> Option<&'a Dictionary> {
     for obj in doc.objects.values() {
         let Ok(dict) = obj.as_dict() else {

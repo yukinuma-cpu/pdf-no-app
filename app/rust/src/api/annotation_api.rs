@@ -15,6 +15,7 @@ static TEXT_FONT: OnceLock<Arc<[u8]>> = OnceLock::new();
 #[frb(opaque)]
 pub struct AnnotationSession {
     doc: Mutex<AnnotationDocument>,
+    page_geometries: Vec<Result<PageGeometryDto, String>>,
 }
 
 impl AnnotationSession {
@@ -27,8 +28,23 @@ impl AnnotationSession {
             Arc::from(include_bytes!("../../assets/fonts/NotoSansJP-Regular.otf").as_slice())
         });
         doc.set_text_font(Arc::clone(font));
+        // Annotation edits leave the page tree unchanged. Read it once for
+        // clients that request geometry for every page.
+        let page_geometries = doc
+            .page_geometries()
+            .into_iter()
+            .map(|geometry| {
+                geometry
+                    .map_err(annotation_error)
+                    .map(|geometry| PageGeometryDto {
+                        crop_box: geometry.crop_box.into(),
+                        rotation: geometry.rotation,
+                    })
+            })
+            .collect();
         Ok(Self {
             doc: Mutex::new(doc),
+            page_geometries,
         })
     }
 
@@ -38,6 +54,19 @@ impl AnnotationSession {
             u32::try_from(doc.page_count())
                 .map_err(|e| AnnotationError::InvalidPdf(format!("page count overflow: {e}")))
         })
+    }
+
+    /// Read the visible box and clockwise rotation of a zero-based page.
+    pub fn page_geometry(&self, page: u32) -> Result<PageGeometryDto, String> {
+        self.page_geometries
+            .get(page as usize)
+            .cloned()
+            .ok_or_else(|| {
+                annotation_error(AnnotationError::PageOutOfRange {
+                    index: page as usize,
+                    page_count: self.page_geometries.len(),
+                })
+            })?
     }
 
     /// List all annotations on a zero-based page.
@@ -93,6 +122,13 @@ pub struct RectDto {
     pub y1: f32,
     pub x2: f32,
     pub y2: f32,
+}
+
+/// Effective CropBox in PDF user space and clockwise rotation in degrees.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageGeometryDto {
+    pub crop_box: RectDto,
+    pub rotation: u32,
 }
 
 /// RGB color with channels in `0.0..=1.0`.
@@ -454,6 +490,10 @@ mod tests {
         // open -> add(Highlight) -> save
         let session = AnnotationSession::open(path_str.clone())?;
         assert_eq!(session.page_count()?, 1);
+        let geometry = session.page_geometry(0)?;
+        assert_eq!(geometry.crop_box, Rect::new(0.0, 0.0, 612.0, 792.0).into());
+        assert_eq!(geometry.rotation, 0);
+        assert!(session.page_geometry(1).is_err());
 
         let initial = sample_highlight(String::new(), Some("first note".to_owned()));
         let assigned_id = session.add(initial.clone())?;

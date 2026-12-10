@@ -26,8 +26,8 @@ use sha2::{Digest as _, Sha256};
 
 pub use encoding::{ASCII_FONT_NAME, JAPANESE_FONT_NAME};
 pub use model::{
-    Annotation, AnnotationError, AnnotationKind, LineEnding, Point, QuadPoints, Rect, RgbColor,
-    TextIcon,
+    Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
+    RgbColor, TextIcon,
 };
 pub use read::{list_annotations, list_page_annotations};
 pub use write::{
@@ -147,6 +147,14 @@ impl AnnotationDocument {
 
     pub fn page_count(&self) -> usize {
         read::collect_pages(&self.document).len()
+    }
+
+    /// Read effective crop boxes and clockwise rotations in document order.
+    pub fn page_geometries(&self) -> Vec<Result<PageGeometry, AnnotationError>> {
+        read::collect_pages(&self.document)
+            .into_iter()
+            .map(|page_id| read::page_geometry(&self.document, page_id))
+            .collect()
     }
 
     /// List all annotations across every page in document order.

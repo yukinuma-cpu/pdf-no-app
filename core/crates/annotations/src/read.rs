@@ -6,8 +6,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::encoding::{decode_pdf_text_string, parse_default_appearance};
 use crate::model::{
-    Annotation, AnnotationError, AnnotationKind, LineEnding, Point, QuadPoints, Rect, RgbColor,
-    TextIcon,
+    Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
+    RgbColor, TextIcon,
 };
 
 const MAX_DEREF_DEPTH: usize = 32;
@@ -96,6 +96,63 @@ pub(crate) fn collect_pages(document: &Document) -> Vec<ObjectId> {
         }
     }
     pages
+}
+
+pub(crate) fn page_geometry(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<PageGeometry, AnnotationError> {
+    let mut node = document
+        .objects
+        .get(&page_id)
+        .and_then(|obj| obj.as_dict().ok());
+    let mut visited = HashSet::from([page_id]);
+    let mut media_box = None;
+    let mut crop_box = None;
+    let mut rotation = None;
+    while let Some(dict) = node {
+        media_box = media_box.or_else(|| read_rect(document, dict, b"MediaBox"));
+        crop_box = crop_box.or_else(|| read_rect(document, dict, b"CropBox"));
+        rotation = rotation.or_else(|| {
+            dict_get_deref(document, dict, b"Rotate").and_then(|(_, obj)| obj.as_i64().ok())
+        });
+        if media_box.is_some() && crop_box.is_some() && rotation.is_some() {
+            break;
+        }
+        node = dict_get_deref(document, dict, b"Parent").and_then(|(id, obj)| {
+            if id.is_some_and(|id| !visited.insert(id)) {
+                return None;
+            }
+            obj.as_dict().ok()
+        });
+    }
+
+    let media = media_box
+        .ok_or_else(|| AnnotationError::InvalidPdf("page has no MediaBox".into()))?
+        .normalized();
+    let crop = crop_box.map_or(media, Rect::normalized);
+    // PDFium's FPDF_GetPageBoundingBox uses the intersection of the two boxes.
+    let crop_box = Rect::new(
+        crop.x1.max(media.x1),
+        crop.y1.max(media.y1),
+        crop.x2.min(media.x2),
+        crop.y2.min(media.y2),
+    );
+    if crop_box.x1 >= crop_box.x2 || crop_box.y1 >= crop_box.y2 {
+        return Err(AnnotationError::InvalidPdf(
+            "page has empty visible bounds".into(),
+        ));
+    }
+    let degrees = rotation.unwrap_or_default();
+    if degrees % 90 != 0 {
+        return Err(AnnotationError::InvalidPdf(
+            "page Rotate is not a multiple of 90".into(),
+        ));
+    }
+    Ok(PageGeometry {
+        crop_box,
+        rotation: degrees.rem_euclid(360) as u32,
+    })
 }
 
 /// Detect digital signatures, DocTimeStamps, signature field `/V` references,
