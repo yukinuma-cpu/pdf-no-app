@@ -1,6 +1,6 @@
 # Firebase Test Lab
 
-Android の実機・仮想端末テストを Firebase Test Lab で行う。通常の変更は `flutter.yml` のエミュレータで確認し、Test Lab は主要機能の完成時と受入時に使う。iPhone・iPad は BrowserStack（[DELEGATION.md](DELEGATION.md)）。
+Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテストする。通常の変更は `flutter.yml` のエミュレータ・シミュレータで確認し、Test Lab は主要機能の完成時と受入時に使う。iPad は BrowserStack（[DELEGATION.md](DELEGATION.md)）。
 
 ## 前提（オーナー設定済み 2026-12-10）
 
@@ -11,20 +11,17 @@ Android の実機・仮想端末テストを Firebase Test Lab で行う。通�
 
 ## 実行
 
-- `.github/workflows/firebase-test-lab.yml`
-  - `workflow_dispatch`（main に入った後に Actions 画面から）、または `testlab/**` ブランチへの push。
-  - APK をクラウドで作り、スマホとタブレットの 2 台で Robo テスト（3 分）を行う。
-  - 端末はその時点で使える一覧から、指定の形態（PHYSICAL / VIRTUAL）で API 30 以上の最新を自動で選ぶ。
+- GitHub Actions の `firebase-test-lab` で **Run workflow** を選ぶ（ワークフローが `main` に入った後）。Android と iOS の実機で結合テストを流す場合は `test_type=instrumentation`、`platform=both`、`form=PHYSICAL` を指定し、`ios_entry` は既定の `integration_test/all_test.dart` を使う。片方だけなら `platform=android` または `platform=ios` を選ぶ。
+- Android はアプリ APK とテスト APK を Actions 上でビルドし、`all_test.dart` を instrumentation で実行する。指定の `form`（`PHYSICAL` / `VIRTUAL`）で API 30 以上をサポートするスマホ・タブレットを一覧から各 1 台選ぶ。既定の `test_type=robo` はアプリ APK の自動探索を行う。
+- iOS は `ios_entry` を XCTest に組み込み、iPhone 実機 1 台で実行する。`form=VIRTUAL` は Android に適用される。
+- `testlab/**` への push でも起動する。push 時は Android が Robo（`testlab/instr-*` は instrumentation）、iOS が `all_test.dart`。`testlab/android-*` は Android のみ、`testlab/ios-*` は iOS のみを実行する。
+- 所要時間の目安は、ビルドと端末の待ち時間を含めて数十分（キャッシュ状況と端末の空きにより変動）。端末上のタイムアウトは Android instrumentation が 15 分、Robo が 3 分、iOS XCTest が 10 分。
 - 結果はジョブサマリーと artifact（`run.log`・`result.json`・端末一覧）。動画・スクリーンショット・logcat は Firebase コンソールの Test Lab に残る。
 
 ## 無料枠
 
-- Spark の 1 日あたりの上限（実機・仮想端末それぞれの回数）は Firebase の料金ページに従う。1 回の実行で 2 テストを消費する。
-- 上限に達したときは課金を有効にせず、翌日に回す。
-
-## 今後
-
-- Flutter の integration_test を Test Lab の instrumentation テストとして流す（BrowserStack 用 CI のタスク C3 で追加される androidTest ランナーを共用する）。
+- Spark の上限はプロジェクト全体で 1 日に実機 5 回・仮想端末 10 回。`platform=both` の実機実行は Android 2 台と iPhone 1 台で計 3 回分を消費する。Android を `VIRTUAL` にすると仮想端末 2 回分と iPhone 実機 1 回分を消費する。[Firebase Test Lab の使用量と割り当て](https://firebase.google.com/docs/test-lab/usage-quotas-pricing)
+- 再実行の前に残り枠を確認する。上限に達したときは Spark プランを維持し、翌日に回す。
 
 ## 実行記録
 

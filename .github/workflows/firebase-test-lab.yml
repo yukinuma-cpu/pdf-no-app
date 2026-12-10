@@ -1,4 +1,4 @@
-# Firebase Test Lab（Spark プラン・課金なし）で Android の実機/仮想端末テストを行う。
+# Firebase Test Lab（Spark プラン・課金なし）で Android と iOS のテストを行う。
 # 通常の変更は flutter.yml のエミュレータで確認し、ここは主要機能の完成時と受入時に使う。
 # 認証は Workload Identity Federation（鍵ファイルなし）。手順と制約は docs/FIREBASE_TEST_LAB.md。
 name: firebase-test-lab
@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       test_type:
-        description: "robo（APK だけで自動探索）"
+        description: "Android のテスト種別（robo: 自動探索、instrumentation: 結合テスト）"
         type: choice
-        options: [robo]
+        options: [robo, instrumentation]
         default: robo
       platform:
         description: "対象プラットフォーム"
@@ -18,9 +18,9 @@ on:
       ios_entry:
         description: "iOS で実行する integration_test のエントリ"
         type: string
-        default: integration_test/simple_test.dart
+        default: integration_test/all_test.dart
       form:
-        description: "PHYSICAL（実機）か VIRTUAL（仮想端末）"
+        description: "Android の端末種別（PHYSICAL: 実機、VIRTUAL: 仮想端末）"
         type: choice
         options: [PHYSICAL, VIRTUAL]
         default: PHYSICAL
@@ -36,6 +36,7 @@ permissions:
   id-token: write
 env:
   FLUTTER_CHANNEL: stable
+  ANDROID_TEST_TYPE: ${{ inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
   GCP_PROJECT: pdf-app-testing
   WIF_PROVIDER: projects/273459635638/locations/global/workloadIdentityPools/github-actions/providers/github
   WIF_SERVICE_ACCOUNT: github-test-lab@pdf-app-testing.iam.gserviceaccount.com
@@ -44,6 +45,7 @@ jobs:
     # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
     if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
@@ -68,16 +70,34 @@ jobs:
         with:
           workspaces: app/rust
       - run: flutter pub get
-      - run: flutter build apk --debug
+      - name: Build debug app APK
+        run: |
+          if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
+            flutter build apk --debug --target integration_test/all_test.dart
+          else
+            flutter build apk --debug
+          fi
+      - name: Build instrumentation APK
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        working-directory: app/android
+        run: ./gradlew app:assembleAndroidTest -Ptarget=integration_test/all_test.dart
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
           path: app/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        with:
+          name: testlab-android-test-apk
+          path: app/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
 
   test-lab:
     needs: build-apk
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -86,6 +106,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: testlab-app-debug-apk
+      - uses: actions/download-artifact@v4
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        with:
+          name: testlab-android-test-apk
       - id: auth
         uses: google-github-actions/auth@v2
         with:
@@ -114,24 +138,31 @@ jobs:
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "端末: $FORM $FACTOR $model API $version" >> "$GITHUB_STEP_SUMMARY"
-      - name: Run Robo test
+      - name: Run Android test
         id: run
         env:
           MODEL: ${{ steps.device.outputs.model }}
           VERSION: ${{ steps.device.outputs.version }}
         run: |
+          timeout=3m
+          test_args=()
+          if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
+            timeout=15m
+            test_args=(--test app-debug-androidTest.apk)
+          fi
           set +e
           gcloud firebase test android run \
-            --type robo \
+            --type "$ANDROID_TEST_TYPE" \
             --app app-debug.apk \
+            "${test_args[@]}" \
             --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
-            --timeout 3m \
+            --timeout "$timeout" \
             --format=json > result.json 2> run.log
           code=$?
           cat run.log
           cat result.json
           {
-            echo "### Robo test ($MODEL API $VERSION)"
+            echo "### Android $ANDROID_TEST_TYPE ($MODEL API $VERSION)"
             echo '```'
             grep -E "Test results will be streamed|More details are available|Instrumentation|Robo|Passed|Failed|Inconclusive|Quota|quota|billing|PERMISSION" run.log || true
             echo '```'
@@ -151,11 +182,12 @@ jobs:
   build-ios-tests:
     if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
     runs-on: macos-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
     env:
-      ENTRY: ${{ inputs.ios_entry || 'integration_test/simple_test.dart' }}
+      ENTRY: ${{ inputs.ios_entry || 'integration_test/all_test.dart' }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -200,6 +232,7 @@ jobs:
   test-lab-ios:
     needs: build-ios-tests
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
