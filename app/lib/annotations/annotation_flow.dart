@@ -272,4 +272,16 @@ class _SessionStore implements AnnotationStore {
   @override
   Future<void> delete(int page, String id) =>
       session.delete(page: page, id: id);
+
+  @override
+  Future<bool> undo() => session.undo();
+
+  @override
+  Future<bool> redo() => session.redo();
+
+  @override
+  Future<bool> canUndo() => session.canUndo();
+
+  @override
+  Future<bool> canRedo() => session.canRedo();
 }
