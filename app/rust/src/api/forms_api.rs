@@ -101,7 +101,8 @@ impl From<FormField> for FormFieldDto {
             FieldValue::Button(state) => {
                 let checked = state.is_some();
                 let text = state.map(|state| forms::state_name(&state));
-                // Radio UI selects by export value, while text_value carries the PDF /V.
+                // Radio UI selects by export value. text_value carries the state
+                // derived from /V or, when /V is absent, from the widgets' /AS.
                 let selected = match field.kind {
                     FieldKind::Radio => field.radio_export_value.into_iter().collect(),
                     _ => Vec::new(),

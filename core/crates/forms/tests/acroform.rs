@@ -291,7 +291,8 @@ fn content(stream: &Stream) -> Content {
 fn unicode_map(doc: &Document, stream: &Stream) -> HashMap<Vec<u8>, String> {
     let resources = get(doc, &stream.dict, b"Resources").as_dict().unwrap();
     let fonts = get(doc, resources, b"Font").as_dict().unwrap();
-    let font = get(doc, fonts, b"EmbeddedText").as_dict().unwrap();
+    let (name, _) = fonts.iter().next().unwrap();
+    let font = get(doc, fonts, name).as_dict().unwrap();
     assert_eq!(get(doc, font, b"Subtype").as_name().unwrap(), b"Type0");
     assert_eq!(
         get(doc, font, b"Encoding").as_name().unwrap(),
@@ -423,7 +424,9 @@ fn text_appearances_roundtrip_with_embedded_unicode_and_password_mask() {
     let password = form_stream(&doc, f.ids["password"]);
     assert_eq!(displayed(&doc, password), ["•••"]);
     assert!(unicode_map(&doc, password).values().all(|text| text == "•"));
-    assert!(!doc.get_dictionary(f.form).unwrap().has(b"NeedAppearances"));
+    let form = doc.get_dictionary(f.form).unwrap();
+    assert!(get(&doc, form, b"NeedAppearances").as_bool().unwrap());
+    assert!(!doc.get_dictionary(f.ids["readonly"]).unwrap().has(b"AP"));
 }
 
 fn assert_state(doc: &Document, widget: ObjectId, expected: &[u8]) {
@@ -455,7 +458,7 @@ fn button_states_choice_values_and_appearances_roundtrip() {
         FieldValue::Button(Some(b"Marked".to_vec()))
     );
     let radio = field(&fields, "radio");
-    assert_eq!(radio.value, FieldValue::Button(Some(b"Osaka".to_vec())));
+    assert_eq!(radio.value, FieldValue::Button(Some(b"1".to_vec())));
     assert_eq!(radio.radio_export_value.as_deref(), Some("大阪"));
     assert_eq!(
         field(&fields, "choices.list").value,
@@ -546,6 +549,10 @@ fn rejects_disallowed_edits_and_signed_documents() {
         FormDocument::open(&f.finish(1)),
         Err(FormError::DigitallySigned)
     ));
+    assert!(matches!(
+        FormDocument::open(&f.finish(2)),
+        Err(FormError::DigitallySigned)
+    ));
     let signature = f.doc.add_object(Dictionary::new());
     f.doc
         .get_dictionary_mut(f.ids["signature"])
@@ -558,12 +565,484 @@ fn rejects_disallowed_edits_and_signed_documents() {
 }
 
 #[test]
-fn save_rejects_dangling_references() {
+fn save_preserves_preexisting_dangling_references_and_validated_bytes() {
     let mut f = fixture();
+    let missing = (9999, 0);
+    let nearby = (f.doc.max_id + 2, 0);
     f.doc
         .get_dictionary_mut(f.ids["child"])
         .unwrap()
-        .set("Private", Object::Reference((9999, 0)));
+        .set("Private", missing);
+    f.doc
+        .get_dictionary_mut(f.ids["child"])
+        .unwrap()
+        .set("NearPrivate", nearby);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("pdf-no-app-forms-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let source = dir.join("source.pdf");
+    std::fs::write(&source, f.finish(0)).unwrap();
+    let mut forms = FormDocument::open_in(&source, &dir.join("journal")).unwrap();
+    forms
+        .set_text("\u{4f4f}\u{6240}.Caf\u{e9}", "changed")
+        .unwrap();
+    let validated = forms.save().unwrap();
+    forms.save_to_path(&source).unwrap();
+    let written = std::fs::read(&source).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(written, validated);
+    let doc = Document::load_mem(&written).unwrap();
+    assert_eq!(
+        doc.get_dictionary(f.ids["child"])
+            .unwrap()
+            .get(b"Private")
+            .unwrap()
+            .as_reference()
+            .unwrap(),
+        missing
+    );
+    assert!(!doc.objects.contains_key(&missing));
+    assert!(!doc.objects.contains_key(&nearby));
+}
+
+fn serialize(doc: &mut Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn numbers(values: &[Object]) -> Vec<f32> {
+    values
+        .iter()
+        .map(|value| value.as_float().unwrap())
+        .collect()
+}
+
+#[test]
+fn split_widget_uses_local_da_q_and_rotated_decorations() {
+    let mut f = Fixture::new();
+    let field_id = f.field(
+        "name",
+        dictionary! {
+            "T" => Object::string_literal("name"),
+            "FT" => "Tx",
+            "DA" => Object::string_literal("/Parent 10 Tf 0 g"),
+            "Q" => 0,
+        },
+        None,
+    );
+    let widget = f.add("widget", dictionary! {
+        "FT" => "Tx",
+        "Parent" => field_id,
+        "DA" => Object::string_literal("0.5 g/Widget 8 Tf"),
+        "Q" => 2,
+        "MK" => dictionary! { "R" => 90, "BG" => vec![0.9.into()], "BC" => vec![1.into(), 0.into(), 0.into()] },
+        "BS" => dictionary! { "W" => 2, "S" => "D", "D" => vec![3.into(), 2.into()] },
+        "AP" => dictionary! { "D" => Object::Null, "R" => Object::Null },
+    }, Some((120, 30)));
+    f.doc.get_dictionary_mut(f.page).unwrap().set("Rotate", 270);
+    f.doc
+        .get_dictionary_mut(field_id)
+        .unwrap()
+        .set("Kids", vec![widget.into(), widget.into()]);
     let mut forms = FormDocument::open(&f.finish(0)).unwrap();
-    assert!(matches!(forms.save(), Err(FormError::InvalidPdf(_))));
+    assert_eq!(forms.fields().len(), 1);
+    assert_eq!(forms.fields()[0].widgets.len(), 1);
+    forms
+        .set_text("name", "wide text clipped from left")
+        .unwrap();
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    let stream = form_stream(&doc, widget);
+    assert_eq!(
+        numbers(stream.dict.get(b"BBox").unwrap().as_array().unwrap()),
+        [0., 0., 30., 120.]
+    );
+    assert_eq!(
+        numbers(stream.dict.get(b"Matrix").unwrap().as_array().unwrap()),
+        [0., 1., -1., 0., 120., 0.]
+    );
+    let ap = get(&doc, doc.get_dictionary(widget).unwrap(), b"AP")
+        .as_dict()
+        .unwrap();
+    assert!(!ap.has(b"D") && !ap.has(b"R"));
+    let ops = content(stream).operations;
+    let op = |name| ops.iter().find(|op| op.operator == name).unwrap();
+    assert_eq!(op("Tf").operands[1].as_float().unwrap(), 8.0);
+    assert!(ops
+        .iter()
+        .any(|op| op.operator == "rg" && numbers(&op.operands) == [0.5; 3]));
+    assert_eq!(numbers(&op("g").operands), [0.9]);
+    assert_eq!(numbers(&op("RG").operands), [1., 0., 0.]);
+    assert_eq!(numbers(&op("w").operands), [2.]);
+    assert_eq!(numbers(op("d").operands[0].as_array().unwrap()), [3., 2.]);
+    assert!(op("Tm").operands[4].as_float().unwrap() < 0.0);
+    assert_eq!(displayed(&doc, stream), ["wide text clipped from left"]);
+    let form = doc.get_dictionary(f.form).unwrap();
+    let fonts = get(&doc, get(&doc, form, b"DR").as_dict().unwrap(), b"Font")
+        .as_dict()
+        .unwrap();
+    let font_name = op("Tf").operands[0].as_name().unwrap();
+    let ap_fonts = get(
+        &doc,
+        get(&doc, &stream.dict, b"Resources").as_dict().unwrap(),
+        b"Font",
+    )
+    .as_dict()
+    .unwrap();
+    assert_eq!(
+        ap_fonts.get(font_name).unwrap().as_reference().unwrap(),
+        fonts.get(font_name).unwrap().as_reference().unwrap()
+    );
+    for id in [widget, field_id] {
+        let da = get(&doc, doc.get_dictionary(id).unwrap(), b"DA")
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            da.split(|&byte| byte == b' ').next().unwrap()[1..],
+            *font_name
+        );
+    }
+}
+
+#[test]
+fn button_reads_as_and_respects_individual_names_and_radio_unison() {
+    let mut f = fixture();
+    let check = f.ids["check"];
+    let old = f.ids["original_appearance"];
+    f.doc.get_dictionary_mut(check).unwrap().remove(b"V");
+    f.doc.get_dictionary_mut(check).unwrap().set("AS", "Marked");
+    let check_b = f.add(
+        "check_b",
+        dictionary! {
+            "Parent" => check, "FT" => "Btn",
+            "AP" => dictionary! { "N" => dictionary! { "Other" => old } },
+        },
+        Some((34, 16)),
+    );
+    f.doc
+        .get_dictionary_mut(check)
+        .unwrap()
+        .set("Kids", vec![check_b.into()]);
+
+    let radio = f.ids["radio"];
+    let [a, b] = [f.ids["radio_a"], f.ids["radio_b"]];
+    let dict = f.doc.get_dictionary_mut(radio).unwrap();
+    dict.set("Opt", vec![Object::string_literal("same"); 2]);
+    dict.set("Ff", (1 << 15) | (1 << 25));
+    dict.remove(b"V");
+    f.doc.get_dictionary_mut(b).unwrap().set("AS", "Osaka");
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    assert_eq!(
+        field(&forms.fields(), "radio").value,
+        FieldValue::Button(Some(b"1".to_vec()))
+    );
+    assert_eq!(
+        field(&forms.fields(), "check").value,
+        FieldValue::Button(Some(b"Marked".to_vec()))
+    );
+    forms.set_radio("radio", "same").unwrap();
+    forms.set_checked("check", true).unwrap();
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    assert_eq!(
+        field(&forms.fields(), "radio").value,
+        FieldValue::Button(Some(b"0".to_vec()))
+    );
+    assert!(!field(&forms.fields(), "radio").flags.multiline);
+    assert_state(&doc, a, b"0");
+    assert_state(&doc, b, b"Osaka");
+    assert_state(&doc, check, b"Marked");
+    assert_state(&doc, check_b, b"Off");
+    let off = get(&doc, normal(&doc, check_b).as_dict().unwrap(), b"Off")
+        .as_stream()
+        .unwrap();
+    let ops = content(off).operations;
+    let cm = ops.iter().find(|op| op.operator == "cm").unwrap();
+    assert_eq!(numbers(&cm.operands), [16., 0., 0., 16., 9., 0.]);
+
+    f.doc.get_dictionary_mut(radio).unwrap().set("Ff", 1 << 15);
+    f.doc.get_dictionary_mut(check).unwrap().set("V", "Invalid");
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    forms.set_checked("check", true).unwrap();
+    forms.set_radio_by_index("radio", 1).unwrap();
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    assert_state(&doc, check, b"Marked");
+    assert_state(&doc, check_b, b"Off");
+    assert_state(&doc, a, b"Off");
+    assert_state(&doc, b, b"Osaka");
+}
+
+#[test]
+fn cyclic_fields_parents_and_pages_terminate_and_duplicates_are_skipped() {
+    let mut f = fixture();
+    let parent = f.ids["parent"];
+    let leaf = f.ids["child"];
+    f.roots.push(parent.into());
+    let cycle = f.doc.new_object_id();
+    f.doc.objects.insert(cycle, cycle.into());
+    f.roots.push(cycle.into());
+    f.doc.get_dictionary_mut(parent).unwrap().set(
+        "Kids",
+        vec![parent.into(), leaf.into(), leaf.into(), cycle.into()],
+    );
+    f.doc
+        .get_dictionary_mut(parent)
+        .unwrap()
+        .set("Parent", leaf);
+    let pages = f
+        .doc
+        .get_dictionary(f.page)
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    f.doc
+        .get_dictionary_mut(pages)
+        .unwrap()
+        .set("Kids", vec![pages.into(), f.page.into(), f.page.into()]);
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    let fields = forms.fields();
+    let children: Vec<_> = fields
+        .iter()
+        .filter(|field| field.name.ends_with(".Caf\u{e9}"))
+        .collect();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].widgets[0].page, Some(0));
+    forms.set_text(&children[0].name, "cycle-safe").unwrap();
+    let saved = forms.save().unwrap();
+    assert_eq!(FormDocument::open(&saved).unwrap().fields(), forms.fields());
+}
+
+#[test]
+fn streams_rich_value_and_line_endings_roundtrip() {
+    let mut f = fixture();
+    let multiline = f.ids["multiline"];
+    let child = f.ids["child"];
+    let mut value = Stream::new(Dictionary::new(), b"A\r\nB\nC\rD".to_vec());
+    value.compress().unwrap();
+    let value = f.doc.add_object(value);
+    f.doc.get_dictionary_mut(multiline).unwrap().set("V", value);
+    f.doc
+        .get_dictionary_mut(multiline)
+        .unwrap()
+        .remove(b"MaxLen");
+    f.doc
+        .get_dictionary_mut(child)
+        .unwrap()
+        .set("RV", Object::string_literal("obsolete rich value"));
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    assert_eq!(
+        field(&forms.fields(), "multiline").value,
+        FieldValue::Text("A\nB\nC\nD".into())
+    );
+    forms.set_text("multiline", "a\r\nb\nc\rd").unwrap();
+    forms
+        .set_text("\u{4f4f}\u{6240}.Caf\u{e9}", "a\r\nb\nc\rd")
+        .unwrap();
+    let saved = forms.save().unwrap();
+    let doc = Document::load_mem(&saved).unwrap();
+    for (id, expected) in [(multiline, "a\rb\rc\rd"), (child, "a b c d")] {
+        let dict = doc.get_dictionary(id).unwrap();
+        assert!(!dict.has(b"RV"));
+        assert_eq!(
+            decode_pdf_text_string(get(&doc, dict, b"V").as_str().unwrap()),
+            expected
+        );
+    }
+    assert_eq!(FormDocument::open(&saved).unwrap().fields(), forms.fields());
+}
+
+#[test]
+fn autosize_and_invalid_sizes_are_bounded_and_comb_alignment_uses_cells() {
+    let mut f = Fixture::new();
+    for (name, size, flags, width, height, q) in [
+        ("single", "0", 0, 80, 80, 0),
+        ("short_line", "0", 0, 80, 10, 0),
+        ("long_multi", "0", 1 << 12, 24, 12, 0),
+        ("short_multi", "0", 1 << 12, 80, 80, 0),
+        ("huge", "1e38", 0, 80, 10, 0),
+        ("non_finite", "inf", 0, 80, 10, 0),
+        ("comb_left", "0", 1 << 24, 70, 20, 0),
+        ("comb_right", "0", 1 << 24, 70, 20, 2),
+    ] {
+        f.field(name, dictionary! {
+            "T" => Object::string_literal(name),
+            "FT" => "Tx", "Ff" => flags, "Q" => q,
+            "MaxLen" => if flags == 1 << 24 { 4 } else { 500 },
+            "DA" => Object::string_literal(format!("(ignored /Fake 99 Tf) 0 g/F {size} Tf% trailing comment")),
+        }, Some((width, height)));
+    }
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    for &name in f.ids.keys() {
+        let value = if name == "long_multi" {
+            "W".repeat(200)
+        } else {
+            "W".into()
+        };
+        forms.set_text(name, &value).unwrap();
+    }
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    let operand = |name, op, index: usize| {
+        content(form_stream(&doc, f.ids[name]))
+            .operations
+            .into_iter()
+            .find(|item| item.operator == op)
+            .unwrap()
+            .operands[index]
+            .as_float()
+            .unwrap()
+    };
+    for name in ["single", "short_multi", "huge", "non_finite"] {
+        assert!((operand(name, "Tf", 1) - 12.0).abs() < 0.002);
+    }
+    assert!((4.0..12.0).contains(&operand("short_line", "Tf", 1)));
+    assert_eq!(operand("long_multi", "Tf", 1), 4.0);
+    assert_eq!(
+        operand("comb_left", "Tf", 1),
+        operand("comb_right", "Tf", 1)
+    );
+    assert!(
+        (operand("comb_right", "Tm", 4) - operand("comb_left", "Tm", 4) - 3.0 * (70.0 - 4.0) / 4.0)
+            .abs()
+            < 0.002
+    );
+}
+
+#[test]
+fn choice_indices_disambiguate_duplicate_exports_and_scroll_to_selected_row() {
+    let mut f = Fixture::new();
+    let id = f.field("list", dictionary! {
+        "FT" => "Ch", "T" => Object::string_literal("list"), "Ff" => 1 << 21,
+        "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+        "Opt" => vec![
+            Object::Array(vec![Object::string_literal("same"), Object::string_literal("first")]),
+            Object::string_literal("middle"),
+            Object::Array(vec![Object::string_literal("same"), Object::string_literal("last")]),
+        ],
+        "I" => vec![Object::Integer(2)],
+        "TI" => 0,
+    }, Some((70, 24)));
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    assert_eq!(forms.fields()[0].selected_indices, [2]);
+    assert_eq!(
+        forms.fields()[0].value,
+        FieldValue::Choice(vec!["same".into()])
+    );
+    forms.set_choice("list", &["same".into()]).unwrap();
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    let dict = doc.get_dictionary(id).unwrap();
+    assert_eq!(get(&doc, dict, b"TI").as_i64().unwrap(), 2);
+    assert_eq!(numbers(get(&doc, dict, b"I").as_array().unwrap()), [2.]);
+    assert_eq!(displayed(&doc, form_stream(&doc, id)), ["last"]);
+    assert!(forms.set_choice_by_indices("list", &[1, 1]).is_err());
+    forms.set_choice_by_indices("list", &[2, 0]).unwrap();
+    let reopened = FormDocument::open(&forms.save().unwrap()).unwrap();
+    assert_eq!(reopened.fields()[0].selected_indices, [0, 2]);
+    assert_eq!(
+        reopened.fields()[0].value,
+        FieldValue::Choice(vec!["same".into(), "same".into()])
+    );
+}
+
+#[test]
+fn xfa_is_readable_but_cannot_be_changed_or_saved() {
+    let mut f = fixture();
+    f.finish(0);
+    f.doc
+        .get_dictionary_mut(f.form)
+        .unwrap()
+        .set("XFA", vec![Object::string_literal("template")]);
+    let mut forms = FormDocument::open(&serialize(&mut f.doc)).unwrap();
+    assert!(!forms.fields().is_empty());
+    assert!(matches!(
+        forms.set_text("multiline", "change"),
+        Err(FormError::InvalidProperty(_))
+    ));
+    assert!(matches!(forms.save(), Err(FormError::InvalidProperty(_))));
+}
+
+#[test]
+fn reuses_identical_subsets_and_prunes_replaced_generated_objects_after_reopen() {
+    let mut f = fixture();
+    let child = f.ids["child"];
+    let comb = f.ids["comb"];
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    forms.set_text("\u{4f4f}\u{6240}.Caf\u{e9}", "ABC").unwrap();
+    forms.set_text("comb", "CBA").unwrap();
+    let bytes = forms.save().unwrap();
+    let doc = Document::load_mem(&bytes).unwrap();
+    let font_id = |doc: &Document, id| {
+        let stream = form_stream(doc, id);
+        let fonts = get(
+            doc,
+            get(doc, &stream.dict, b"Resources").as_dict().unwrap(),
+            b"Font",
+        )
+        .as_dict()
+        .unwrap();
+        fonts.iter().next().unwrap().1.as_reference().unwrap()
+    };
+    let original_font = font_id(&doc, child);
+    assert_eq!(original_font, font_id(&doc, comb));
+    assert_eq!(displayed(&doc, form_stream(&doc, child)), ["ABC"]);
+    assert_eq!(displayed(&doc, form_stream(&doc, comb)), ["C", "B", "A"]);
+    let old_normal = |doc: &Document, id| {
+        get(doc, doc.get_dictionary(id).unwrap(), b"AP")
+            .as_dict()
+            .unwrap()
+            .get(b"N")
+            .unwrap()
+            .as_reference()
+            .unwrap()
+    };
+    let old_child = old_normal(&doc, child);
+    let old_comb = old_normal(&doc, comb);
+    let mut forms = FormDocument::open(&bytes).unwrap();
+    forms.set_text("\u{4f4f}\u{6240}.Caf\u{e9}", "DEF").unwrap();
+    let intermediate = Document::load_mem(&forms.save().unwrap()).unwrap();
+    assert!(!intermediate.objects.contains_key(&old_child));
+    assert!(intermediate.objects.contains_key(&original_font));
+    forms.set_text("comb", "FED").unwrap();
+    let doc = Document::load_mem(&forms.save().unwrap()).unwrap();
+    assert!(!doc.objects.contains_key(&old_comb));
+    assert!(!doc.objects.contains_key(&original_font));
+    assert_eq!(font_id(&doc, child), font_id(&doc, comb));
+}
+
+#[test]
+fn ignores_type_specific_flags_on_other_field_types_and_bounds_tree_depth() {
+    let mut f = Fixture::new();
+    let id = f.field(
+        "check",
+        dictionary! {
+            "T" => Object::string_literal("check"), "FT" => "Btn",
+            // Choice and text flags have no meaning for a button.
+            "Ff" => (1 << 12) | (1 << 13) | (1 << 18) | (1 << 21) | (1 << 24),
+            "MaxLen" => 8,
+        },
+        Some((20, 20)),
+    );
+    let mut forms = FormDocument::open(&f.finish(0)).unwrap();
+    let flags = forms.fields()[0].flags;
+    assert!(
+        !flags.multiline && !flags.password && !flags.edit && !flags.multi_select && !flags.comb
+    );
+    assert_eq!(flags.max_len, None);
+    forms.set_checked("check", true).unwrap();
+
+    let mut parent = id;
+    for _ in 0..70 {
+        let child = f.doc.add_object(
+            dictionary! { "T" => Object::string_literal("nested"), "Parent" => parent },
+        );
+        f.doc
+            .get_dictionary_mut(parent)
+            .unwrap()
+            .set("Kids", vec![child.into()]);
+        parent = child;
+    }
+    assert!(matches!(
+        FormDocument::open(&f.finish(0)),
+        Err(FormError::InvalidPdf(_))
+    ));
 }

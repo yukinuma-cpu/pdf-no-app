@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use annotations::encoding::{decode_pdf_text_string, parse_default_appearance, ParsedDa};
+use annotations::{collect_pages, safe_deref};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::{invalid, FormError};
@@ -63,6 +64,8 @@ pub struct FormField {
     /// Selected export value for radio groups with distinct /Opt entries.
     pub radio_export_value: Option<String>,
     pub options: Vec<ChoiceOption>,
+    /// Selected zero-based /Opt rows for a choice field, in PDF order.
+    pub selected_indices: Vec<usize>,
     pub flags: FieldFlags,
     pub widgets: Vec<FormWidget>,
 }
@@ -72,6 +75,7 @@ pub(crate) struct Widget {
     pub geometry: FormWidget,
     pub states: Vec<Vec<u8>>,
     active_state: Option<Vec<u8>>,
+    pub style: Style,
 }
 
 impl Widget {
@@ -102,6 +106,7 @@ pub(crate) struct Field {
     pub widgets: Vec<Widget>,
     pub style: Style,
     pub top_index: usize,
+    pub radio_has_options: bool,
 }
 
 pub(crate) fn get<'a>(
@@ -112,44 +117,32 @@ pub(crate) fn get<'a>(
     resolve(document, dict.get(key).ok()?)
 }
 
-fn resolve<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
-    document.dereference(object).ok().map(|(_, value)| value)
+pub(crate) fn resolve<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
+    safe_deref(document, object).map(|(_, value)| value)
 }
 
 pub(crate) fn acro_form(document: &Document) -> Result<Option<&Dictionary>, FormError> {
-    let catalog = document.catalog().map_err(invalid)?;
-    match catalog.get(b"AcroForm") {
-        Ok(value) => match document.dereference(value).map_err(invalid)?.1 {
-            Object::Null => Ok(None),
-            value => value.as_dict().map(Some).map_err(invalid),
-        },
-        Err(_) => Ok(None),
-    }
-}
-
-pub(crate) fn clear_need_appearances(document: &mut Document) {
-    let reference = document
-        .catalog()
-        .ok()
-        .and_then(|catalog| catalog.get(b"AcroForm").ok())
-        .and_then(|value| document.dereference(value).ok())
-        .and_then(|(id, _)| id);
-    let form = if let Some(id) = reference {
-        document.get_dictionary_mut(id).ok()
-    } else {
-        document
-            .catalog_mut()
-            .ok()
-            .and_then(|catalog| catalog.get_mut(b"AcroForm").ok())
-            .and_then(|form| form.as_dict_mut().ok())
-    };
-    if let Some(form) = form {
-        form.remove(b"NeedAppearances");
+    let catalog = resolve(document, document.trailer.get(b"Root").map_err(invalid)?)
+        .and_then(|value| value.as_dict().ok())
+        .ok_or_else(|| invalid("invalid catalog"))?;
+    match get(document, catalog, b"AcroForm") {
+        None | Some(Object::Null) => Ok(None),
+        Some(value) => value.as_dict().map(Some).map_err(invalid),
     }
 }
 
 fn text(value: &Object) -> Option<String> {
-    value.as_str().ok().map(decode_pdf_text_string)
+    match value {
+        Object::Stream(stream) => stream
+            .decompressed_content_with_limit(16 * 1024 * 1024)
+            .ok()
+            .map(|bytes| decode_pdf_text_string(&bytes)),
+        _ => value.as_str().ok().map(decode_pdf_text_string),
+    }
+}
+
+pub(crate) fn normalize_lines(value: &str) -> String {
+    value.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 pub fn state_name(name: &[u8]) -> String {
@@ -159,7 +152,7 @@ pub fn state_name(name: &[u8]) -> String {
     }
 }
 
-fn number(value: &Object) -> Option<f32> {
+pub(crate) fn number(value: &Object) -> Option<f32> {
     let number = match value {
         Object::Integer(number) => *number as f32,
         Object::Real(number) => *number as f32,
@@ -174,11 +167,12 @@ fn widget(
     dict: &Dictionary,
     pages: &HashMap<ObjectId, u32>,
     annotations: &HashMap<ObjectId, u32>,
+    inherited: Inherited<'_>,
 ) -> Widget {
     let page = annotations
         .get(&id)
         .or_else(|| {
-            let (id, _) = document.dereference(dict.get(b"P").ok()?).ok()?;
+            let (id, _) = safe_deref(document, dict.get(b"P").ok()?)?;
             pages.get(&id?)
         })
         .copied();
@@ -206,7 +200,7 @@ fn widget(
         .map(<[u8]>::to_vec);
     if let Some(state) = active_state
         .as_ref()
-        .filter(|state| state.as_slice() != b"Off")
+        .filter(|state| states.is_empty() && state.as_slice() != b"Off")
     {
         if !states.contains(state) {
             states.push(state.clone());
@@ -217,6 +211,7 @@ fn widget(
         geometry: FormWidget { page, rect },
         states,
         active_state,
+        style: inherited.at(document, dict).style(),
     }
 }
 
@@ -238,7 +233,92 @@ struct Inherited<'a> {
     max_len: Option<&'a Object>,
 }
 
+// Split PDF names, delimiters, and comments before interpreting DA operators.
+fn default_appearance(da: &str) -> ParsedDa {
+    let mut tokens = Vec::new();
+    let mut rest = da;
+    let separates = |c: char| "\0\t\n\x0c\r ()<>[]{}/%".contains(c);
+    while let Some(ch) = rest.chars().next() {
+        match ch {
+            '%' => rest = rest.trim_start_matches(|c| !matches!(c, '\r' | '\n')),
+            '/' => {
+                let end = rest[1..].find(separates).map_or(rest.len(), |end| end + 1);
+                tokens.push(&rest[..end]);
+                rest = &rest[end..];
+            }
+            '(' => {
+                let mut depth = 1;
+                let mut escaped = false;
+                let mut end = rest.len();
+                for (index, byte) in rest.bytes().enumerate().skip(1) {
+                    if escaped {
+                        escaped = false;
+                    } else {
+                        match byte {
+                            b'\\' => escaped = true,
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = index + 1;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                tokens.push("()");
+                rest = &rest[end..];
+            }
+            '<' if !rest.starts_with("<<") => {
+                tokens.push("<>");
+                rest = &rest[rest.find('>').map_or(rest.len(), |end| end + 1)..];
+            }
+            '<' if rest.starts_with("<<") => {
+                tokens.push("<<");
+                rest = &rest[2..];
+            }
+            c if separates(c) => {
+                if "()<>[]{}".contains(c) {
+                    tokens.push(&rest[..1]);
+                }
+                rest = &rest[1..];
+            }
+            _ => {
+                let end = rest.find(separates).unwrap_or(rest.len());
+                tokens.push(&rest[..end]);
+                rest = &rest[end..];
+            }
+        }
+    }
+    let mut parsed = parse_default_appearance(&tokens.join(" "));
+    if let Some(size) = tokens
+        .windows(3)
+        .rev()
+        .find(|group| group[0].starts_with('/') && group[2] == "Tf")
+        .and_then(|group| group[1].parse::<f32>().ok())
+    {
+        parsed.font_size = match size {
+            0.0 => None,
+            size if (0.001..=1000.0).contains(&size) => Some(size),
+            _ => Some(12.0),
+        };
+    }
+    parsed
+}
+
 impl<'a> Inherited<'a> {
+    fn style(self) -> Style {
+        Style {
+            da: default_appearance(&self.da.and_then(text).unwrap_or_default()),
+            alignment: self
+                .alignment
+                .and_then(|value| value.as_i64().ok())
+                .unwrap_or(0),
+        }
+    }
+
     fn at(self, document: &'a Document, dict: &'a Dictionary) -> Self {
         Self {
             field_type: get(document, dict, b"FT").or(self.field_type),
@@ -279,7 +359,9 @@ fn list_options(document: &Document, options: Option<&Object>) -> Vec<ChoiceOpti
 
 fn read_value(document: &Document, kind: FieldKind, value: Option<&Object>) -> FieldValue {
     match kind {
-        FieldKind::Text => FieldValue::Text(value.and_then(text).unwrap_or_default()),
+        FieldKind::Text => {
+            FieldValue::Text(normalize_lines(&value.and_then(text).unwrap_or_default()))
+        }
         FieldKind::Checkbox | FieldKind::Radio => FieldValue::Button(
             value
                 .and_then(|value| value.as_name().ok())
@@ -310,45 +392,77 @@ fn field_kind(inherited: Inherited<'_>, flags: i64) -> FieldKind {
     }
 }
 
-fn field_flags(inherited: Inherited<'_>, flags: i64) -> FieldFlags {
+fn field_flags(inherited: Inherited<'_>, flags: i64, kind: FieldKind) -> FieldFlags {
     let has = |position: u32| flags & (1_i64 << position) != 0;
     FieldFlags {
         read_only: has(0),
         required: has(1),
-        multiline: has(12),
-        password: has(13),
-        file_select: has(20),
-        multi_select: has(21),
-        comb: has(24),
-        rich_text: has(25),
-        radios_in_unison: has(25),
-        edit: has(18),
-        max_len: inherited
-            .max_len
+        multiline: kind == FieldKind::Text && has(12),
+        password: kind == FieldKind::Text && has(13),
+        file_select: kind == FieldKind::Text && has(20),
+        multi_select: kind == FieldKind::List && has(21),
+        comb: kind == FieldKind::Text && has(24),
+        rich_text: kind == FieldKind::Text && has(25),
+        radios_in_unison: kind == FieldKind::Radio && has(25),
+        edit: kind == FieldKind::Combo && has(18),
+        max_len: (kind == FieldKind::Text)
+            .then_some(inherited.max_len)
+            .flatten()
             .and_then(|value| u32::try_from(value.as_i64().ok()?).ok()),
     }
 }
 
+const MAX_DEPTH: usize = 64;
+
 fn field_node<'a>(
     document: &'a Document,
     reference: &'a Object,
-) -> Result<(ObjectId, &'a Dictionary), FormError> {
-    let (id, value) = document.dereference(reference).map_err(invalid)?;
-    Ok((
-        id.ok_or_else(|| invalid("direct AcroForm field"))?,
-        value.as_dict().map_err(invalid)?,
-    ))
+) -> Option<(ObjectId, &'a Dictionary)> {
+    let (id, value) = safe_deref(document, reference)?;
+    Some((id?, value.as_dict().ok()?))
+}
+
+fn parents<'a>(
+    document: &'a Document,
+    id: ObjectId,
+    mut dict: &'a Dictionary,
+) -> Vec<&'a Dictionary> {
+    let mut ancestors = Vec::new();
+    let mut visited = HashSet::from([id]);
+    for _ in 0..MAX_DEPTH {
+        let Some((id, parent)) = dict
+            .get(b"Parent")
+            .ok()
+            .and_then(|value| field_node(document, value))
+        else {
+            break;
+        };
+        if !visited.insert(id) {
+            return Vec::new();
+        }
+        ancestors.push(parent);
+        dict = parent;
+    }
+    ancestors
+}
+
+fn append_name(document: &Document, name: &mut String, dict: &Dictionary) {
+    if let Some(part) = get(document, dict, b"T").and_then(text) {
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(&part);
+    }
 }
 
 pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> {
     let Some(form) = acro_form(document)? else {
         return Ok(Vec::new());
     };
-    let pages: HashMap<_, _> = document
-        .get_pages()
+    let pages: HashMap<_, _> = collect_pages(document)
         .into_iter()
         .enumerate()
-        .map(|(index, (_, id))| (id, index as u32))
+        .map(|(index, id)| (id, index as u32))
         .collect();
     let annotations: HashMap<_, _> = pages
         .iter()
@@ -360,7 +474,7 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
                 .and_then(|value| value.as_array().ok())
                 .into_iter()
                 .flatten()
-                .filter_map(move |value| Some((document.dereference(value).ok()?.0?, index)))
+                .filter_map(move |value| Some((safe_deref(document, value)?.0?, index)))
         })
         .collect();
     let fallback = Inherited {
@@ -368,28 +482,34 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
         alignment: get(document, form, b"Q"),
         ..Inherited::default()
     };
-    let roots = get(document, form, b"Fields")
-        .ok_or_else(|| invalid("missing AcroForm /Fields"))?
-        .as_array()
-        .map_err(invalid)?;
+    let Some(roots) = get(document, form, b"Fields").filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let roots = roots.as_array().map_err(invalid)?;
     let mut pending: Vec<_> = roots
         .iter()
         .rev()
-        .map(|value| (value, String::new(), fallback))
+        .map(|value| (value, String::new(), fallback, 0))
         .collect();
     let mut seen = HashSet::new();
     let mut fields = Vec::new();
-    while let Some((reference, mut name, inherited)) = pending.pop() {
-        let (id, dict) = field_node(document, reference)?;
+    while let Some((reference, mut name, mut inherited, depth)) = pending.pop() {
+        let Some((id, dict)) = field_node(document, reference) else {
+            continue;
+        };
         if !seen.insert(id) {
-            return Err(invalid("repeated or cyclic AcroForm field"));
+            continue;
         }
-        if let Some(part) = get(document, dict, b"T").and_then(text) {
-            if !name.is_empty() {
-                name.push('.');
+        if depth >= MAX_DEPTH {
+            return Err(invalid("AcroForm field tree exceeds depth limit"));
+        }
+        if depth == 0 {
+            for ancestor in parents(document, id, dict).into_iter().rev() {
+                append_name(document, &mut name, ancestor);
+                inherited = inherited.at(document, ancestor);
             }
-            name.push_str(&part);
         }
+        append_name(document, &mut name, dict);
         let inherited = inherited.at(document, dict);
         let bits = inherited
             .flags
@@ -401,21 +521,25 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
         }
         let mut widgets = Vec::new();
         if is_widget(document, dict) {
-            widgets.push(widget(document, id, dict, &pages, &annotations));
+            widgets.push(widget(document, id, dict, &pages, &annotations, inherited));
         }
         let mut children = Vec::new();
-        if let Some(kids) = get(document, dict, b"Kids") {
+        if let Some(kids) = get(document, dict, b"Kids").filter(|value| !value.is_null()) {
             for kid in kids.as_array().map_err(invalid)? {
-                let (kid_id, child) = field_node(document, kid)?;
-                if is_widget(document, child)
-                    && !child.has(b"T")
-                    && !child.has(b"FT")
-                    && !child.has(b"Kids")
-                {
-                    if !seen.insert(kid_id) {
-                        return Err(invalid("repeated or cyclic AcroForm widget"));
+                let Some((kid_id, child)) = field_node(document, kid) else {
+                    continue;
+                };
+                if !child.has(b"T") {
+                    if seen.insert(kid_id) {
+                        widgets.push(widget(
+                            document,
+                            kid_id,
+                            child,
+                            &pages,
+                            &annotations,
+                            inherited,
+                        ));
                     }
-                    widgets.push(widget(document, kid_id, child, &pages, &annotations));
                 } else {
                     children.push(kid);
                 }
@@ -426,14 +550,15 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
                 children
                     .into_iter()
                     .rev()
-                    .map(|kid| (kid, name.clone(), inherited)),
+                    .map(|kid| (kid, name.clone(), inherited, depth + 1)),
             );
             if widgets.is_empty() {
                 continue;
             }
         }
         let mut options = list_options(document, inherited.options);
-        if kind == FieldKind::Radio && options.is_empty() {
+        let radio_has_options = kind == FieldKind::Radio && !options.is_empty();
+        if kind == FieldKind::Radio && !radio_has_options {
             options = widgets
                 .iter()
                 .enumerate()
@@ -446,21 +571,74 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
                 })
                 .collect();
         }
-        let value = read_value(document, kind, inherited.value);
+        let mut selected_rows = Vec::new();
+        if matches!(kind, FieldKind::Combo | FieldKind::List) {
+            if let Some(rows) = get(document, dict, b"I").and_then(|value| value.as_array().ok()) {
+                selected_rows.extend(rows.iter().filter_map(|value| {
+                    let row = usize::try_from(resolve(document, value)?.as_i64().ok()?).ok()?;
+                    (row < options.len()).then_some(row)
+                }));
+                selected_rows.sort_unstable();
+                selected_rows.dedup();
+            }
+        }
+        let mut value = read_value(document, kind, inherited.value);
+        if selected_rows.is_empty() {
+            if let FieldValue::Choice(values) = &value {
+                for value in values {
+                    if let Some(row) = options.iter().enumerate().position(|(row, option)| {
+                        option.export_value == *value && !selected_rows.contains(&row)
+                    }) {
+                        selected_rows.push(row);
+                    }
+                }
+                selected_rows.sort_unstable();
+            }
+        } else {
+            value = FieldValue::Choice(
+                selected_rows
+                    .iter()
+                    .map(|&row| options[row].export_value.clone())
+                    .collect(),
+            );
+        }
+        if matches!(kind, FieldKind::Checkbox | FieldKind::Radio)
+            && inherited.value.is_none_or(Object::is_null)
+        {
+            value = FieldValue::Button(widgets.iter().enumerate().find_map(|(index, widget)| {
+                let active = widget.active_state.as_ref()?;
+                widget.states.contains(active).then(|| {
+                    if radio_has_options {
+                        index.to_string().into_bytes()
+                    } else {
+                        active.clone()
+                    }
+                })
+            }));
+        }
         let radio_export_value =
             if let (FieldKind::Radio, FieldValue::Button(Some(state))) = (kind, &value) {
-                widgets
-                    .iter()
-                    .position(|widget| widget.active_state.as_ref() == Some(state))
-                    .or_else(|| {
-                        widgets
-                            .iter()
-                            .enumerate()
-                            .position(|(index, widget)| widget.radio_state(index) == *state)
-                    })
-                    .and_then(|index| options.get(index))
-                    .map(|option| option.export_value.clone())
-                    .or_else(|| Some(state_name(state)))
+                let export = if radio_has_options {
+                    std::str::from_utf8(state)
+                        .ok()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .and_then(|index| options.get(index))
+                        .or_else(|| {
+                            widgets
+                                .iter()
+                                .position(|widget| widget.active_state.as_ref() == Some(state))
+                                .or_else(|| {
+                                    widgets
+                                        .iter()
+                                        .position(|widget| widget.states.contains(state))
+                                })
+                                .and_then(|index| options.get(index))
+                        })
+                        .map(|option| option.export_value.clone())
+                } else {
+                    None
+                };
+                export.or_else(|| Some(state_name(state)))
             } else {
                 None
             };
@@ -472,20 +650,16 @@ pub(crate) fn read_fields(document: &Document) -> Result<Vec<Field>, FormError> 
                 value,
                 radio_export_value,
                 options,
-                flags: field_flags(inherited, bits),
+                selected_indices: selected_rows,
+                flags: field_flags(inherited, bits, kind),
                 widgets: widgets
                     .iter()
                     .map(|widget| widget.geometry.clone())
                     .collect(),
             },
             widgets,
-            style: Style {
-                da: parse_default_appearance(&inherited.da.and_then(text).unwrap_or_default()),
-                alignment: inherited
-                    .alignment
-                    .and_then(|value| value.as_i64().ok())
-                    .unwrap_or(0),
-            },
+            style: inherited.style(),
+            radio_has_options,
             top_index: get(document, dict, b"TI")
                 .and_then(|value| usize::try_from(value.as_i64().ok()?).ok())
                 .unwrap_or(0),
