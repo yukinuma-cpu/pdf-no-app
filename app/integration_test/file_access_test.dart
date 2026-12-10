@@ -19,17 +19,31 @@ void main() {
     final source = File('${directory.path}/working.pdf');
     final snapshot = File('${directory.path}/snapshot.pdf');
     final key = original.uri.toString();
+    final keys = [key];
+    if (Platform.isIOS) {
+      if (original.path.startsWith('/private/var/')) {
+        keys.add(
+          Uri.file(original.path.substring('/private'.length)).toString(),
+        );
+      } else if (original.path.startsWith('/var/')) {
+        keys.add(Uri.file('/private${original.path}').toString());
+      }
+    }
 
     await original.writeAsBytes([1, 2, 3, 4]);
     await source.writeAsBytes([9, 8]);
     await original.copy(snapshot.path);
     expect(await access.isAccessible(key), isTrue);
 
-    final opened = await access.openForRead(key);
-    try {
-      expect(await File(opened.path).readAsBytes(), [1, 2, 3, 4]);
-    } finally {
-      await access.close(opened.handleId);
+    final closedHandles = <String>{};
+    for (final candidate in keys) {
+      final opened = await access.openForRead(candidate);
+      try {
+        expect(await File(opened.path).readAsBytes(), [1, 2, 3, 4]);
+      } finally {
+        await access.close(opened.handleId);
+        closedHandles.add(opened.handleId);
+      }
     }
 
     // A same-length update still differs from the edit's snapshot.
@@ -54,7 +68,7 @@ void main() {
     );
     final reopened = await access.openForRead(key);
     try {
-      expect(reopened.handleId, isNot(opened.handleId));
+      expect(closedHandles, isNot(contains(reopened.handleId)));
       expect(await File(reopened.path).readAsBytes(), [9, 8]);
       expect(await original.readAsBytes(), [9, 8]);
       expect(await source.readAsBytes(), [9, 8]);
@@ -65,12 +79,14 @@ void main() {
     await access.forget(key);
     expect(await access.persistedDocumentKeys(), isNot(contains(key)));
     await original.delete();
-    expect(await access.isAccessible(key), isFalse);
-    await expectLater(
-      access.openForRead(key),
-      throwsA(
-        isA<PlatformException>().having((e) => e.code, 'code', 'not_found'),
-      ),
-    );
+    for (final candidate in keys) {
+      expect(await access.isAccessible(candidate), isFalse);
+      await expectLater(
+        access.openForRead(candidate),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'not_found'),
+        ),
+      );
+    }
   }, skip: !Platform.isAndroid && !Platform.isIOS);
 }
