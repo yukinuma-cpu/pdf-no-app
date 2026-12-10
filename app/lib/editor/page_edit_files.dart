@@ -1,17 +1,66 @@
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
 
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
 import 'page_history.dart';
+
+typedef SavedPdfValidator = Future<bool> Function(String path, int pageCount);
+
+class SavedPdfValidationException implements Exception {
+  const SavedPdfValidationException();
+}
+
+Future<bool> validateSavedPdf(String path, int pageCount) async {
+  final document = await PdfDocument.openFile(
+    path,
+    useProgressiveLoading: false,
+  );
+  try {
+    return document.pages.length == pageCount;
+  } finally {
+    await document.dispose();
+  }
+}
+
+Future<void> requireValidSavedPdf(
+  String path,
+  int pageCount,
+  SavedPdfValidator validate,
+) async {
+  final bool valid;
+  try {
+    valid = await validate(path, pageCount);
+  } catch (_) {
+    throw const SavedPdfValidationException();
+  }
+  if (!valid) {
+    throw const SavedPdfValidationException();
+  }
+}
+
+Future<void> writeBackVerifiedPdf(
+  FileAccessApi access,
+  String documentKey,
+  String path, {
+  required String expectedOriginal,
+  required int pageCount,
+  required SavedPdfValidator validate,
+}) async {
+  await requireValidSavedPdf(path, pageCount, validate);
+  await access.writeBack(documentKey, path, expectedOriginal: expectedOriginal);
+}
 
 String pdfName(String name) {
   final sanitized = name.trim().replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
   final base = sanitized
       .replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '')
       .trim();
-  if (base.isEmpty) return '文書.pdf';
+  if (base.isEmpty) {
+    return '文書.pdf';
+  }
   return '$base.pdf';
 }
 
