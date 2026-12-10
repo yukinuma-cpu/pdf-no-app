@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kPrimaryButton, kTouchSlop;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
@@ -14,7 +15,29 @@ abstract interface class AnnotationStore {
   Future<List<AnnotationDto>> listPage(int page);
   Future<String> add(AnnotationDto annotation);
   Future<void> delete(int page, String id);
+  Future<bool> undo();
+  Future<bool> redo();
+  Future<bool> canUndo();
+  Future<bool> canRedo();
 }
+
+class _UndoIntent extends Intent {
+  const _UndoIntent();
+}
+
+class _RedoIntent extends Intent {
+  const _RedoIntent();
+}
+
+const _shortcuts = <ShortcutActivator, Intent>{
+  SingleActivator(LogicalKeyboardKey.keyZ, control: true): _UndoIntent(),
+  SingleActivator(LogicalKeyboardKey.keyZ, meta: true): _UndoIntent(),
+  SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+      _RedoIntent(),
+  SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true):
+      _RedoIntent(),
+  SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
+};
 
 enum _Tool { note, ink, freeText, highlight }
 
@@ -70,12 +93,19 @@ class _AnnotationsPageState<T extends Object>
   late int _page = widget.initialPage.clamp(0, widget.pages.length - 1);
   _Tool? _tool;
   _AnnotationColor _color = _AnnotationColor.black;
+  // 編集・undo・redo のいずれかが 1 回でも発生したら未保存とみなし、保存成功時にクリアする
+  // （undo で最後の保存状態に戻ったかの厳密比較は行わない方針）。
   bool _dirty = false;
   bool _busy = false;
+  bool _canUndo = false;
+  bool _canRedo = false;
   bool _confirmingDiscard = false;
   Map<String, AnnotationDto> _notes = {};
   int _noteRequest = 0;
   final _added = <String, AnnotationDto>{};
+  bool _syncedFromStore = false;
+  int _historyRequest = 0;
+  int _pageSyncRequest = 0;
   final _draft = ValueNotifier(const _AnnotationDraft());
   final _drawing = ValueNotifier(false);
   PointDto? _dragStart;
@@ -103,6 +133,7 @@ class _AnnotationsPageState<T extends Object>
   void initState() {
     super.initState();
     _loadPageText();
+    _loadInitialHistory();
     _loadNotes();
   }
 
@@ -173,6 +204,98 @@ class _AnnotationsPageState<T extends Object>
     }
   }
 
+  Future<void> _loadInitialHistory() async {
+    try {
+      await _syncHistory();
+    } catch (_) {
+      // Keep undo/redo disabled if the initial query fails.
+    }
+  }
+
+  Future<void> _syncHistory() async {
+    final request = ++_historyRequest;
+    final canUndo = await widget.store.canUndo();
+    final canRedo = await widget.store.canRedo();
+    if (mounted && request == _historyRequest) {
+      setState(() {
+        _canUndo = canUndo;
+        _canRedo = canRedo;
+      });
+    }
+  }
+
+  Future<void> _loadPageOverlay(int page) async {
+    final request = ++_pageSyncRequest;
+    try {
+      final annotations = await widget.store.listPage(page);
+      if (mounted && request == _pageSyncRequest && _page == page) {
+        setState(() {
+          _added.clear();
+          for (final annotation in annotations) {
+            if (annotation.subtype != AnnotationSubtype.text) {
+              _added[annotation.id] = annotation;
+            }
+          }
+        });
+      }
+    } catch (_) {
+      // Keep the existing overlay if reloading fails.
+    }
+  }
+
+  Future<void> _undo() => _applyHistory(widget.store.undo);
+
+  Future<void> _redo() => _applyHistory(widget.store.redo);
+
+  Future<void> _applyHistory(Future<bool> Function() step) => _run(() async {
+    final changed = await step();
+    final request = ++_historyRequest;
+    final canUndo = await widget.store.canUndo();
+    final canRedo = await widget.store.canRedo();
+    if (!mounted) {
+      return;
+    }
+    if (!changed) {
+      if (request == _historyRequest) {
+        setState(() {
+          _canUndo = canUndo;
+          _canRedo = canRedo;
+        });
+      }
+      return;
+    }
+    setState(() {
+      _dirty = true;
+      if (request == _historyRequest) {
+        _canUndo = canUndo;
+        _canRedo = canRedo;
+      }
+    });
+    final page = _page;
+    final syncRequest = ++_pageSyncRequest;
+    final pageAnnotations = await widget.store.listPage(page);
+    final refresh = widget.refreshPreview;
+    if (refresh != null) {
+      await refresh();
+    }
+    if (!mounted || syncRequest != _pageSyncRequest) {
+      return;
+    }
+    setState(() {
+      _added.clear();
+      if (refresh == null) {
+        _syncedFromStore = true;
+        for (final annotation in pageAnnotations) {
+          if (annotation.subtype != AnnotationSubtype.text) {
+            _added[annotation.id] = annotation;
+          }
+        }
+      }
+    });
+    // 付箋は PDFium のプレビューから除いて Flutter で描く（C15）ので、取り消し後も読み直す。
+    await _loadNotes();
+  });
+
   Future<void> _loadNotes() async {
     final request = ++_noteRequest;
     try {
@@ -203,8 +326,12 @@ class _AnnotationsPageState<T extends Object>
       _characters = null;
       _textLoadFailed = false;
       _textRequest++;
+      _pageSyncRequest++;
     });
     _loadPageText();
+    if (widget.refreshPreview == null && _syncedFromStore) {
+      _loadPageOverlay(page);
+    }
     _loadNotes();
   }
 
@@ -219,19 +346,22 @@ class _AnnotationsPageState<T extends Object>
 
   Future<void> _add(AnnotationDto annotation) async {
     final id = await widget.store.add(annotation);
-    if (mounted) {
-      setState(() {
-        if (annotation.subtype == AnnotationSubtype.text) {
-          _notes[id] = annotation;
-        } else {
-          _added[id] = annotation;
-        }
-        _dirty = true;
-      });
-      if (annotation.subtype == AnnotationSubtype.text) {
-        await _loadNotes();
-      }
+    if (!mounted) {
+      return;
     }
+    setState(() {
+      _pageSyncRequest++;
+      if (annotation.subtype == AnnotationSubtype.text) {
+        _notes[id] = annotation;
+      } else {
+        _added[id] = annotation;
+      }
+      _dirty = true;
+    });
+    if (annotation.subtype == AnnotationSubtype.text) {
+      await _loadNotes();
+    }
+    await _syncHistory();
   }
 
   Future<void> _addNote(PointDto point) => _run(() async {
@@ -513,10 +643,12 @@ class _AnnotationsPageState<T extends Object>
     }
     final wasOverlay = _added.containsKey(id) || _notes.containsKey(id);
     setState(() {
+      _pageSyncRequest++;
       _dirty = true;
       _added.remove(id);
       _notes.remove(id);
     });
+    await _syncHistory();
     await _loadNotes();
     final refresh = widget.refreshPreview;
     if (!wasOverlay && refresh != null) {
@@ -536,6 +668,9 @@ class _AnnotationsPageState<T extends Object>
     }
     final result = await widget.save(name);
     if (mounted) {
+      setState(() {
+        _dirty = false;
+      });
       Navigator.pop(context, result);
     }
   });
@@ -868,107 +1003,151 @@ class _AnnotationsPageState<T extends Object>
           _discard();
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.title),
-          actions: [
-            if (widget.canOverwrite)
-              IconButton(
-                tooltip: '上書き保存',
-                onPressed: idle && _dirty ? () => _save(asCopy: false) : null,
-                icon: const Icon(Icons.save_outlined),
-              ),
-            IconButton(
-              tooltip: '別名で保存',
-              onPressed: idle && _dirty ? () => _save(asCopy: true) : null,
-              icon: const Icon(Icons.save_as_outlined),
+      child: Shortcuts(
+        shortcuts: _shortcuts,
+        child: Actions(
+          actions: <Type, Action<Intent>>{
+            _UndoIntent: CallbackAction<_UndoIntent>(
+              onInvoke: (_) {
+                if (idle && _canUndo) {
+                  _undo();
+                }
+                return null;
+              },
             ),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              if (_busy) const LinearProgressIndicator(),
-              Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: '前のページ',
-                    onPressed: idle && _page > 0
-                        ? () => _move(_page - 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Text('${_page + 1} / ${widget.pages.length}'),
-                  IconButton(
-                    tooltip: '次のページ',
-                    onPressed: idle && _page + 1 < widget.pages.length
-                        ? () => _move(_page + 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                  IconButton(
-                    tooltip: 'ページ全体を表示',
-                    onPressed: idle ? _resetView : null,
-                    icon: const Icon(Icons.fit_screen),
-                  ),
-                  IconButton(
-                    tooltip: '注釈一覧',
-                    onPressed: idle ? _showAnnotations : null,
-                    icon: const Icon(Icons.list),
-                  ),
-                  IconButton(
-                    tooltip: '付箋を追加',
-                    isSelected: _tool == _Tool.note,
-                    onPressed: idle ? () => _selectTool(_Tool.note) : null,
-                    icon: const Icon(Icons.sticky_note_2_outlined),
-                    selectedIcon: const Icon(Icons.sticky_note_2),
-                  ),
-                  IconButton(
-                    tooltip: '手書き',
-                    isSelected: _tool == _Tool.ink,
-                    onPressed: idle ? () => _selectTool(_Tool.ink) : null,
-                    icon: const Icon(Icons.draw_outlined),
-                    selectedIcon: const Icon(Icons.draw),
-                  ),
-                  IconButton(
-                    tooltip: 'テキスト',
-                    isSelected: _tool == _Tool.freeText,
-                    onPressed: idle ? () => _selectTool(_Tool.freeText) : null,
-                    icon: const Icon(Icons.text_fields),
-                  ),
-                  IconButton(
-                    tooltip: 'ハイライト',
-                    isSelected: _tool == _Tool.highlight,
-                    onPressed: idle && (_characters?.isNotEmpty ?? false)
-                        ? () => _selectTool(_Tool.highlight)
-                        : null,
-                    icon: const Icon(Icons.highlight),
-                  ),
-                  if (_tool == _Tool.ink)
-                    DropdownButton<_AnnotationColor>(
-                      value: _color,
-                      items: [
-                        for (final color in _AnnotationColor.values)
-                          DropdownMenuItem(
-                            value: color,
-                            child: Text(color.label),
-                          ),
-                      ],
-                      onChanged: idle
-                          ? (value) => setState(() {
-                              _color = value ?? _color;
-                            })
+            _RedoIntent: CallbackAction<_RedoIntent>(
+              onInvoke: (_) {
+                if (idle && _canRedo) {
+                  _redo();
+                }
+                return null;
+              },
+            ),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Scaffold(
+              appBar: AppBar(
+                title: Text(widget.title),
+                actions: [
+                  if (widget.canOverwrite)
+                    IconButton(
+                      tooltip: '上書き保存',
+                      onPressed: idle && _dirty
+                          ? () => _save(asCopy: false)
                           : null,
+                      icon: const Icon(Icons.save_outlined),
                     ),
+                  IconButton(
+                    tooltip: '別名で保存',
+                    onPressed: idle && _dirty
+                        ? () => _save(asCopy: true)
+                        : null,
+                    icon: const Icon(Icons.save_as_outlined),
+                  ),
                 ],
               ),
-              if (_characters?.isEmpty ?? false)
-                const Text('このページには選択できる文字がありません'),
-              if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
-              Expanded(child: canvas),
-            ],
+              body: SafeArea(
+                child: Column(
+                  children: [
+                    if (_busy) const LinearProgressIndicator(),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: '前のページ',
+                          onPressed: idle && _page > 0
+                              ? () => _move(_page - 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        Text('${_page + 1} / ${widget.pages.length}'),
+                        IconButton(
+                          tooltip: '次のページ',
+                          onPressed: idle && _page + 1 < widget.pages.length
+                              ? () => _move(_page + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                        IconButton(
+                          tooltip: 'ページ全体を表示',
+                          onPressed: idle ? _resetView : null,
+                          icon: const Icon(Icons.fit_screen),
+                        ),
+                        IconButton(
+                          tooltip: '元に戻す',
+                          onPressed: idle && _canUndo ? _undo : null,
+                          icon: const Icon(Icons.undo),
+                        ),
+                        IconButton(
+                          tooltip: 'やり直す',
+                          onPressed: idle && _canRedo ? _redo : null,
+                          icon: const Icon(Icons.redo),
+                        ),
+                        IconButton(
+                          tooltip: '注釈一覧',
+                          onPressed: idle ? _showAnnotations : null,
+                          icon: const Icon(Icons.list),
+                        ),
+                        IconButton(
+                          tooltip: '付箋を追加',
+                          isSelected: _tool == _Tool.note,
+                          onPressed: idle
+                              ? () => _selectTool(_Tool.note)
+                              : null,
+                          icon: const Icon(Icons.sticky_note_2_outlined),
+                          selectedIcon: const Icon(Icons.sticky_note_2),
+                        ),
+                        IconButton(
+                          tooltip: '手書き',
+                          isSelected: _tool == _Tool.ink,
+                          onPressed: idle ? () => _selectTool(_Tool.ink) : null,
+                          icon: const Icon(Icons.draw_outlined),
+                          selectedIcon: const Icon(Icons.draw),
+                        ),
+                        IconButton(
+                          tooltip: 'テキスト',
+                          isSelected: _tool == _Tool.freeText,
+                          onPressed: idle
+                              ? () => _selectTool(_Tool.freeText)
+                              : null,
+                          icon: const Icon(Icons.text_fields),
+                        ),
+                        IconButton(
+                          tooltip: 'ハイライト',
+                          isSelected: _tool == _Tool.highlight,
+                          onPressed: idle && (_characters?.isNotEmpty ?? false)
+                              ? () => _selectTool(_Tool.highlight)
+                              : null,
+                          icon: const Icon(Icons.highlight),
+                        ),
+                        if (_tool == _Tool.ink)
+                          DropdownButton<_AnnotationColor>(
+                            value: _color,
+                            items: [
+                              for (final color in _AnnotationColor.values)
+                                DropdownMenuItem(
+                                  value: color,
+                                  child: Text(color.label),
+                                ),
+                            ],
+                            onChanged: idle
+                                ? (value) => setState(() {
+                                    _color = value ?? _color;
+                                  })
+                                : null,
+                          ),
+                      ],
+                    ),
+                    if (_characters?.isEmpty ?? false)
+                      const Text('このページには選択できる文字がありません'),
+                    if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
+                    Expanded(child: canvas),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -1083,7 +1262,7 @@ class _AnnotationOverlay extends CustomPainter {
         );
       } else if (annotation.subtype == AnnotationSubtype.freeText) {
         final rect = toLocalRect(annotation.rect);
-        final color = annotation.textColor!;
+        final color = annotation.textColor ?? const ColorDto(r: 0, g: 0, b: 0);
         final painter = TextPainter(
           text: TextSpan(
             text: annotation.text,
