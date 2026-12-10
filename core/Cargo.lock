@@ -35,6 +35,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "annotations"
+version = "0.0.1"
+dependencies = [
+ "engine_lopdf",
+ "lopdf",
+ "pdfapp_core",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
