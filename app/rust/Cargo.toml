@@ -9,9 +9,14 @@ publish = false
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
+annotations = { path = "../../core/crates/annotations" }
 engine_lopdf = { path = "../../core/crates/engine_lopdf" }
 flutter_rust_bridge = "=2.13.0"
 pdfapp_core = { path = "../../core/crates/pdfapp_core" }
+
+[dev-dependencies]
+lopdf = { version = "=0.48.0", default-features = false }
+tempfile = "3"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

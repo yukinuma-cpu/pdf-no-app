@@ -139,7 +139,7 @@ fn workspace_path(workspace: Option<String>) -> PathBuf {
 
 // Existing Flutter callers supply an app-owned organizer snapshot or export
 // path. Resolve both to the app support directory on mobile.
-fn workspace_for_path(_path: &Path) -> PathBuf {
+pub(crate) fn workspace_for_path(_path: &Path) -> PathBuf {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         if let Some(outputs) = _path

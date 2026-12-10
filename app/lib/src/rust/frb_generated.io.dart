@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/annotation_api.dart';
 import 'api/core_api.dart';
 import 'api/editor_api.dart';
 import 'api/history_api.dart';
@@ -24,12 +25,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_AnnotationSessionPtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSessionPtr;
+
+  CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_EditorSessionPtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSessionPtr;
 
   @protected
+  AnnotationSession
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    dynamic raw,
+  );
+
+  @protected
   EditorSession
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+    dynamic raw,
+  );
+
+  @protected
+  AnnotationSession
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
     dynamic raw,
   );
 
@@ -46,6 +63,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_CastedPrimitive_u_64(dynamic raw);
 
   @protected
+  AnnotationSession
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    dynamic raw,
+  );
+
+  @protected
   EditorSession
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     dynamic raw,
@@ -55,10 +78,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AnnotationDto dco_decode_annotation_dto(dynamic raw);
+
+  @protected
+  AnnotationSubtype dco_decode_annotation_subtype(dynamic raw);
+
+  @protected
   BookmarkDto dco_decode_bookmark_dto(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AnnotationDto dco_decode_box_autoadd_annotation_dto(dynamic raw);
+
+  @protected
+  ColorDto dco_decode_box_autoadd_color_dto(dynamic raw);
 
   @protected
   ReadingPosition dco_decode_box_autoadd_reading_position(dynamic raw);
@@ -68,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CalendarDay dco_decode_calendar_day(dynamic raw);
+
+  @protected
+  ColorDto dco_decode_color_dto(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -88,6 +126,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AnnotationDto> dco_decode_list_annotation_dto(dynamic raw);
+
+  @protected
   List<BookmarkDto> dco_decode_list_bookmark_dto(dynamic raw);
 
   @protected
@@ -97,7 +138,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<HistoryEntryDto> dco_decode_list_history_entry_dto(dynamic raw);
 
   @protected
+  List<List<PointDto>> dco_decode_list_list_point_dto(dynamic raw);
+
+  @protected
   List<PendingPdfEdit> dco_decode_list_pending_pdf_edit(dynamic raw);
+
+  @protected
+  List<PointDto> dco_decode_list_point_dto(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
@@ -112,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<QuadDto> dco_decode_list_quad_dto(dynamic raw);
+
+  @protected
   List<RecentDocumentDto> dco_decode_list_recent_document_dto(dynamic raw);
 
   @protected
@@ -119,6 +169,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  ColorDto? dco_decode_opt_box_autoadd_color_dto(dynamic raw);
 
   @protected
   ReadingPosition? dco_decode_opt_box_autoadd_reading_position(dynamic raw);
@@ -130,10 +183,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PendingPdfEdit dco_decode_pending_pdf_edit(dynamic raw);
 
   @protected
+  PointDto dco_decode_point_dto(dynamic raw);
+
+  @protected
+  QuadDto dco_decode_quad_dto(dynamic raw);
+
+  @protected
   ReadingPosition dco_decode_reading_position(dynamic raw);
 
   @protected
   RecentDocumentDto dco_decode_recent_document_dto(dynamic raw);
+
+  @protected
+  RectDto dco_decode_rect_dto(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -151,8 +213,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
+  AnnotationSession
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EditorSession
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AnnotationSession
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
     SseDeserializer deserializer,
   );
 
@@ -169,6 +243,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_CastedPrimitive_u_64(SseDeserializer deserializer);
 
   @protected
+  AnnotationSession
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EditorSession
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     SseDeserializer deserializer,
@@ -178,10 +258,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AnnotationDto sse_decode_annotation_dto(SseDeserializer deserializer);
+
+  @protected
+  AnnotationSubtype sse_decode_annotation_subtype(SseDeserializer deserializer);
+
+  @protected
   BookmarkDto sse_decode_bookmark_dto(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AnnotationDto sse_decode_box_autoadd_annotation_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ColorDto sse_decode_box_autoadd_color_dto(SseDeserializer deserializer);
 
   @protected
   ReadingPosition sse_decode_box_autoadd_reading_position(
@@ -193,6 +287,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CalendarDay sse_decode_calendar_day(SseDeserializer deserializer);
+
+  @protected
+  ColorDto sse_decode_color_dto(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -213,6 +310,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AnnotationDto> sse_decode_list_annotation_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<BookmarkDto> sse_decode_list_bookmark_dto(SseDeserializer deserializer);
 
   @protected
@@ -224,9 +326,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<List<PointDto>> sse_decode_list_list_point_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PendingPdfEdit> sse_decode_list_pending_pdf_edit(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<PointDto> sse_decode_list_point_dto(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
@@ -241,6 +351,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<QuadDto> sse_decode_list_quad_dto(SseDeserializer deserializer);
+
+  @protected
   List<RecentDocumentDto> sse_decode_list_recent_document_dto(
     SseDeserializer deserializer,
   );
@@ -250,6 +363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  ColorDto? sse_decode_opt_box_autoadd_color_dto(SseDeserializer deserializer);
 
   @protected
   ReadingPosition? sse_decode_opt_box_autoadd_reading_position(
@@ -263,12 +379,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PendingPdfEdit sse_decode_pending_pdf_edit(SseDeserializer deserializer);
 
   @protected
+  PointDto sse_decode_point_dto(SseDeserializer deserializer);
+
+  @protected
+  QuadDto sse_decode_quad_dto(SseDeserializer deserializer);
+
+  @protected
   ReadingPosition sse_decode_reading_position(SseDeserializer deserializer);
 
   @protected
   RecentDocumentDto sse_decode_recent_document_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RectDto sse_decode_rect_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -287,8 +412,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    AnnotationSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     EditorSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    AnnotationSession self,
     SseSerializer serializer,
   );
 
@@ -307,6 +446,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    AnnotationSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
     EditorSession self,
     SseSerializer serializer,
@@ -316,10 +462,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_annotation_dto(AnnotationDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_annotation_subtype(
+    AnnotationSubtype self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_bookmark_dto(BookmarkDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_annotation_dto(
+    AnnotationDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_color_dto(
+    ColorDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_reading_position(
@@ -332,6 +499,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_calendar_day(CalendarDay self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_color_dto(ColorDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
@@ -355,6 +525,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_annotation_dto(
+    List<AnnotationDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_bookmark_dto(
     List<BookmarkDto> self,
     SseSerializer serializer,
@@ -373,10 +549,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_point_dto(
+    List<List<PointDto>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_pending_pdf_edit(
     List<PendingPdfEdit> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_point_dto(List<PointDto> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_32_loose(
@@ -400,6 +585,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_quad_dto(List<QuadDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_recent_document_dto(
     List<RecentDocumentDto> self,
     SseSerializer serializer,
@@ -410,6 +598,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_color_dto(
+    ColorDto? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_reading_position(
@@ -427,6 +621,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_point_dto(PointDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_quad_dto(QuadDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_reading_position(
     ReadingPosition self,
     SseSerializer serializer,
@@ -437,6 +637,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RecentDocumentDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_rect_dto(RectDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
@@ -467,6 +670,40 @@ class RustLibWire implements BaseWire {
   /// The symbols are looked up in [dynamicLibrary].
   RustLibWire(ffi.DynamicLibrary dynamicLibrary)
     : _lookup = dynamicLibrary.lookup;
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSessionPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_pdf_no_app_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSessionPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSessionPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_pdf_no_app_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSession =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerAnnotationSessionPtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 
   void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerEditorSession(
