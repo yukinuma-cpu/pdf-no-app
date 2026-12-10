@@ -240,7 +240,9 @@ void main() {
     await screenshot('viewer');
 
     await tap(tester, find.byTooltip('テキスト検索'));
-    await settle(tester);
+    // 検索欄にフォーカスがある間、iOS ではキーボード表示に伴うフレームが続き
+    // settle() が終わらないことがある（決定的カーソルでも再発）。欄の出現だけを待つ。
+    await waitFor(tester, find.byType(TextField).hitTestable());
     await bounded(
       tester.enterText(find.byType(TextField), 'page 2'),
       'enter search query',
