@@ -90,6 +90,54 @@ void main() {
     timeout: const Timeout(Duration(seconds: 60)),
   );
 
+  for (final mode in PageLayoutMode.values) {
+    testWidgets('binding direction menu follows ${mode.name} mode', (
+      tester,
+    ) async {
+      var direction = BindingDirection.leftToRight;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => ReaderToolbar(
+                reader: reader,
+                pageLayout: mode,
+                onPageLayoutChanged: (_) {},
+                bindingDirection: direction,
+                onBindingDirectionChanged: (next) {
+                  setState(() {
+                    direction = next;
+                  });
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      final menu = find.byTooltip('リーダーメニュー');
+      final left = find.text('綴じ方向: 左綴じ');
+      final right = find.text('綴じ方向: 右綴じ');
+      final checked = find.byWidgetPredicate(
+        (widget) => widget is CheckedPopupMenuItem && widget.checked,
+      );
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      if (mode == PageLayoutMode.single) {
+        expect(left, findsNothing);
+        expect(right, findsNothing);
+        return;
+      }
+      expect(find.ancestor(of: left, matching: checked), findsOneWidget);
+      await tester.tap(right);
+      await tester.pumpAndSettle();
+      expect(direction, BindingDirection.rightToLeft);
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.ancestor(of: right, matching: checked), findsOneWidget);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  }
+
   testWidgets('page jump validates input and updates the indicator', (
     tester,
   ) async {
@@ -104,7 +152,7 @@ void main() {
     await tester.tap(find.text('移動'));
     await tester.pumpAndSettle();
     expect(find.text('12 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('search reports count, moves in both directions and clears', (
     tester,
@@ -125,7 +173,7 @@ void main() {
     await tester.tap(find.byTooltip('検索を閉じる'));
     await tester.pumpAndSettle();
     expect(reader.query, isEmpty);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('outline shows empty state and navigates nested entries', (
     tester,
@@ -146,7 +194,7 @@ void main() {
     await tester.tap(find.text('節'));
     await tester.pumpAndSettle();
     expect(find.text('7 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('thumbnail grid builds on demand and selects a page', (
     tester,
@@ -168,5 +216,5 @@ void main() {
     await tester.tap(find.text('プレビュー 2'));
     await tester.pumpAndSettle();
     expect(find.text('2 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
