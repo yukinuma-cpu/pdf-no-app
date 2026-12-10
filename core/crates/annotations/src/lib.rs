@@ -16,6 +16,11 @@ mod model;
 mod read;
 mod write;
 
+/// Shared CFF font support for PDF text appearances.
+pub mod text_font {
+    pub use super::embedded_font::{EmbeddedFont, RESOURCE_NAME};
+}
+
 use std::fs;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -31,7 +36,7 @@ pub use model::{
     Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
     RgbColor, TextIcon,
 };
-pub use read::{list_annotations, list_page_annotations};
+pub use read::{collect_pages, list_annotations, list_page_annotations, safe_deref};
 pub use write::{
     add_annotation, delete_annotation, delete_annotation_on_page, update_annotation,
     update_annotation_on_page,
@@ -261,6 +266,23 @@ impl AnnotationDocument {
     /// file was modified externally since opening, returns [`AnnotationError::Conflict`]
     /// without overwriting.
     pub fn save(&mut self, target: &Path) -> Result<(), AnnotationError> {
+        self.save_with_bytes(target, None)
+    }
+
+    /// Atomically save bytes already serialized and structurally validated by the caller.
+    pub fn save_verified_bytes(
+        &mut self,
+        target: &Path,
+        bytes: &[u8],
+    ) -> Result<(), AnnotationError> {
+        self.save_with_bytes(target, Some(bytes))
+    }
+
+    fn save_with_bytes(
+        &mut self,
+        target: &Path,
+        bytes: Option<&[u8]>,
+    ) -> Result<(), AnnotationError> {
         self.ensure_writable()?;
         if let Some(expected_hash) = self.source_sha256 {
             check_save_conflict(target, self.source_path.as_deref(), expected_hash)?;
@@ -276,17 +298,22 @@ impl AnnotationDocument {
             &self.workspace,
             target,
             |file| {
+                if let Some(bytes) = bytes {
+                    return file.write_all(bytes);
+                }
                 let mut writer = BufWriter::new(file);
                 self.document.save_to(&mut writer)?;
                 writer.flush()
             },
             |staged_path| {
-                let saved_pages =
-                    engine_lopdf::validate(staged_path).map_err(|err| err.to_string())?;
-                if saved_pages != expected_pages {
-                    return Err(format!(
-                        "page count changed while saving: expected {expected_pages}, got {saved_pages}"
-                    ));
+                if bytes.is_none() {
+                    let saved_pages =
+                        engine_lopdf::validate(staged_path).map_err(|err| err.to_string())?;
+                    if saved_pages != expected_pages {
+                        return Err(format!(
+                            "page count changed while saving: expected {expected_pages}, got {saved_pages}"
+                        ));
+                    }
                 }
                 if let Some(hash) = expected_hash {
                     if let Err(err) = check_save_conflict(target, source_path.as_deref(), hash) {
@@ -295,6 +322,9 @@ impl AnnotationDocument {
                     }
                 }
                 let staged_bytes = fs::read(staged_path).map_err(|err| err.to_string())?;
+                if bytes.is_some_and(|bytes| bytes != staged_bytes) {
+                    return Err("staged bytes differ from the validated PDF".to_owned());
+                }
                 new_hash = Some(sha256_bytes(&staged_bytes));
                 Ok(())
             },

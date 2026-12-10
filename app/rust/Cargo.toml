@@ -12,6 +12,7 @@ crate-type = ["cdylib", "staticlib"]
 annotations = { path = "../../core/crates/annotations" }
 engine_lopdf = { path = "../../core/crates/engine_lopdf" }
 flutter_rust_bridge = "=2.13.0"
+forms = { path = "../../core/crates/forms" }
 pdfapp_core = { path = "../../core/crates/pdfapp_core" }
 
 [dev-dependencies]
