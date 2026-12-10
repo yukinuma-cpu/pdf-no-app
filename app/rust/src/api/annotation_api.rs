@@ -1,0 +1,517 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use annotations::{
+    Annotation, AnnotationDocument, AnnotationError, AnnotationKind, Point, QuadPoints, Rect,
+    RgbColor, TextIcon,
+};
+use flutter_rust_bridge::frb;
+
+use super::editor_api::workspace_for_path;
+
+/// Thread-safe handle to an open PDF annotation session exposed to Dart via FRB.
+#[frb(opaque)]
+pub struct AnnotationSession {
+    doc: Mutex<AnnotationDocument>,
+}
+
+impl AnnotationSession {
+    /// Open a PDF file via the safe working-copy path in the app workspace.
+    pub fn open(path: String) -> Result<Self, String> {
+        let target = Path::new(&path);
+        let workspace = workspace_for_path(target);
+        let doc = AnnotationDocument::open_in(target, &workspace).map_err(annotation_error)?;
+        Ok(Self {
+            doc: Mutex::new(doc),
+        })
+    }
+
+    /// Return the number of pages in the opened PDF.
+    pub fn page_count(&self) -> Result<u32, String> {
+        self.with_doc(|doc| {
+            u32::try_from(doc.page_count())
+                .map_err(|e| AnnotationError::InvalidPdf(format!("page count overflow: {e}")))
+        })
+    }
+
+    /// List all annotations on a zero-based page.
+    pub fn list_page(&self, page: u32) -> Result<Vec<AnnotationDto>, String> {
+        self.with_doc(|doc| {
+            let items = doc.list_page(page as usize)?;
+            Ok(items.into_iter().map(AnnotationDto::from).collect())
+        })
+    }
+
+    /// Add an annotation and return its assigned `/NM` identifier.
+    pub fn add(&self, annotation: AnnotationDto) -> Result<String, String> {
+        let core_ann = Annotation::try_from(annotation).map_err(annotation_error)?;
+        self.with_doc(|doc| doc.add(&core_ann))
+    }
+
+    /// Update an existing annotation on its page (matched by `id`).
+    pub fn update(&self, annotation: AnnotationDto) -> Result<(), String> {
+        let core_ann = Annotation::try_from(annotation).map_err(annotation_error)?;
+        self.with_doc(|doc| doc.update_on_page(core_ann.page, &core_ann))
+    }
+
+    /// Delete an annotation on a zero-based page by its `/NM` identifier.
+    pub fn delete(&self, page: u32, id: String) -> Result<(), String> {
+        self.with_doc(|doc| doc.delete_on_page(page as usize, &id))
+    }
+
+    /// Atomically save the document to `path` with post-save validation.
+    pub fn save(&self, path: String) -> Result<(), String> {
+        self.with_doc(|doc| doc.save(Path::new(&path)))
+    }
+
+    fn with_doc<T>(
+        &self,
+        action: impl FnOnce(&mut AnnotationDocument) -> Result<T, AnnotationError>,
+    ) -> Result<T, String> {
+        let mut doc = self.doc.lock().map_err(|e| format!("lock_poisoned: {e}"))?;
+        action(&mut doc).map_err(annotation_error)
+    }
+}
+
+/// 2D point in PDF user space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointDto {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Axis-aligned rectangle in PDF user space (`[x1, y1, x2, y2]`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RectDto {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
+
+/// RGB color with channels in `0.0..=1.0`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorDto {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+}
+
+/// Quadrilateral defined by 4 points for text-markup annotations.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuadDto {
+    pub points: Vec<PointDto>,
+}
+
+/// Annotation subtype. A data-free enum so FRB can map it to a plain Dart enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnnotationSubtype {
+    Highlight,
+    Underline,
+    StrikeOut,
+    Ink,
+    FreeText,
+    Text,
+    /// Read-only: subtypes not editable via this API (see `unsupported_subtype`).
+    Unsupported,
+}
+
+/// Flat annotation DTO for FRB transfer. Fields not used by `subtype` are empty/default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnnotationDto {
+    pub id: String,
+    pub page: u32,
+    pub rect: RectDto,
+    pub color: Option<ColorDto>,
+    pub opacity: f32,
+    pub author: Option<String>,
+    pub contents: Option<String>,
+    pub subtype: AnnotationSubtype,
+    /// Highlight / Underline / StrikeOut.
+    pub quad_points: Vec<QuadDto>,
+    /// Ink.
+    pub strokes: Vec<Vec<PointDto>>,
+    /// Ink / FreeText.
+    pub border_width: f32,
+    /// FreeText.
+    pub text: Option<String>,
+    pub font_size: f32,
+    pub text_color: Option<ColorDto>,
+    pub border_color: Option<ColorDto>,
+    /// Text (sticky note) icon name, e.g. "Note".
+    pub icon: Option<String>,
+    /// PDF subtype name when `subtype` is `Unsupported`.
+    pub unsupported_subtype: Option<String>,
+}
+
+impl AnnotationDto {
+    fn base(value: &Annotation, subtype: AnnotationSubtype) -> Self {
+        Self {
+            id: value.id.clone(),
+            page: u32::try_from(value.page).unwrap_or(u32::MAX),
+            rect: RectDto::from(value.rect),
+            color: value.color.map(ColorDto::from),
+            opacity: value.opacity,
+            author: value.author.clone(),
+            contents: value.contents.clone(),
+            subtype,
+            quad_points: Vec::new(),
+            strokes: Vec::new(),
+            border_width: 0.0,
+            text: None,
+            font_size: 0.0,
+            text_color: None,
+            border_color: None,
+            icon: None,
+            unsupported_subtype: None,
+        }
+    }
+}
+
+impl From<Point> for PointDto {
+    fn from(value: Point) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+        }
+    }
+}
+
+impl From<PointDto> for Point {
+    fn from(value: PointDto) -> Self {
+        Self::new(value.x, value.y)
+    }
+}
+
+impl From<Rect> for RectDto {
+    fn from(value: Rect) -> Self {
+        Self {
+            x1: value.x1,
+            y1: value.y1,
+            x2: value.x2,
+            y2: value.y2,
+        }
+    }
+}
+
+impl From<RectDto> for Rect {
+    fn from(value: RectDto) -> Self {
+        Self::new(value.x1, value.y1, value.x2, value.y2)
+    }
+}
+
+impl From<RgbColor> for ColorDto {
+    fn from(value: RgbColor) -> Self {
+        Self {
+            r: value.r,
+            g: value.g,
+            b: value.b,
+        }
+    }
+}
+
+impl From<ColorDto> for RgbColor {
+    fn from(value: ColorDto) -> Self {
+        Self::new(value.r, value.g, value.b)
+    }
+}
+
+impl From<QuadPoints> for QuadDto {
+    fn from(value: QuadPoints) -> Self {
+        Self {
+            points: value.points.into_iter().map(PointDto::from).collect(),
+        }
+    }
+}
+
+impl TryFrom<QuadDto> for QuadPoints {
+    type Error = AnnotationError;
+
+    fn try_from(value: QuadDto) -> Result<Self, Self::Error> {
+        let pts: [PointDto; 4] = value.points.try_into().map_err(|vec: Vec<PointDto>| {
+            AnnotationError::InvalidGeometry(format!(
+                "QuadPoints requires exactly 4 points, got {}",
+                vec.len()
+            ))
+        })?;
+        Ok(Self::new(pts.map(Point::from)))
+    }
+}
+
+impl From<Annotation> for AnnotationDto {
+    fn from(value: Annotation) -> Self {
+        let quads = |q: &[QuadPoints]| q.iter().copied().map(QuadDto::from).collect();
+        match &value.kind {
+            AnnotationKind::Highlight { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::Highlight)
+            },
+            AnnotationKind::Underline { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::Underline)
+            },
+            AnnotationKind::StrikeOut { quad_points } => Self {
+                quad_points: quads(quad_points),
+                ..Self::base(&value, AnnotationSubtype::StrikeOut)
+            },
+            AnnotationKind::Ink {
+                strokes,
+                border_width,
+            } => Self {
+                strokes: strokes
+                    .iter()
+                    .map(|stroke| stroke.iter().copied().map(PointDto::from).collect())
+                    .collect(),
+                border_width: *border_width,
+                ..Self::base(&value, AnnotationSubtype::Ink)
+            },
+            AnnotationKind::FreeText {
+                text,
+                font_size,
+                text_color,
+                border_color,
+                border_width,
+            } => Self {
+                text: Some(text.clone()),
+                font_size: *font_size,
+                text_color: Some(ColorDto::from(*text_color)),
+                border_color: border_color.map(ColorDto::from),
+                border_width: *border_width,
+                ..Self::base(&value, AnnotationSubtype::FreeText)
+            },
+            AnnotationKind::Text { icon, .. } => Self {
+                icon: Some(icon.as_pdf_name().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Text)
+            },
+            other => Self {
+                unsupported_subtype: Some(other.subtype_name().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Unsupported)
+            },
+        }
+    }
+}
+
+impl TryFrom<AnnotationDto> for Annotation {
+    type Error = AnnotationError;
+
+    fn try_from(value: AnnotationDto) -> Result<Self, Self::Error> {
+        let kind = match value.subtype {
+            AnnotationSubtype::Highlight => AnnotationKind::Highlight {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::Underline => AnnotationKind::Underline {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::StrikeOut => AnnotationKind::StrikeOut {
+                quad_points: convert_quads(value.quad_points)?,
+            },
+            AnnotationSubtype::Ink => AnnotationKind::Ink {
+                strokes: value
+                    .strokes
+                    .into_iter()
+                    .map(|stroke| stroke.into_iter().map(Point::from).collect())
+                    .collect(),
+                border_width: value.border_width,
+            },
+            AnnotationSubtype::FreeText => AnnotationKind::FreeText {
+                text: value.text.ok_or_else(|| {
+                    AnnotationError::InvalidProperty("FreeText requires text".to_owned())
+                })?,
+                font_size: value.font_size,
+                text_color: value
+                    .text_color
+                    .map_or(RgbColor::new(0.0, 0.0, 0.0), RgbColor::from),
+                border_color: value.border_color.map(RgbColor::from),
+                border_width: value.border_width,
+            },
+            AnnotationSubtype::Text => AnnotationKind::Text {
+                icon: TextIcon::from_pdf_name(value.icon.as_deref().unwrap_or("Note")),
+                open: false,
+            },
+            AnnotationSubtype::Unsupported => {
+                return Err(AnnotationError::UnsupportedKind(
+                    value.unsupported_subtype.unwrap_or_default(),
+                ));
+            }
+        };
+        Ok(Self {
+            id: value.id,
+            page: value.page as usize,
+            rect: Rect::from(value.rect),
+            color: value.color.map(RgbColor::from),
+            opacity: value.opacity,
+            author: value.author,
+            modified: None,
+            contents: value.contents,
+            kind,
+        })
+    }
+}
+
+fn convert_quads(quads: Vec<QuadDto>) -> Result<Vec<QuadPoints>, AnnotationError> {
+    quads.into_iter().map(QuadPoints::try_from).collect()
+}
+
+fn annotation_error(error: AnnotationError) -> String {
+    let code = match &error {
+        AnnotationError::Encrypted => "encrypted",
+        AnnotationError::DigitallySigned => "signed",
+        AnnotationError::InvalidPdf(_) => "invalid_pdf",
+        AnnotationError::PageOutOfRange { .. } => "page_out_of_range",
+        AnnotationError::NotFound(_) => "not_found",
+        AnnotationError::DuplicateId(_) => "duplicate_id",
+        AnnotationError::AmbiguousId(_) => "ambiguous_id",
+        AnnotationError::EmptyId => "empty_id",
+        AnnotationError::Conflict => "conflict",
+        AnnotationError::UnsupportedKind(_) => "unsupported",
+        AnnotationError::InvalidGeometry(_) => "invalid_geometry",
+        AnnotationError::InvalidProperty(_) => "invalid_property",
+        AnnotationError::ObjectLimitReached => "object_limit",
+        AnnotationError::Io(_) => "io",
+        AnnotationError::Save(_) => "save",
+        AnnotationError::Edit(_) => "edit",
+    };
+    format!("{code}: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::{dictionary, Document, Object, Stream};
+    use tempfile::tempdir;
+
+    fn create_one_page_pdf(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let mut doc = Document::with_version("1.4");
+        let pages_id = doc.new_object_id();
+        let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+        });
+        let pages = dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![page_id.into()],
+            "Count" => 1,
+        };
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc.save(path)?;
+        Ok(())
+    }
+
+    fn sample_highlight(id: String, contents: Option<String>) -> AnnotationDto {
+        let rect = Rect::new(72.0, 700.0, 220.0, 720.0);
+        let quad = QuadDto::from(QuadPoints::from_rect(rect));
+        AnnotationDto {
+            id,
+            page: 0,
+            rect: RectDto::from(rect),
+            color: Some(ColorDto {
+                r: 1.0,
+                g: 0.9,
+                b: 0.2,
+            }),
+            opacity: 0.5,
+            author: Some("tester".to_owned()),
+            contents,
+            quad_points: vec![quad],
+            ..AnnotationDto::from(Annotation {
+                id: String::new(),
+                page: 0,
+                rect,
+                color: None,
+                opacity: 1.0,
+                author: None,
+                modified: None,
+                contents: None,
+                kind: AnnotationKind::Highlight {
+                    quad_points: Vec::new(),
+                },
+            })
+        }
+    }
+
+    #[test]
+    fn roundtrip_add_update_delete_and_reject_unsupported() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempdir()?;
+        let pdf_path = dir.path().join("sample.pdf");
+        create_one_page_pdf(&pdf_path)?;
+        let path_str = pdf_path.to_str().ok_or("non-UTF8 temp path")?.to_owned();
+
+        // open -> add(Highlight) -> save
+        let session = AnnotationSession::open(path_str.clone())?;
+        assert_eq!(session.page_count()?, 1);
+
+        let initial = sample_highlight(String::new(), Some("first note".to_owned()));
+        let assigned_id = session.add(initial.clone())?;
+        assert!(!assigned_id.is_empty());
+        session.save(path_str.clone())?;
+        drop(session);
+
+        // reopen -> list_page verifies persisted highlight
+        let reopened = AnnotationSession::open(path_str.clone())?;
+        let listed = reopened.list_page(0)?;
+        assert_eq!(listed.len(), 1);
+        let got = &listed[0];
+        assert_eq!(got.id, assigned_id);
+        assert_eq!(got.page, 0);
+        assert_eq!(got.rect, initial.rect);
+        assert_eq!(got.color, initial.color);
+        assert!((got.opacity - initial.opacity).abs() < 1e-4);
+        assert_eq!(got.author, initial.author);
+        assert_eq!(got.contents, initial.contents);
+        assert_eq!(got.subtype, AnnotationSubtype::Highlight);
+        assert_eq!(got.quad_points, initial.quad_points);
+
+        // update -> save -> reopen verifies updated content
+        let mut updated = got.clone();
+        updated.contents = Some("updated note".to_owned());
+        updated.color = Some(ColorDto {
+            r: 0.2,
+            g: 0.8,
+            b: 0.4,
+        });
+        reopened.update(updated.clone())?;
+        reopened.save(path_str.clone())?;
+        drop(reopened);
+
+        let after_update = AnnotationSession::open(path_str.clone())?;
+        let listed_after_update = after_update.list_page(0)?;
+        assert_eq!(listed_after_update.len(), 1);
+        assert_eq!(listed_after_update[0].contents, updated.contents);
+        assert_eq!(listed_after_update[0].color, updated.color);
+
+        // Unsupported add returns Err("unsupported: ...")
+        let unsupported = AnnotationDto {
+            subtype: AnnotationSubtype::Unsupported,
+            unsupported_subtype: Some("Stamp".to_owned()),
+            quad_points: Vec::new(),
+            ..sample_highlight(String::new(), None)
+        };
+        let err = after_update
+            .add(unsupported)
+            .err()
+            .ok_or("expected Unsupported add to fail")?;
+        assert!(
+            err.starts_with("unsupported:"),
+            "unexpected error format: {err}"
+        );
+
+        // delete -> save -> reopen verifies empty list
+        after_update.delete(0, assigned_id)?;
+        after_update.save(path_str.clone())?;
+        drop(after_update);
+
+        let after_delete = AnnotationSession::open(path_str)?;
+        assert!(after_delete.list_page(0)?.is_empty());
+
+        Ok(())
+    }
+}
