@@ -29,7 +29,26 @@ class _Store implements AnnotationStore {
 
   @override
   Future<String> add(AnnotationDto annotation) async {
-    rows['added'] = annotation;
+    // Like the Rust session, store the annotation under the id it assigns.
+    rows['added'] = AnnotationDto(
+      id: 'added',
+      page: annotation.page,
+      rect: annotation.rect,
+      color: annotation.color,
+      opacity: annotation.opacity,
+      author: annotation.author,
+      contents: annotation.contents,
+      subtype: annotation.subtype,
+      quadPoints: annotation.quadPoints,
+      strokes: annotation.strokes,
+      borderWidth: annotation.borderWidth,
+      text: annotation.text,
+      fontSize: annotation.fontSize,
+      textColor: annotation.textColor,
+      borderColor: annotation.borderColor,
+      icon: annotation.icon,
+      unsupportedSubtype: annotation.unsupportedSubtype,
+    );
     return 'added';
   }
 
