@@ -313,6 +313,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   ReaderToolbar(
                     key: ValueKey(focused.id),
                     reader: reader,
+                    bookmarks: (
+                      repository: widget.documents.services.bookmarks,
+                      docKey: focused.documentKey,
+                    ),
                     printDocument: PrintDocumentSource.fromFileAccess(
                       fileAccess: widget.documents.services.fileAccess,
                       documentKey: focused.documentKey,
