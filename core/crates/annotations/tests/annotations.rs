@@ -642,15 +642,15 @@ fn delete_cleans_annots_popup_and_irt_without_dangling_references() -> TestResul
     let workspace = dir.path().join("workspace");
     let target = dir.path().join("after_delete.pdf");
 
-    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
-    let page_id = *raw.get_pages().values().next().ok_or("missing page")?;
+    let mut raw = Document::load_mem(&make_blank_pdf(2)?)?;
+    let page_id = *raw.get_pages().values().nth(1).ok_or("missing page")?;
 
     // Add primary annotation via our API.
     let primary_id_nm = add_annotation(
         &mut raw,
         &Annotation {
             id: "primary-note".to_owned(),
-            page: 0,
+            page: 1,
             rect: Rect::new(100.0, 500.0, 124.0, 524.0),
             color: Some(RgbColor::YELLOW),
             opacity: 1.0,
@@ -669,7 +669,7 @@ fn delete_cleans_annots_popup_and_irt_without_dangling_references() -> TestResul
         &mut raw,
         &Annotation {
             id: "reply-note".to_owned(),
-            page: 0,
+            page: 1,
             rect: Rect::new(100.0, 460.0, 124.0, 484.0),
             color: Some(RgbColor::GREEN),
             opacity: 1.0,
@@ -719,10 +719,36 @@ fn delete_cleans_annots_popup_and_irt_without_dangling_references() -> TestResul
     }
 
     let mut doc = AnnotationDocument::from_document_in(raw, &workspace);
-    assert_eq!(doc.list().len(), 4);
+    let original = doc.list_page(1)?;
+    assert_eq!(original.len(), 4);
 
     // Delete primary annotation.
     doc.delete(&primary_id_nm)?;
+    assert_all_references_valid(doc.document())?;
+    assert!(doc.undo()?);
+    assert_eq!(doc.list_page(1)?, original);
+    assert!(doc.list_page(0)?.is_empty());
+    assert_all_references_valid(doc.document())?;
+    let restored = doc.document();
+    assert_eq!(
+        restored
+            .get_dictionary(primary_oid)?
+            .get(b"Popup")?
+            .as_reference()?,
+        popup_oid
+    );
+    assert_eq!(
+        restored
+            .get_dictionary(reply_oid)?
+            .get(b"IRT")?
+            .as_reference()?,
+        primary_oid
+    );
+    assert_eq!(
+        restored.get_dictionary(reply_oid)?.get(b"RT")?.as_name()?,
+        b"R"
+    );
+    assert!(doc.redo()?);
     doc.save(&target)?;
 
     let reloaded = AnnotationDocument::open_in(&target, &workspace)?;
@@ -758,7 +784,7 @@ fn delete_cleans_annots_popup_and_irt_without_dangling_references() -> TestResul
         .document()
         .get_pages()
         .values()
-        .next()
+        .nth(1)
         .ok_or("missing page")?;
     assert!(!empty_reloaded
         .document()
@@ -1980,5 +2006,159 @@ fn embedded_freetext_with_lone_carriage_return_does_not_panic() -> TestResult {
     doc.set_text_font(noto_sans_jp()?);
     doc.add(&annotation)?;
     assert_has_valid_ap_n(doc.document(), &annotation.id)?;
+    Ok(())
+}
+
+fn history_note() -> Annotation {
+    Annotation {
+        id: String::new(),
+        page: 0,
+        rect: Rect::new(20.0, 20.0, 40.0, 40.0),
+        opacity: 1.0,
+        color: Some(RgbColor::YELLOW),
+        author: None,
+        modified: None,
+        contents: Some("original".to_owned()),
+        kind: AnnotationKind::Text {
+            icon: TextIcon::Note,
+            open: false,
+        },
+    }
+}
+
+#[test]
+fn undo_redo_add_and_update_restores_values_and_page_order() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(2)?)?;
+    assert!(!doc.undo()?);
+    assert!(!doc.redo()?);
+    let id = doc.add(&history_note())?;
+    let first = doc.list();
+    assert!(doc.can_undo());
+    assert!(doc.undo()?);
+    assert!(doc.list().is_empty());
+    assert!(!doc.can_undo());
+    assert!(doc.can_redo());
+    assert!(doc.redo()?);
+    assert_eq!(doc.list(), first);
+    assert_eq!(first[0].id, id);
+
+    doc.add(&history_note())?;
+    let original = doc.list();
+    let mut updated = original[0].clone();
+    updated.contents = Some("updated".to_owned());
+    doc.update(&updated)?;
+    assert_eq!(doc.list()[0], updated);
+    assert!(doc.undo()?);
+    assert_eq!(doc.list(), original);
+    assert!(doc.redo()?);
+    assert_eq!(doc.list()[0], updated);
+
+    let before_move = doc.list();
+    updated.page = 1;
+    doc.update_on_page(0, &updated)?;
+    assert_eq!(doc.list_page(1)?, vec![updated]);
+    let after_move = doc.list();
+    assert!(doc.undo()?);
+    assert_eq!(doc.list(), before_move);
+    assert!(doc.redo()?);
+    assert_eq!(doc.list(), after_move);
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn history_keeps_latest_100_edits_and_new_edit_discards_redo() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let first = doc.add(&history_note())?;
+    for _ in 0..100 {
+        doc.add(&history_note())?;
+    }
+    for _ in 0..100 {
+        assert!(doc.undo()?);
+    }
+    assert!(!doc.undo()?);
+    assert_eq!(doc.list().len(), 1);
+    assert_eq!(doc.list()[0].id, first);
+    assert!(doc.can_redo());
+
+    assert!(doc.add(&doc.list()[0]).is_err());
+    assert!(doc.can_redo());
+    doc.add(&history_note())?;
+    assert!(!doc.can_redo());
+    assert!(!doc.redo()?);
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn undo_restores_object_number_for_a_new_annotation() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let before = doc.document().max_id;
+    doc.add(&history_note())?;
+    let after = doc.document().max_id;
+    assert!(after > before);
+    assert!(doc.undo()?);
+    assert_eq!(doc.document().max_id, before);
+    assert!(doc.redo()?);
+    assert_eq!(doc.document().max_id, after);
+    assert!(doc.undo()?);
+
+    let mut replacement = history_note();
+    replacement.contents = Some("replacement".to_owned());
+    replacement.id = doc.add(&replacement)?;
+    assert_eq!(doc.list(), vec![replacement]);
+    assert_eq!(doc.document().max_id, after);
+    assert!(!doc.can_redo());
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn undo_preserves_existing_objects_when_input_max_id_is_too_small() -> TestResult {
+    let mut raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let existing = raw.objects.clone();
+    let max_id = existing.keys().map(|id| id.0).max();
+    raw.max_id = 0;
+    let mut doc = AnnotationDocument::from_document(raw);
+    assert_eq!(Some(doc.document().max_id), max_id);
+    doc.add(&history_note())?;
+    assert!(doc.undo()?);
+    assert_eq!(doc.document().objects, existing);
+    assert_eq!(Some(doc.document().max_id), max_id);
+    assert_all_references_valid(doc.document())?;
+    Ok(())
+}
+
+#[test]
+fn undo_after_save_changes_only_memory_until_next_save() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let workspace = dir.path().join("workspace");
+    let target = dir.path().join("history.pdf");
+    let raw = Document::load_mem(&make_blank_pdf(1)?)?;
+    let mut doc = AnnotationDocument::from_document_in(raw, &workspace);
+    doc.save(&target)?;
+    let original = Document::load(&target)?;
+    let original_size = original.trailer.get(b"Size")?.as_i64()?;
+    let id = doc.add(&history_note())?;
+    doc.save(&target)?;
+    assert!(Document::load(&target)?.trailer.get(b"Size")?.as_i64()? > original_size);
+    assert!(doc.can_undo());
+    assert!(doc.undo()?);
+    assert!(doc.list().is_empty());
+    assert_eq!(
+        AnnotationDocument::open_in(&target, &workspace)?.list()[0].id,
+        id
+    );
+    doc.save(&target)?;
+    let saved = AnnotationDocument::open_in(&target, &workspace)?;
+    assert_eq!(
+        saved.document().trailer.get(b"Size")?.as_i64()?,
+        original_size
+    );
+    assert!(saved.list().is_empty());
+    assert!(!saved.can_undo());
+    assert_all_references_valid(saved.document())?;
+    assert!(doc.redo()?);
+    assert_eq!(doc.list()[0].id, id);
     Ok(())
 }
