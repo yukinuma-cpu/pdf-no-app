@@ -87,10 +87,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
         if (confirmed != true) return;
         await repository.delete(id: bookmark.id);
     }
-    if (mounted)
+    if (mounted) {
       setState(() {
         _rows = _list();
       });
+    }
   }, 'しおりを更新できませんでした。');
 
   @override
