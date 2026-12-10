@@ -1,82 +1,100 @@
-# Miscellaneous
-*.class
-*.lock
+# ============================================================
+# PDFのアプリ (pdf-no-app) .gitignore
+# 方針: 再現ビルドに必要な lock ファイル (Cargo.lock / pubspec.lock /
+# Podfile.lock / Gemfile.lock) はコミットする。秘密情報・生成物・
+# 利用者のPDFはコミットしない。
+# ============================================================
+
+# ---- OS / Editor ----
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.history/
+.fleet/
+
+# ---- Logs / misc ----
 *.log
 *.pyc
-*.swp
+__pycache__/
 .buildlog/
-.history
 
-# Flutter repo-specific
-/bin/cache/
-/bin/internal/bootstrap.bat
-/bin/internal/bootstrap.sh
-/bin/mingit/
-/dev/benchmarks/mega_gallery/
-/dev/bots/.recipe_deps
-/dev/bots/android_tools/
-/dev/devicelab/ABresults*.json
-/dev/docs/doc/
-/dev/docs/flutter.docs.zip
-/dev/docs/lib/
-/dev/docs/pubspec.yaml
-/dev/integration_tests/**/xcuserdata
-/dev/integration_tests/**/Pods
-/packages/flutter/coverage/
-version
-analysis_benchmark.json
-
-# packages file containing multi-root paths
-.packages.generated
-
-# Flutter/Dart/Pub related
-**/doc/api/
+# ---- Flutter / Dart ----
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
-**/generated_plugin_registrant.dart
 .packages
-.pub-preload-cache/
+.pub-cache/
 .pub/
+**/doc/api/
 build/
-flutter_*.png
-linked_*.ds
-unlinked.ds
-unlinked_spec.ds
-
-# FVM Version Cache
-.fvm/
-
-# Widget Preview related
+.fvm/flutter_sdk
 .widget_preview/
+**/generated_plugin_registrant.dart
+coverage/
+app.*.symbols
+app.*.map.json
+*.g.dart.tmp
 
-# Android related
-**/android/**/gradle-wrapper.jar
+# ---- Rust ----
+target/
+**/target/
+*.rs.bk
+*.pdb
+# Cargo.lock はコミットする（アプリ用ワークスペースのため）
+
+# ---- C / C++ ----
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+.cxx/
+.externalNativeBuild/
+# 取得した PDFium 等のバイナリは CI/ビルド時にダウンロードし、コミットしない
+third_party/prebuilt/
+**/pdfium-prebuilt/
+
+# ---- Android ----
 .gradle/
 **/android/captures/
-**/android/gradlew
-**/android/gradlew.bat
 **/android/local.properties
 **/android/**/GeneratedPluginRegistrant.java
-**/android/key.properties
-*.jks
+**/android/**/gradle-wrapper.jar
+**/android/app/release/
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.ap_
+*.dex
 
-# iOS/XCode related
-**/ios/**/*.mode1v3
-**/ios/**/*.mode2v3
-**/ios/**/*.moved-aside
-**/ios/**/*.pbxuser
-**/ios/**/*.perspectivev3
-**/ios/**/*sync/
-**/ios/**/.sconsign.dblite
-**/ios/**/.tags*
-**/ios/**/.vagrant/
+# ---- iOS / macOS / Xcode ----
 **/ios/**/DerivedData/
-**/ios/**/Icon?
 **/ios/**/Pods/
 **/ios/**/.symlinks/
-**/ios/**/profile
 **/ios/**/xcuserdata
+**/ios/**/*.pbxuser
+**/ios/**/*.mode1v3
+**/ios/**/*.mode2v3
+**/ios/**/*.perspectivev3
 **/ios/.generated/
 **/ios/Flutter/.last_build_id
 **/ios/Flutter/App.framework
@@ -84,40 +102,65 @@ unlinked_spec.ds
 **/ios/Flutter/Flutter.podspec
 **/ios/Flutter/Generated.xcconfig
 **/ios/Flutter/ephemeral
-**/ios/Flutter/app.flx
-**/ios/Flutter/app.zip
 **/ios/Flutter/flutter_assets/
 **/ios/Flutter/flutter_export_environment.sh
-**/ios/ServiceDefinitions.json
 **/ios/Runner/GeneratedPluginRegistrant.*
-
-# macOS
+**/macos/Flutter/ephemeral
+**/macos/Flutter/GeneratedPluginRegistrant.swift
 **/Flutter/ephemeral/
 **/Pods/
-**/macos/Flutter/GeneratedPluginRegistrant.swift
-**/macos/Flutter/ephemeral
 **/xcuserdata/
+*.xcarchive
+*.ipa
+*.dSYM/
+*.dSYM.zip
+*.xcframework.zip
 
-# Windows
-**/windows/flutter/generated_plugin_registrant.cc
-**/windows/flutter/generated_plugin_registrant.h
+# ---- Windows / Linux desktop (将来) ----
+**/windows/flutter/generated_plugin_registrant.*
 **/windows/flutter/generated_plugins.cmake
-
-# Linux
-**/linux/flutter/generated_plugin_registrant.cc
-**/linux/flutter/generated_plugin_registrant.h
+**/linux/flutter/generated_plugin_registrant.*
 **/linux/flutter/generated_plugins.cmake
 
-# Coverage
-coverage/
+# ---- 認証情報・署名（絶対にコミットしない） ----
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+**/android/key.properties
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.cer
+google-services.json
+GoogleService-Info.plist
+**/fastlane/report.xml
+**/fastlane/Preview.html
+**/fastlane/screenshots/
+**/fastlane/test_output/
+**/fastlane/*.json
+secrets/
+credentials*.json
+service-account*.json
 
-# Symbols
-app.*.symbols
+# ---- テスト生成物・利用者データ ----
+# 利用者の実PDFはコミットしない。テスト用PDFは lab/corpus/README.md の規約に従い
+# ライセンス確認済みまたは自作のもののみ tests/fixtures/ に置く。
+test-output/
+**/test_output/
+lab/**/out/
+lab/**/results/raw/
+*.pdf.tmp
+*.pdf.bak
+/private/
+/samples-private/
+/user-pdfs/
 
-# Exceptions to above rules.
-!**/ios/**/default.mode1v3
-!**/ios/**/default.mode2v3
-!**/ios/**/default.pbxuser
-!**/ios/**/default.perspectivev3
-!/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages
-!/dev/ci/**/Gemfile.lock
+# ---- AI作業用一時領域 ----
+.studio/agy/*.raw
+.claude/settings.local.json

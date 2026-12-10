@@ -1,0 +1,133 @@
+import 'package:flutter/services.dart';
+
+class PickedDocument {
+  const PickedDocument({
+    required this.documentKey,
+    required this.displayName,
+    this.size,
+  });
+
+  final String documentKey;
+  final String displayName;
+  final int? size;
+}
+
+class OpenedDocument {
+  const OpenedDocument({required this.path, required this.handleId});
+
+  final String path;
+  final String handleId;
+}
+
+enum WriteBackRecoveryResult {
+  /// The document needs no further recovery.
+  resolved,
+
+  /// The current content and saved backup require manual review.
+  needsReview,
+}
+
+abstract class FileAccessApi {
+  Future<List<PickedDocument>> pickPdfs({bool multiple = true});
+
+  /// Keep the handle open until all native readers have finished with the path.
+  Future<OpenedDocument> openForRead(String documentKey);
+
+  Future<void> close(String handleId);
+  Future<bool> isAccessible(String documentKey);
+
+  /// The caller must finish and verify the app-local source before saving.
+  Future<void> writeBack(
+    String documentKey,
+    String sourcePath, {
+    String? expectedOriginal,
+  });
+  Future<bool> canWrite(String documentKey);
+  Future<void> exportPdf(String sourcePath);
+
+  /// Check and, when safe, recover an interrupted Android SAF write.
+  Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey);
+  Future<List<String>> persistedDocumentKeys();
+  Future<void> forget(String documentKey);
+}
+
+/// Native errors are propagated as [PlatformException] with the channel code.
+class FileAccess implements FileAccessApi {
+  const FileAccess();
+
+  static const _channel = MethodChannel('pdfnoapp/file_access');
+
+  @override
+  Future<List<PickedDocument>> pickPdfs({bool multiple = true}) async {
+    final documents = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'pickPdfs',
+      {'multiple': multiple},
+    );
+    return documents!.map((document) {
+      return PickedDocument(
+        documentKey: document['documentKey'] as String,
+        displayName: document['displayName'] as String,
+        size: document['size'] as int?,
+      );
+    }).toList();
+  }
+
+  @override
+  Future<OpenedDocument> openForRead(String documentKey) async {
+    final opened = (await _channel.invokeMapMethod<String, String>(
+      'openForRead',
+      {'documentKey': documentKey},
+    ))!;
+    return OpenedDocument(path: opened['path']!, handleId: opened['handleId']!);
+  }
+
+  @override
+  Future<void> close(String handleId) =>
+      _channel.invokeMethod<void>('close', {'handleId': handleId});
+
+  @override
+  Future<bool> isAccessible(String documentKey) async => (await _channel
+      .invokeMethod<bool>('isAccessible', {'documentKey': documentKey}))!;
+
+  @override
+  Future<bool> canWrite(String documentKey) async =>
+      await _channel.invokeMethod<bool>('canWrite', {
+        'documentKey': documentKey,
+      }) ??
+      false;
+
+  @override
+  Future<void> exportPdf(String sourcePath) =>
+      _channel.invokeMethod<void>('exportPdf', {'sourcePath': sourcePath});
+
+  @override
+  Future<void> writeBack(
+    String documentKey,
+    String sourcePath, {
+    String? expectedOriginal,
+  }) => _channel.invokeMethod<void>('writeBack', {
+    'documentKey': documentKey,
+    'sourcePath': sourcePath,
+    'expectedOriginal': ?expectedOriginal,
+  });
+
+  @override
+  Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey) async {
+    final result = await _channel.invokeMethod<String>('recoverWriteBack', {
+      'documentKey': documentKey,
+    });
+    return switch (result) {
+      null => WriteBackRecoveryResult.resolved,
+      'needs_review' => WriteBackRecoveryResult.needsReview,
+      _ => throw StateError('Unknown write-back recovery result: $result'),
+    };
+  }
+
+  @override
+  Future<List<String>> persistedDocumentKeys() async =>
+      (await _channel.invokeListMethod<String>('persistedDocumentKeys'))!;
+
+  @override
+  Future<void> forget(String documentKey) =>
+      _channel.invokeMethod<void>('forget', {'documentKey': documentKey});
+}

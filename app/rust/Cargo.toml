@@ -1,0 +1,17 @@
+[package]
+name = "rust_lib_pdf_no_app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+engine_lopdf = { path = "../../core/crates/engine_lopdf" }
+flutter_rust_bridge = "=2.13.0"
+pdfapp_core = { path = "../../core/crates/pdfapp_core" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

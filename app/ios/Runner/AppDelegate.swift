@@ -1,0 +1,565 @@
+import CryptoKit
+import Darwin
+import Flutter
+import UIKit
+import UniformTypeIdentifiers
+
+@main
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var fileAccess: FileAccessChannel?
+
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppFileAccess")
+    if let registrar = registrar {
+      fileAccess = FileAccessChannel(messenger: registrar.messenger())
+    }
+  }
+}
+
+final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  struct AccessError: Error {
+    let code: String
+    let message: String
+
+    init(_ code: String, _ message: String) {
+      self.code = code
+      self.message = message
+    }
+  }
+
+  struct Fingerprint: Equatable, Codable {
+    let size: UInt64
+    let sha256: String
+  }
+
+  private struct WriteBackMetadata: Codable {
+    let documentKey: String
+    let original: Fingerprint
+    let candidate: Fingerprint
+  }
+
+  private struct Access {
+    let url: URL
+    let scoped: Bool
+
+    func close() {
+      if scoped { url.stopAccessingSecurityScopedResource() }
+    }
+  }
+
+  private static let io = DispatchQueue(label: "pdfnoapp.file_access")
+  private let channel: FlutterMethodChannel
+  private let defaults = UserDefaults.standard
+  private let files = FileManager.default
+  private let prefix = "ios-bookmark:"
+  private var handles: [String: Access] = [:]
+  private var pickerResult: FlutterResult?
+  private var exporting = false
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "pdfnoapp/file_access", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(FlutterError(code: "io_error", message: "File access unavailable", details: nil))
+        return
+      }
+      self.handle(call, result: result)
+    }
+  }
+
+  deinit {
+    handles.values.forEach { $0.close() }
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let arguments = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "pickPdfs":
+      pick(multiple: arguments["multiple"] as? Bool ?? true, result: result)
+    case "exportPdf":
+      do {
+        let path = try string("sourcePath", in: arguments)
+        guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
+        let source = try appFile(URL(fileURLWithPath: path))
+        try checkFile(source)
+        presentPicker(UIDocumentPickerViewController(forExporting: [source], asCopy: true),
+                      exporting: true, result: result)
+      } catch {
+        result(Self.flutterError(error))
+      }
+    case "close":
+      runIO(result) {
+        self.handles.removeValue(forKey: try self.string("handleId", in: arguments))?.close()
+        return nil
+      }
+    case "persistedDocumentKeys":
+      runIO(result) {
+        self.defaults.dictionaryRepresentation().compactMap { key, value in
+          guard key.hasPrefix("bm:"), value is Data,
+            UUID(uuidString: String(key.dropFirst(3))) != nil
+          else { return nil as String? }
+          return self.prefix + key.dropFirst(3)
+        }.sorted()
+      }
+    case "openForRead", "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
+      runIO(result) {
+        let key = try self.string("documentKey", in: arguments)
+        switch call.method {
+        case "openForRead":
+          return try self.open(key)
+        case "isAccessible":
+          guard let access = try? self.checkedRead(key) else { return false }
+          access.close()
+          return true
+        case "canWrite":
+          guard let access = try? self.acquire(key) else { return false }
+          defer { access.close() }
+          return (try? access.url.resourceValues(forKeys: [.isWritableKey]).isWritable) == true
+        case "writeBack":
+          let path = try self.string("sourcePath", in: arguments)
+          try self.writeBack(key, sourcePath: path, expectedOriginal: arguments["expectedOriginal"] as? String)
+        case "forget":
+          try self.requireResolved(key)
+          if !key.hasPrefix("file:") {
+            self.defaults.removeObject(forKey: try self.storageKey(key))
+          }
+        case "recoverWriteBack":
+          return try self.hasPendingWrite(key) ? "needs_review" : nil
+        default:
+          break
+        }
+        return nil
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func string(_ key: String, in arguments: [String: Any]) throws -> String {
+    guard let value = arguments[key] as? String else {
+      throw AccessError("io_error", "Missing " + key)
+    }
+    return value
+  }
+
+  private func runIO(_ result: @escaping FlutterResult, _ operation: @escaping () throws -> Any?) {
+    Self.io.async {
+      let response: Any?
+      do {
+        response = try operation()
+      } catch {
+        response = Self.flutterError(error)
+      }
+      DispatchQueue.main.async { result(response) }
+    }
+  }
+
+  private static func flutterError(_ error: Error) -> FlutterError {
+    if let failure = error as? AccessError {
+      return FlutterError(code: failure.code, message: failure.message, details: nil)
+    }
+    let failure = error as NSError
+    var code = "io_error"
+    if failure.domain == NSCocoaErrorDomain {
+      switch failure.code {
+      case NSFileNoSuchFileError, NSFileReadNoSuchFileError: code = "not_found"
+      case NSFileReadNoPermissionError, NSFileWriteNoPermissionError: code = "permission_lost"
+      case NSUserCancelledError: code = "cancelled"
+      default: break
+      }
+    } else if failure.domain == NSPOSIXErrorDomain {
+      switch failure.code {
+      case Int(ENOENT): code = "not_found"
+      case Int(EACCES), Int(EPERM): code = "permission_lost"
+      default: break
+      }
+    }
+    return FlutterError(code: code, message: failure.localizedDescription, details: nil)
+  }
+
+  private func pick(multiple: Bool, result: @escaping FlutterResult) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: false)
+    picker.allowsMultipleSelection = multiple
+    presentPicker(picker, exporting: false, result: result)
+  }
+
+  private func presentPicker(_ picker: UIDocumentPickerViewController, exporting: Bool,
+                             result: @escaping FlutterResult) {
+    guard pickerResult == nil,
+      let window = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .filter({ $0.activationState == .foregroundActive })
+        .compactMap({ $0.windows.first(where: { $0.isKeyWindow }) }).first,
+      var presenter = window.rootViewController
+    else {
+      result(FlutterError(code: "io_error", message: "PDF picker unavailable", details: nil))
+      return
+    }
+    while let presented = presenter.presentedViewController { presenter = presented }
+    picker.delegate = self
+    picker.presentationController?.delegate = self
+    pickerResult = result
+    self.exporting = exporting
+    presenter.present(picker, animated: true)
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    cancelPicker()
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    cancelPicker()
+  }
+
+  private func cancelPicker() {
+    let result = pickerResult
+    pickerResult = nil
+    exporting = false
+    result?(FlutterError(code: "cancelled", message: "No PDF selected", details: nil))
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let result = pickerResult else { return }
+    pickerResult = nil
+    if exporting {
+      exporting = false
+      if urls.isEmpty {
+        result(FlutterError(code: "cancelled", message: "No destination selected", details: nil))
+      } else {
+        result(nil)
+      }
+      return
+    }
+    runIO(result) {
+      guard !urls.isEmpty else { throw AccessError("cancelled", "No PDF selected") }
+      let selected = try urls.map { url -> (String, Data, [String: Any]) in
+        guard url.startAccessingSecurityScopedResource() else {
+          throw Self.permissionLost()
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let id = UUID().uuidString
+        let bookmark = try self.bookmark(url)
+        var document: [String: Any] = [
+          "documentKey": self.prefix + id,
+          "displayName": url.lastPathComponent,
+        ]
+        if let values = try? url.resourceValues(forKeys: [.nameKey, .fileSizeKey]) {
+          if let name = values.name { document["displayName"] = name }
+          if let size = values.fileSize { document["size"] = size }
+        }
+        return (id, bookmark, document)
+      }
+      for (id, data, _) in selected { self.defaults.set(data, forKey: "bm:" + id) }
+      return selected.map { $0.2 }
+    }
+  }
+
+  private static func permissionLost() -> AccessError {
+    AccessError("permission_lost", "PDF access expired. Select the PDF again.")
+  }
+
+  private func storageKey(_ key: String) throws -> String {
+    let id = String(key.dropFirst(prefix.count))
+    guard key.hasPrefix(prefix), UUID(uuidString: id) != nil else {
+      throw Self.permissionLost()
+    }
+    return "bm:" + id
+  }
+
+  private func bookmark(_ url: URL) throws -> Data {
+    try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+  }
+
+  private func appFile(_ url: URL) throws -> URL {
+    let canonical = url.resolvingSymlinksInPath().standardizedFileURL
+    let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL
+    guard url.isFileURL, (url.host ?? "").isEmpty, canonical.path.hasPrefix(home.path + "/") else {
+      throw AccessError("permission_lost", "Path must be in the app container")
+    }
+    return canonical
+  }
+
+  private func acquire(_ key: String) throws -> Access {
+    if key.hasPrefix("file:"), let url = URL(string: key) {
+      return Access(url: try appFile(url), scoped: false)
+    }
+    let storedKey = try storageKey(key)
+    guard let data = defaults.data(forKey: storedKey) else { throw Self.permissionLost() }
+    var stale = false
+    guard let url = try? URL(
+      resolvingBookmarkData: data, options: [.withoutUI], relativeTo: nil,
+      bookmarkDataIsStale: &stale
+    ), url.startAccessingSecurityScopedResource() else { throw Self.permissionLost() }
+    do {
+      if stale { defaults.set(try bookmark(url), forKey: storedKey) }
+      return Access(url: url, scoped: true)
+    } catch {
+      url.stopAccessingSecurityScopedResource()
+      throw error
+    }
+  }
+
+  private func checkedRead(_ key: String) throws -> Access {
+    let access = try acquire(key)
+    do {
+      if access.scoped {
+        var coordinationError: NSError?
+        var readError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: access.url, options: [],
+                                       error: &coordinationError) { url in
+          do { try self.checkFile(url) } catch { readError = error }
+        }
+        if let error = readError ?? coordinationError { throw error }
+      } else {
+        try checkFile(access.url)
+      }
+      return access
+    } catch {
+      access.close()
+      throw error
+    }
+  }
+
+  private func checkFile(_ url: URL) throws {
+    guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+      throw AccessError("not_found", "PDF does not exist")
+    }
+    try FileHandle(forReadingFrom: url).close()
+  }
+
+  private func open(_ key: String) throws -> [String: String] {
+    let access = try checkedRead(key)
+    let handle = UUID().uuidString
+    handles[handle] = access
+    return ["path": access.url.path, "handleId": handle]
+  }
+
+  static func fingerprint(_ url: URL) throws -> Fingerprint {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var size: UInt64 = 0
+    var digest = SHA256()
+    while let data = try handle.read(upToCount: 64 * 1024), !data.isEmpty {
+      digest.update(data: data)
+      size += UInt64(data.count)
+    }
+    return Fingerprint(size: size, sha256: hex(digest.finalize()))
+  }
+
+  private static func hex(_ digest: SHA256.Digest) -> String {
+    digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func writeBackSupport() throws -> URL {
+    try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                  appropriateFor: nil, create: true)
+  }
+
+  private func backupDirectory(_ key: String, in support: URL) -> URL {
+    let id = Self.hex(SHA256.hash(data: Data(key.utf8)))
+    return support.appendingPathComponent("writeback-" + id, isDirectory: true)
+  }
+
+  private func hasPendingWrite(_ key: String) throws -> Bool {
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
+    let metadataURL = directory.appendingPathComponent("metadata.json")
+    if let data = try? Data(contentsOf: metadataURL),
+      let metadata = try? JSONDecoder().decode(WriteBackMetadata.self, from: data),
+      metadata.documentKey == key {
+      return true
+    }
+    // A missing or damaged manifest cannot authorize clearing a known backup.
+    if files.fileExists(atPath: directory.path) { return true }
+    // Legacy UUID directories have no key. Keep access while any legacy original remains.
+    return try files.contentsOfDirectory(at: support, includingPropertiesForKeys: nil).contains { url in
+      let name = url.lastPathComponent
+      return name.hasPrefix("writeback-") &&
+        UUID(uuidString: String(name.dropFirst("writeback-".count))) != nil &&
+        files.fileExists(atPath: url.appendingPathComponent("original.pdf").path)
+    }
+  }
+
+  private func requireResolved(_ key: String) throws {
+    if try hasPendingWrite(key) {
+      throw AccessError("needs_review", "The PDF and its write-back backup need review")
+    }
+  }
+
+  private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
+    try requireResolved(key)
+    guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
+    let source = try appFile(URL(fileURLWithPath: sourcePath))
+    try checkFile(source)
+    let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
+    let expected = try base.map { try Self.fingerprint($0) }
+    let candidate = try Self.fingerprint(source)
+    let access = try acquire(key)
+    defer { access.close() }
+    if !access.scoped {
+      try save(access.url, key: key, source: source, expected: expected, candidate: candidate,
+               coordinated: false)
+      return
+    }
+    var coordinationError: NSError?
+    var replaceError: Error?
+    NSFileCoordinator().coordinate(writingItemAt: access.url, options: [],
+                                   error: &coordinationError) { url in
+      do {
+        try self.save(url, key: key, source: source, expected: expected, candidate: candidate,
+                      coordinated: true)
+      } catch {
+        replaceError = error
+      }
+    }
+    if let error = replaceError ?? coordinationError { throw error }
+  }
+
+  private func save(
+    _ original: URL, key: String, source: URL, expected: Fingerprint?, candidate: Fingerprint,
+    coordinated: Bool
+  ) throws {
+    try checkFile(original)
+    let before = try Self.fingerprint(original)
+    if let expected = expected, before != expected {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+
+    let support = try writeBackSupport()
+    var backupDirectory = self.backupDirectory(key, in: support)
+    try files.createDirectory(at: backupDirectory, withIntermediateDirectories: false)
+    let backup = backupDirectory.appendingPathComponent("original.pdf")
+    var keepBackup = false
+    defer {
+      if !keepBackup { try? files.removeItem(at: backupDirectory) }
+    }
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try backupDirectory.setResourceValues(values)
+    try files.copyItem(at: original, to: backup)
+    try synchronize(backup)
+    guard try Self.fingerprint(backup) == before else {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+    let metadataURL = backupDirectory.appendingPathComponent("metadata.json")
+    let metadata = WriteBackMetadata(documentKey: key, original: before, candidate: candidate)
+    try JSONEncoder().encode(metadata).write(to: metadataURL, options: .atomic)
+    try synchronize(metadataURL)
+    try synchronize(backupDirectory, directory: true)
+    try synchronize(support, directory: true)
+
+    var replacementStarted = false
+    do {
+      try Self.replaceAndVerify(
+        original, before: before, candidate: candidate,
+        backupName: backupDirectory.lastPathComponent,
+        replacementStarted: { replacementStarted },
+        replace: {
+          try self.replace(original, with: source, expected: candidate, coordinated: coordinated) {
+            guard try Self.fingerprint(original) == before else {
+              throw AccessError("original_changed", "The original PDF changed during editing")
+            }
+            replacementStarted = true
+          }
+        },
+        verify: { try Self.verifySaved($0, expected: candidate) },
+        rollback: {
+          let restored = try self.replace(original, with: backup, expected: before,
+                                          coordinated: coordinated) {
+            guard try Self.fingerprint(original) == candidate else {
+              throw AccessError("original_changed", "The PDF changed before rollback")
+            }
+          }
+          try Self.verifySaved(restored, expected: before)
+        }
+      )
+    } catch let error as AccessError where error.code == "needs_review" {
+      keepBackup = true
+      throw error
+    }
+  }
+
+  static func replaceAndVerify(
+    _ original: URL, before: Fingerprint, candidate: Fingerprint, backupName: String,
+    replacementStarted: () -> Bool, replace: () throws -> URL, verify: (URL) throws -> Void,
+    rollback: () throws -> Void
+  ) throws {
+    let destination: URL
+    do {
+      destination = try replace()
+    } catch {
+      let writeError = error
+      guard replacementStarted() else { throw writeError }
+      let current = try? fingerprint(original)
+      if current == before { throw writeError }
+      guard current == candidate else {
+        throw AccessError("needs_review", "Replacement failed. Backup kept in " + backupName)
+      }
+      do {
+        try rollback()
+      } catch {
+        throw AccessError("needs_review", "Rollback failed. Backup kept in " + backupName)
+      }
+      throw writeError
+    }
+    do {
+      try verify(destination)
+    } catch {
+      throw AccessError("needs_review", "Saved PDF could not be verified. Backup kept in " + backupName)
+    }
+  }
+
+  private func synchronize(_ url: URL, directory: Bool = false) throws {
+    let fd = Darwin.open(url.path, O_RDONLY)
+    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    defer { _ = Darwin.close(fd) }
+    if Darwin.fsync(fd) != 0 {
+      let failure = errno
+      if directory && (failure == EINVAL || failure == EROFS || failure == ENOTSUP) { return }
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure))
+    }
+  }
+
+  private static func verifySaved(_ url: URL, expected: Fingerprint) throws {
+    guard (try? fingerprint(url)) == expected else {
+      throw AccessError("verify_failed", "Saved bytes did not match the source")
+    }
+  }
+
+  private func replace(
+    _ original: URL, with source: URL, expected: Fingerprint, coordinated: Bool,
+    beforeReplace: () throws -> Void
+  ) throws -> URL {
+    let directory = coordinated
+      ? try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                      appropriateFor: original, create: true)
+      : original.deletingLastPathComponent()
+    let name = ".writeback-" + UUID().uuidString + ".tmp"
+    let temporary = directory.appendingPathComponent(name)
+    defer {
+      try? files.removeItem(at: coordinated ? directory : temporary)
+    }
+    try files.copyItem(at: source, to: temporary)
+    try synchronize(temporary)
+    try Self.verifySaved(temporary, expected: expected)
+    try beforeReplace()
+    if coordinated {
+      return try files.replaceItemAt(original, withItemAt: temporary) ?? original
+    }
+    if rename(temporary.path, original.path) != 0 {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    return original
+  }
+}

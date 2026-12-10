@@ -1,0 +1,18 @@
+[package]
+name = "pdfapp_core"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "PDFのアプリ: 共通コア（セッション・保存・ジョブ管理）。エンジン非依存部分。"
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite = { version = "0.41", features = ["bundled", "functions"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

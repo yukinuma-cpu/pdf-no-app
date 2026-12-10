@@ -1,0 +1,50 @@
+name: frb-codegen
+# Flutter/Rust ブリッジのコード生成をクラウドで行い、生成物を対象ブランチへコミットする。
+# ローカル PC（RAM 8GB）で Flutter ツールチェーンを動かさないため（ADR-0007）。
+# 作業ブランチで Rust API（app/rust/src/api）を変えて push すると実行される。
+# GITHUB_TOKEN による push は他のワークフローを起動しないため、生成後は取り込んで次の push で CI を回す。
+on:
+  push:
+    branches-ignore: [main, develop]
+    paths: ["app/rust/src/api/**", "app/rust/Cargo.toml", ".github/workflows/frb-codegen.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: frb-codegen-${{ github.ref_name }}
+  cancel-in-progress: false
+env:
+  FLUTTER_CHANNEL: stable
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      - run: flutter pub get
+      - run: flutter_rust_bridge_codegen generate
+      - run: dart format lib/src/rust
+      - name: Third-party license files
+        run: python3 ../tool/gen_third_party_licenses.py
+      - name: Commit generated files
+        run: |
+          git add -A lib/src/rust rust/src assets/licenses
+          if git diff --cached --quiet; then
+            echo "no changes"; exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "chore(frb): flutter_rust_bridge_codegen 2.13.0 で生成"
+          git push origin "HEAD:${{ github.ref_name }}"

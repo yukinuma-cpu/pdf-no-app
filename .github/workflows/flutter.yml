@@ -1,0 +1,251 @@
+name: flutter-app
+on:
+  push:
+    branches: [main, develop, "poc/**", "feat/**"]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
+  pull_request:
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  FLUTTER_CHANNEL: stable
+jobs:
+  analyze-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter --version
+      - run: flutter pub get
+      - name: Third-party license files are up to date
+        run: python3 ../tool/gen_third_party_licenses.py --check
+      - run: dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not -path 'lib/src/rust/*') test integration_test
+      - run: flutter analyze
+      - run: flutter test
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle*
+            app/android/**/gradle-wrapper.properties
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - name: Android native unit tests (JUnit)
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: APK size per ABI
+        run: ls -la build/app/outputs/flutter-apk/ && unzip -l build/app/outputs/flutter-apk/app-debug.apk | grep -E "\.so$" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 7
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug --no-codesign
+      - name: iOS native unit tests (XCTest RunnerTests)
+        # 2026-12-10: 一度シミュレータ接続待ちで3時間ハングしたため、明示ブートと打ち切りを入れる
+        timeout-minutes: 25
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          status=0
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$UDID" -only-testing:RunnerTests/WriteBackRecoveryTests -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
+          grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
+          tail -40 "$RUNNER_TEMP/xctest.log"
+          exit $status
+      - name: App bundle contents
+        run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
+  ios-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
+    # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
+    runs-on: macos-latest
+    needs: ios
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - name: Boot simulator
+        env:
+          SIMULATOR_FAMILY: ${{ matrix.device }}
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,os,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(os.environ['SIMULATOR_FAMILY'])))")
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID" || true
+          # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
+          xcrun simctl bootstatus "$UDID" -b
+      - run: flutter pub get
+      # iOS シミュレータでは「Xcode build done」の後にアプリ接続待ちでハングすることがある（2026-12-09 に2回発生）。
+      # 1回15分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
+      - name: Integration tests (iOS simulator, with hang guard)
+        run: |
+          collect_screenshots() {
+            local container
+            container=$(xcrun simctl get_app_container "$UDID" jp.pdfnoapp.app data) || return
+            mkdir -p "$RUNNER_TEMP/screenshots/attempt-$1"
+            cp "$container"/Library/Caches/m1-screenshots/*.png "$RUNNER_TEMP/screenshots/attempt-$1/"
+          }
+
+          for attempt in 1 2; do
+            echo "::group::attempt $attempt"
+            status=0
+            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded || status=$?
+            collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+            echo "::endgroup::"
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            echo "::warning::iOS integration attempt $attempt failed or hung"
+            xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
+            tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
+            if [ "$attempt" -eq 1 ]; then
+              pkill -f xcodebuild || true
+              xcrun simctl shutdown "$UDID" || true
+              xcrun simctl boot "$UDID" || true
+              xcrun simctl bootstatus "$UDID" -b
+            fi
+          done
+          exit 1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots/**/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-logs-${{ matrix.device }}
+          path: ${{ runner.temp }}/sim-*.log
+          if-no-files-found: ignore
+  android-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            profile: ''
+          - device: tablet
+            profile: Nexus 7
+    # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
+    runs-on: ubuntu-latest
+    needs: android
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle*
+            app/android/**/gradle-wrapper.properties
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+      - run: flutter pub get
+        working-directory: app
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          working-directory: app
+          # The action runs each script line independently. Keep the test and
+          # collection in one shell and propagate the test exit code afterward.
+          script: >-
+            status=0;
+            flutter test integration_test --no-uninstall --reporter expanded || status=$?;
+            mkdir -p "$RUNNER_TEMP/screenshots";
+            adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
+            tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
+            exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screenshots-${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7

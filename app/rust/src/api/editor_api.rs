@@ -1,0 +1,183 @@
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use engine_lopdf::LopdfEditor;
+use pdfapp_core::editor::{BlankPageSize, EditError, PdfEditor};
+use pdfapp_core::recovery;
+
+#[flutter_rust_bridge::frb(opaque)]
+pub struct EditorSession {
+    editor: Mutex<LopdfEditor>,
+}
+
+impl EditorSession {
+    pub fn open(path: String) -> Result<Self, String> {
+        Self::open_in(path, None)
+    }
+
+    pub fn open_in(path: String, workspace: Option<String>) -> Result<Self, String> {
+        let path = Path::new(&path);
+        let workspace = workspace.map_or_else(|| workspace_for_path(path), PathBuf::from);
+        let editor = LopdfEditor::open_in(path, &workspace).map_err(edit_error)?;
+        Ok(Self {
+            editor: Mutex::new(editor),
+        })
+    }
+
+    pub fn create_blank(
+        width: f32,
+        height: f32,
+        page_count: u32,
+        workspace: String,
+    ) -> Result<Self, String> {
+        let editor =
+            LopdfEditor::new_blank_in(width, height, page_count as usize, Path::new(&workspace))
+                .map_err(edit_error)?;
+        Ok(Self {
+            editor: Mutex::new(editor),
+        })
+    }
+
+    pub fn page_count(&self) -> Result<u32, String> {
+        self.with_editor(|editor| Ok(editor.page_count() as u32))
+    }
+
+    pub fn rotate(&self, pages: Vec<u32>, degrees: i32) -> Result<(), String> {
+        self.with_editor(|editor| editor.rotate_pages(&indices(pages), degrees))
+    }
+
+    pub fn delete(&self, pages: Vec<u32>) -> Result<(), String> {
+        self.with_editor(|editor| editor.delete_pages(&indices(pages)))
+    }
+
+    pub fn reorder(&self, order: Vec<u32>) -> Result<(), String> {
+        self.with_editor(|editor| editor.reorder_pages(&indices(order)))
+    }
+
+    pub fn insert_blank(&self, index: u32) -> Result<(), String> {
+        self.with_editor(|editor| {
+            editor.insert_blank_page(index as usize, BlankPageSize::MatchAdjacent)
+        })
+    }
+
+    pub fn extract(&self, pages: Vec<u32>, path: String) -> Result<(), String> {
+        self.with_editor(|editor| {
+            editor
+                .extract_pages(&indices(pages))?
+                .save(Path::new(&path))
+        })
+    }
+
+    pub fn save(&self, path: String) -> Result<(), String> {
+        self.with_editor(|editor| editor.save(Path::new(&path)))
+    }
+
+    fn with_editor<T>(
+        &self,
+        action: impl FnOnce(&mut LopdfEditor) -> Result<T, EditError>,
+    ) -> Result<T, String> {
+        let mut editor = self.editor.lock().map_err(|e| e.to_string())?;
+        action(&mut editor).map_err(edit_error)
+    }
+}
+
+pub fn merge_pdfs(paths: Vec<String>, output: String) -> Result<(), String> {
+    if paths.len() < 2 {
+        return Err("select at least two PDFs to merge".to_owned());
+    }
+    let workspace = workspace_for_path(Path::new(&output));
+    let inputs = paths
+        .iter()
+        .map(|path| LopdfEditor::open_in(Path::new(path), &workspace))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(edit_error)?;
+    let documents: Vec<_> = inputs.iter().collect();
+    LopdfEditor::merge(&documents)
+        .and_then(|mut editor| editor.save(Path::new(&output)))
+        .map_err(edit_error)
+}
+
+pub struct PendingPdfEdit {
+    pub target_path: String,
+    pub candidate_path: String,
+}
+
+/// Use the same app-private workspace supplied when opening an editor.
+pub fn recover_pdf_saves(workspace: Option<String>) -> Result<Vec<PendingPdfEdit>, String> {
+    recovery::recover_pending(&workspace_path(workspace))
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|entry| {
+            Ok(PendingPdfEdit {
+                target_path: path_string(entry.target)?,
+                candidate_path: path_string(entry.candidate)?,
+            })
+        })
+        .collect()
+}
+
+pub fn discard_recovered_pdf(
+    workspace: Option<String>,
+    candidate_path: String,
+) -> Result<(), String> {
+    recovery::discard_pending(&workspace_path(workspace), Path::new(&candidate_path))
+        .map_err(|e| e.to_string())
+}
+
+pub fn validate_pdf(path: String) -> Result<u32, String> {
+    let count = engine_lopdf::validate(Path::new(&path)).map_err(edit_error)?;
+    u32::try_from(count).map_err(|e| e.to_string())
+}
+
+pub fn pdf_has_digital_signature(path: String) -> Result<bool, String> {
+    engine_lopdf::has_digital_signature(Path::new(&path)).map_err(edit_error)
+}
+
+fn workspace_path(workspace: Option<String>) -> PathBuf {
+    workspace.map_or_else(recovery::default_workspace, PathBuf::from)
+}
+
+// Existing Flutter callers supply an app-owned organizer snapshot or export
+// path. Resolve both to the app support directory on mobile.
+fn workspace_for_path(_path: &Path) -> PathBuf {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        if let Some(outputs) = _path
+            .ancestors()
+            .find(|p| p.file_name().is_some_and(|name| name == "pdf-outputs"))
+        {
+            if let Some(support) = outputs.parent() {
+                return support.join("pdf-editor");
+            }
+        }
+        if let Some(directory) = _path.parent().filter(|dir| {
+            dir.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("page-organizer-"))
+        }) {
+            if let Some(container) = directory.parent().and_then(Path::parent) {
+                #[cfg(target_os = "android")]
+                return container.join("files/pdf-editor");
+                #[cfg(target_os = "ios")]
+                return container.join("Library/Application Support/pdf-editor");
+            }
+        }
+    }
+    recovery::default_workspace()
+}
+
+fn path_string(path: PathBuf) -> Result<String, String> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "save journal path is not Unicode".to_owned())
+}
+
+fn edit_error(error: EditError) -> String {
+    match error {
+        EditError::DigitallySigned => format!("digitally_signed: {error}"),
+        _ => error.to_string(),
+    }
+}
+
+fn indices(pages: Vec<u32>) -> Vec<usize> {
+    pages.into_iter().map(|page| page as usize).collect()
+}

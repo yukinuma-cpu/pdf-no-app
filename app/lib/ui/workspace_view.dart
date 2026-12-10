@@ -1,0 +1,1026 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart' hide Split;
+import 'package:pdfrx/pdfrx.dart';
+
+import '../documents/workspace_documents.dart';
+import '../editor/page_edit_flow.dart';
+import '../platform/file_access.dart';
+import '../print/pdf_printer.dart';
+import '../home/settings_store.dart';
+import '../workspace/workspace.dart';
+import 'reader_toolbar.dart';
+
+/// タブ・分割・フローティングを表示するワークスペース画面。
+/// この画面には広告を表示しない（D-002）。
+class WorkspacePage extends StatefulWidget {
+  const WorkspacePage({
+    super.key,
+    required this.initial,
+    required this.ids,
+    required this.documents,
+    required this.onChanged,
+    required this.display,
+    required this.onDisplayChanged,
+  });
+
+  final Workspace initial;
+  final IdGen ids;
+  final WorkspaceDocuments documents;
+  final ValueChanged<Workspace> onChanged;
+  final ValueNotifier<DisplaySettings> display;
+  final Future<void> Function(DisplaySettings) onDisplayChanged;
+
+  @override
+  State<WorkspacePage> createState() => _WorkspacePageState();
+}
+
+class _WorkspacePageState extends State<WorkspacePage> {
+  late Workspace _w = widget.initial;
+  final _readers = <String, ReaderActions>{};
+  bool _fullScreen = false;
+  bool _fileAction = false;
+  Future<void> _systemUiChange = Future.value();
+
+  void _toggleFullScreen() {
+    FocusScope.of(context).unfocus();
+    setState(() => _fullScreen = !_fullScreen);
+    _setSystemUi(_fullScreen);
+  }
+
+  void _setSystemUi(bool immersive) {
+    _systemUiChange = _systemUiChange
+        .then((_) async {
+          await SystemChrome.setEnabledSystemUIMode(
+            immersive ? SystemUiMode.immersive : SystemUiMode.edgeToEdge,
+          );
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            // Keep dispatch order without waiting for the optional native reply.
+            unawaited(
+              const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
+                  .invokeMethod<void>('setImmersive', immersive)
+                  .catchError(
+                    (Object error) => debugPrint('system UI: $error'),
+                  ),
+            );
+          }
+        })
+        .catchError((Object error) => debugPrint('system UI: $error'));
+  }
+
+  @override
+  void dispose() {
+    if (_fullScreen) _setSystemUi(false);
+    super.dispose();
+  }
+
+  void _set(Workspace w) {
+    setState(() => _w = w);
+    widget.onChanged(w);
+  }
+
+  void _addViews(Workspace next) {
+    final existing = _w.allViews.map((view) => view.id).toSet();
+    for (final view in next.allViews) {
+      if (!existing.contains(view.id)) widget.documents.addShared(view);
+    }
+    _set(next);
+  }
+
+  Future<void> _close(String id) async {
+    final view = _w.allViews.where((view) => view.id == id).firstOrNull;
+    if (view == null) return;
+    final next = _w.closeView(id);
+    final closing = widget.documents.close(
+      view,
+      last: !next.openDocumentKeys.contains(view.documentKey),
+      afterUnmount: WidgetsBinding.instance.endOfFrame,
+    );
+    _set(next);
+    try {
+      await closing;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('閲覧位置の保存またはファイルの解放に失敗しました。')),
+        );
+      }
+    }
+  }
+
+  Future<void> _runFileAction(
+    Future<void> Function() action,
+    String failure,
+  ) async {
+    if (_fileAction) return;
+    setState(() => _fileAction = true);
+    try {
+      await action();
+    } on PlatformException catch (error) {
+      if (error.code != 'cancelled') _notice(failure);
+    } catch (error) {
+      debugPrint('$failure $error');
+      _notice(failure);
+    } finally {
+      if (mounted) setState(() => _fileAction = false);
+    }
+  }
+
+  void _notice(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _openOutput(PickedDocument copy, {ViewState? position}) async {
+    final next = await widget.documents.open(
+      _w,
+      copy,
+      widget.ids,
+      restore: false,
+      positionFrom: position,
+    );
+    if (mounted) {
+      _set(next);
+    } else {
+      final added = next.allViews.firstWhere(
+        (view) => view.documentKey == copy.documentKey,
+      );
+      await widget.documents.remove(added, last: true)();
+    }
+  }
+
+  Future<void> _organize(ViewState view) => _runFileAction(() async {
+    final key = view.documentKey;
+    final result = await organizePdf(
+      context,
+      title: widget.documents.title(key),
+      documentKey: key,
+      access: widget.documents.services.fileAccess,
+    );
+    if (result == null || !mounted) return;
+    final copy = result.copy;
+    if (copy != null) {
+      final current = _w.allViews.firstWhere(
+        (current) => current.id == view.id,
+      );
+      await _openOutput(
+        copy,
+        position: current.copyWith(
+          page: result.history.mappedPosition(current.page),
+        ),
+      );
+      return;
+    }
+    try {
+      final closePrevious = await widget.documents.reload(key, _w.allViews);
+      try {
+        if (!mounted) return;
+        var next = _w;
+        for (final current in _w.allViews.where(
+          (current) => current.documentKey == key,
+        )) {
+          _readers.remove(current.id);
+          next = next.updateView(
+            current.id,
+            (current) => current.copyWith(
+              page: result.history.mappedPosition(current.page),
+            ),
+          );
+        }
+        _set(next);
+        await WidgetsBinding.instance.endOfFrame;
+      } finally {
+        await closePrevious();
+      }
+    } catch (error) {
+      debugPrint('保存後の再読込: $error');
+      _notice('保存しました。表示を更新できなかったため、PDFを開き直してください。');
+    }
+  }, 'ページ整理を開けませんでした。');
+
+  Future<void> _merge() => _runFileAction(() async {
+    final result = await pickAndMergePdfs(
+      context,
+      widget.documents.services.fileAccess,
+    );
+    if (result != null && mounted) await _openOutput(result);
+  }, 'PDFを結合できませんでした。');
+
+  Future<void> _export(ViewState view) => _runFileAction(() async {
+    final path = await widget.documents.path(view);
+    await widget.documents.services.fileAccess.exportPdf(path);
+  }, 'PDFを書き出せませんでした。');
+
+  void _positionChanged(ViewState view) {
+    if (!mounted || !_w.visibleViewIds.contains(view.id)) return;
+    _w = _w.updateView(view.id, (_) => view);
+    widget.onChanged(_w);
+    widget.documents.schedulePosition(
+      view,
+      onError: () {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('閲覧位置を保存できませんでした。')));
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _w.visibleViewIds;
+    final focused = _w.groupById(_w.focusedGroupId)?.active;
+    final reader = focused == null || !visible.contains(focused.id)
+        ? null
+        : _readers[focused.id];
+    return PopScope<void>(
+      canPop: !_fullScreen && !_fileAction,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _fullScreen && !_fileAction) _toggleFullScreen();
+      },
+      child: Scaffold(
+        appBar: _fullScreen
+            ? null
+            : AppBar(
+                title: const Text('ワークスペース', overflow: TextOverflow.ellipsis),
+                actions: [
+                  IconButton(
+                    tooltip: '全画面',
+                    icon: const Icon(Icons.fullscreen),
+                    onPressed: _fileAction ? null : _toggleFullScreen,
+                  ),
+                  PopupMenuButton<VoidCallback>(
+                    enabled: !_fileAction,
+                    tooltip: 'ワークスペースの表示と操作',
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: _merge, child: const Text('PDFを結合')),
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.splitFocused(SplitAxis.horizontal, widget.ids),
+                        ),
+                        child: const Text('左右に分割'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.splitFocused(SplitAxis.vertical, widget.ids),
+                        ),
+                        child: const Text('上下に分割'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _addViews(
+                          _w.addFloating(focused?.documentKey, widget.ids),
+                        ),
+                        child: const Text('フローティングで開く'),
+                      ),
+                      for (final window in _w.floats.where(
+                        (window) => window.minimized,
+                      ))
+                        PopupMenuItem(
+                          value: () => _set(
+                            _w
+                                .updateFloating(
+                                  window.group.id,
+                                  (f) => f.copyWith(minimized: false),
+                                )
+                                .bringToFront(window.group.id),
+                          ),
+                          child: Text(
+                            'フローティングを復元: ${window.group.active == null ? '空のウィンドウ' : widget.documents.title(window.group.active!.documentKey)}',
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: _showDisplaySettings,
+                        child: const Text('表示設定'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+        body: AbsorbPointer(
+          absorbing: _fileAction,
+          child: SafeArea(
+            top: !_fullScreen,
+            bottom: !_fullScreen,
+            child: Column(
+              children: [
+                if (_fileAction) const LinearProgressIndicator(),
+                if (!_fullScreen && focused != null && reader != null)
+                  ReaderToolbar(
+                    key: ValueKey(focused.id),
+                    reader: reader,
+                    printDocument: PrintDocumentSource.fromFileAccess(
+                      fileAccess: widget.documents.services.fileAccess,
+                      documentKey: focused.documentKey,
+                      name: widget.documents.title(focused.documentKey),
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => Stack(
+                      children: [
+                        Positioned.fill(child: _pane(_w.root, visible)),
+                        for (final f in _w.floats)
+                          if (!f.minimized) _floating(f, box.biggest, visible),
+                        if (_fullScreen)
+                          PositionedDirectional(
+                            end: 12,
+                            bottom: 12,
+                            child: SafeArea(
+                              child: IconButton.filledTonal(
+                                tooltip: '全画面を終了',
+                                icon: const Icon(Icons.fullscreen_exit),
+                                onPressed: _fileAction
+                                    ? null
+                                    : _toggleFullScreen,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showDisplaySettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => SafeArea(
+        child: ValueListenableBuilder(
+          valueListenable: widget.display,
+          builder: (context, settings, _) {
+            Future<void> save(DisplaySettings next) async {
+              try {
+                await widget.onDisplayChanged(next);
+              } catch (_) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('表示設定を保存できませんでした。')),
+                );
+              }
+            }
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('表示設定', style: Theme.of(context).textTheme.titleLarge),
+                  DropdownButton<AppTheme>(
+                    isExpanded: true,
+                    value: settings.theme,
+                    items: const [
+                      DropdownMenuItem(
+                        value: AppTheme.system,
+                        child: Text('システム'),
+                      ),
+                      DropdownMenuItem(
+                        value: AppTheme.light,
+                        child: Text('ライト'),
+                      ),
+                      DropdownMenuItem(
+                        value: AppTheme.dark,
+                        child: Text('ダーク'),
+                      ),
+                    ],
+                    onChanged: (theme) {
+                      if (theme != null) save(settings.copyWith(theme: theme));
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('ページ色を反転'),
+                    value: settings.invertPages,
+                    onChanged: (invert) =>
+                        save(settings.copyWith(invertPages: invert)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _pane(PaneNode n, Set<String> visible) => switch (n) {
+    TabGroup() => _tabGroup(n, visible),
+    Split() => _split(n, visible),
+  };
+
+  Widget _split(Split s, Set<String> visible) {
+    final horizontal = s.axis == SplitAxis.horizontal;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final total = horizontal ? box.maxWidth : box.maxHeight;
+        if (total < 8) return const SizedBox.shrink();
+        final minimum = math.min(48.0, total / 2);
+        final a = (total * s.ratio).clamp(minimum, total - minimum);
+        final divider = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: (d) {
+            final delta = horizontal ? d.delta.dx : d.delta.dy;
+            _set(_w.setSplitRatio(s.id, (a + delta) / total));
+          },
+          child: Container(
+            width: horizontal ? 8 : null,
+            height: horizontal ? null : 8,
+            color: Theme.of(context).dividerColor,
+          ),
+        );
+        final children = [
+          if (!_fullScreen)
+            SizedBox(
+              width: horizontal ? a - 4 : null,
+              height: horizontal ? null : a - 4,
+              child: _pane(s.first, visible),
+            ),
+          divider,
+          Expanded(child: _pane(s.second, visible)),
+        ];
+        return horizontal
+            ? Row(children: children)
+            : Column(children: children);
+      },
+    );
+  }
+
+  Widget _tabGroup(TabGroup g, Set<String> visible) {
+    final focused = g.id == _w.focusedGroupId;
+    final active = g.active;
+    final revision = active == null
+        ? null
+        : widget.documents.revision(active.documentKey);
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(
+          color: focused ? scheme.primary : Colors.transparent,
+          width: 2,
+        ),
+      ),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (var i = 0; i < g.tabs.length; i++)
+                        _TabChip(
+                          label: widget.documents.title(g.tabs[i].documentKey),
+                          selected: i == g.activeIndex,
+                          onTap: () => _set(_w.activateTab(g.id, i)),
+                          onClose: () => _close(g.tabs[i].id),
+                        ),
+                    ],
+                  ),
+                ),
+                if (active != null && !_fullScreen)
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: '文書の操作',
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: () => _organize(active),
+                        child: const Text('ページを整理'),
+                      ),
+                      if (Uri.tryParse(active.documentKey)?.scheme == 'file')
+                        PopupMenuItem(
+                          value: () => _export(active),
+                          child: const Text('PDFを書き出す'),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: active == null || !visible.contains(active.id)
+                ? const Center(child: Text('タブがありません'))
+                : Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) {
+                      if (focused) return;
+                      _set(
+                        _w.floats.any((f) => f.group.id == g.id)
+                            ? _w.bringToFront(g.id)
+                            : _w.activateTab(g.id, g.activeIndex),
+                      );
+                    },
+                    child: _DocumentView(
+                      key: ValueKey((active.id, revision)),
+                      revision: revision,
+                      view: active,
+                      path: widget.documents.path(active),
+                      display: widget.display,
+                      onPositionChanged: (view) {
+                        if (widget.documents.revision(view.documentKey) ==
+                            revision) {
+                          _positionChanged(view);
+                        }
+                      },
+                      onReady: (reader) {
+                        if (widget.documents.revision(active.documentKey) ==
+                            revision) {
+                          setState(() => _readers[active.id] = reader);
+                        }
+                      },
+                      onDetach: (reader) {
+                        if (identical(_readers[active.id], reader)) {
+                          _readers.remove(active.id);
+                        }
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _floating(FloatingWindow f, Size area, Set<String> visible) {
+    final maxX = math.max(0.0, area.width - f.width);
+    final maxY = math.max(0.0, area.height - f.height);
+    return Positioned(
+      key: ValueKey(f.group.id),
+      left: f.x.clamp(0, maxX),
+      top: f.y.clamp(0, maxY),
+      width: math.min(f.width, area.width),
+      height: math.min(f.height, area.height),
+      child: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            if (!_fullScreen)
+              GestureDetector(
+                onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
+                onPanUpdate: (d) => _set(
+                  _w.updateFloating(
+                    f.group.id,
+                    (fw) => fw.copyWith(
+                      x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(0, maxX),
+                      y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(0, maxY),
+                    ),
+                  ),
+                ),
+                child: Container(
+                  height: 28,
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 8),
+                      const Icon(Icons.drag_indicator, size: 16),
+                      const Spacer(),
+                      IconButton(
+                        iconSize: 16,
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.minimize),
+                        onPressed: () {
+                          final next = _w.updateFloating(
+                            f.group.id,
+                            (fw) => fw.copyWith(minimized: true),
+                          );
+                          final group = next.allGroups.firstWhere(
+                            (g) =>
+                                g.active != null &&
+                                next.visibleViewIds.contains(g.active!.id),
+                            orElse: () => next.allGroups.first,
+                          );
+                          _set(next.copyWith(focusedGroupId: group.id));
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            Expanded(child: _tabGroup(f.group, visible)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TabChip extends StatelessWidget {
+  const _TabChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    required this.onClose,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+      child: InputChip(
+        label: Text(label, overflow: TextOverflow.ellipsis),
+        selected: selected,
+        onPressed: onTap,
+        onDeleted: onClose,
+        deleteButtonTooltipMessage: 'タブを閉じる',
+      ),
+    );
+  }
+}
+
+/// 表示中のビューだけがコントローラーと描画キャッシュを所有する。
+class _DocumentView extends StatefulWidget {
+  const _DocumentView({
+    super.key,
+    required this.view,
+    required this.path,
+    required this.revision,
+    required this.display,
+    required this.onPositionChanged,
+    required this.onReady,
+    required this.onDetach,
+  });
+
+  final ViewState view;
+  final Future<String> path;
+  final Object? revision;
+  final ValueListenable<DisplaySettings> display;
+  final ValueChanged<ViewState> onPositionChanged;
+  final ValueChanged<ReaderActions> onReady;
+  final ValueChanged<ReaderActions> onDetach;
+
+  @override
+  State<_DocumentView> createState() => _DocumentViewState();
+}
+
+const _invertedPages = ColorFilter.matrix([
+  -1,
+  0,
+  0,
+  0,
+  255,
+  0,
+  -1,
+  0,
+  0,
+  255,
+  0,
+  0,
+  -1,
+  0,
+  255,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
+const _originalPages = ColorFilter.matrix([
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+]);
+
+class _DocumentViewState extends State<_DocumentView> {
+  final _controller = PdfViewerController();
+  late final _reader = _PdfReader(_controller, widget.display);
+  late final _initialPage = widget.view.page + 1;
+  late final _params = PdfViewerParams(
+    onViewerReady: _ready,
+    onPageChanged: (_) => _queuePosition(),
+    errorBannerBuilder: (_, _, _, _) =>
+        const Center(child: Text('PDFを読み込めませんでした。')),
+    textSelectionParams: const PdfTextSelectionParams(),
+    customizeContextMenuItems: (_, items) {
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final label = switch (item.type) {
+          ContextMenuButtonType.copy => 'コピー',
+          ContextMenuButtonType.selectAll => 'すべて選択',
+          _ => item.label,
+        };
+        items[i] = ContextMenuButtonItem(
+          onPressed: item.onPressed,
+          type: item.type,
+          label: label,
+        );
+      }
+    },
+    linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _openLink),
+    pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
+  );
+  bool _restoring = true;
+  bool _positionQueued = false;
+  ViewState? _lastReported;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_queuePosition);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DocumentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final view = widget.view;
+    if (identical(view, _lastReported) ||
+        (view.page == oldWidget.view.page &&
+            view.savedZoom == oldWidget.view.savedZoom)) {
+      return;
+    }
+    _lastReported = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_restoring && identical(view, widget.view)) {
+        unawaited(_restore(view, jump: true));
+      }
+    });
+  }
+
+  Future<void> _ready(PdfDocument _, PdfViewerController controller) async {
+    await _restore(widget.view);
+    if (mounted && controller.isReady) widget.onReady(_reader);
+  }
+
+  Future<void> _restore(ViewState view, {bool jump = false}) async {
+    if (!_controller.isReady) return;
+    _restoring = true;
+    try {
+      if (jump && _controller.pageCount > 0) {
+        await _controller.goToPage(
+          pageNumber: view.page + 1,
+          duration: Duration.zero,
+        );
+      }
+      final zoom = view.savedZoom;
+      if (mounted &&
+          _controller.isReady &&
+          zoom != null &&
+          zoom.isFinite &&
+          zoom > 0 &&
+          (zoom - _controller.currentZoom).abs() > 0.001) {
+        await _controller.setZoom(
+          _controller.centerPosition,
+          zoom,
+          duration: Duration.zero,
+        );
+      }
+    } finally {
+      _restoring = false;
+      _queuePosition();
+    }
+  }
+
+  void _queuePosition() {
+    if (!mounted || _restoring || _positionQueued) return;
+    _positionQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _positionQueued = false;
+      if (!mounted || _restoring || !_controller.isReady) return;
+      final page = _controller.pageNumber;
+      final zoom = _controller.currentZoom;
+      if (page == null || !zoom.isFinite || zoom <= 0) return;
+      final previous = _lastReported ?? widget.view;
+      if (page - 1 != previous.page ||
+          previous.savedZoom == null ||
+          (zoom - previous.zoom).abs() > 0.001) {
+        final updated = widget.view.copyWith(page: page - 1, zoom: zoom);
+        _lastReported = updated;
+        widget.onPositionChanged(updated);
+      }
+      _reader.refreshPage();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _openLink(PdfLink link) {
+    if (link.dest != null && _controller.isReady) {
+      unawaited(_controller.goToDest(link.dest));
+      return;
+    }
+    final url = link.url;
+    if (url == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('外部リンク'),
+        content: SelectableText(url.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('閉じる'),
+          ),
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: url.toString()));
+              Navigator.pop(context);
+            },
+            child: const Text('リンクをコピー'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.onDetach(_reader);
+    _controller.removeListener(_queuePosition);
+    _reader.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: widget.path,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('PDFを読み込めませんでした。'));
+        }
+        final localPath = snapshot.data;
+        if (localPath == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return ValueListenableBuilder(
+          valueListenable: widget.display,
+          child: PdfViewer(
+            PdfDocumentRefFile(
+              localPath,
+              key: PdfDocumentRefKey(localPath, [widget.revision]),
+            ),
+            controller: _controller,
+            initialPageNumber: _initialPage,
+            params: _params,
+          ),
+          builder: (context, display, child) => ColorFiltered(
+            colorFilter: display.invertPages ? _invertedPages : _originalPages,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PdfReader extends ChangeNotifier implements ReaderActions {
+  _PdfReader(this.controller, this.display) {
+    searcher.addListener(notifyListeners);
+  }
+
+  final PdfViewerController controller;
+  final ValueListenable<DisplaySettings> display;
+  late final PdfTextSearcher searcher = PdfTextSearcher(
+    controller,
+    // A text-only ensureVisible can leave the previous page dominant after
+    // the search controls close and the viewport grows.
+    onNavigateToMatch: (controller, match) async {
+      if (controller.pageNumber != match.pageNumber) {
+        await controller.goToPage(
+          pageNumber: match.pageNumber,
+          anchor: PdfPageAnchor.center,
+        );
+      }
+      final index = searcher.currentIndex;
+      if (!_ready ||
+          index == null ||
+          !identical(searcher.matches[index], match)) {
+        return;
+      }
+      final bounds = controller.calcRectForRectInsidePage(
+        pageNumber: match.pageNumber,
+        rect: match.bounds,
+      );
+      final visible = controller.visibleRect;
+      if (!visible.contains(bounds.topLeft) ||
+          !visible.contains(bounds.bottomRight)) {
+        await controller.ensureVisible(bounds, margin: 50);
+      }
+    },
+  );
+  int _reportedPage = 0;
+  int _reportedCount = 0;
+  bool _disposed = false;
+
+  bool get _ready => !_disposed && controller.isReady;
+
+  @override
+  int get page => _ready ? controller.pageNumber ?? 1 : 1;
+
+  @override
+  int get pageCount => _ready ? controller.pageCount : 0;
+
+  void refreshPage() {
+    if (_reportedPage == page && _reportedCount == pageCount) return;
+    _reportedPage = page;
+    _reportedCount = pageCount;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> goToPage(int page) async {
+    if (_ready) await controller.goToPage(pageNumber: page);
+  }
+
+  @override
+  String get matchCount {
+    final count = searcher.matches.length;
+    if (searcher.isSearching) return '検索中（$count件）';
+    final index = searcher.currentIndex;
+    return index == null ? '$count件' : '${index + 1} / $count 件';
+  }
+
+  @override
+  bool get hasMatches => searcher.matches.isNotEmpty;
+
+  @override
+  void search(String query) {
+    if (!_ready) return;
+    if (query.trim().isEmpty) {
+      searcher.resetTextSearch();
+    } else {
+      searcher.startTextSearch(query.trim());
+    }
+  }
+
+  @override
+  Future<void> moveMatch({required bool forward}) async {
+    if (!_ready) return;
+    if (forward) {
+      await searcher.goToNextMatch();
+    } else {
+      await searcher.goToPrevMatch();
+    }
+  }
+
+  ReaderOutlineEntry _outlineEntry(PdfOutlineNode node) => ReaderOutlineEntry(
+    node.title,
+    node.children.map(_outlineEntry).toList(),
+    navigate: node.dest == null
+        ? null
+        : () {
+            if (_ready) unawaited(controller.goToDest(node.dest));
+          },
+  );
+
+  @override
+  Future<List<ReaderOutlineEntry>> loadOutline() async {
+    if (!_ready) return [];
+    final nodes = await controller.useDocument((doc) => doc.loadOutline());
+    return nodes?.map(_outlineEntry).toList() ?? [];
+  }
+
+  @override
+  Widget thumbnail(int page) {
+    if (!_ready) return const SizedBox.shrink();
+    final preview = PdfPageView(
+      document: controller.document,
+      pageNumber: page,
+      maximumDpi: 36,
+    );
+    return display.value.invertPages
+        ? ColorFiltered(colorFilter: _invertedPages, child: preview)
+        : preview;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    searcher.dispose();
+    super.dispose();
+  }
+}

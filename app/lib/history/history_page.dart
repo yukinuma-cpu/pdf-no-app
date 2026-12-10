@@ -1,0 +1,574 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app_services.dart';
+import '../platform/file_access.dart';
+import 'history_repository.dart';
+
+typedef OpenHistoryDocument = Future<void> Function(PickedDocument document);
+
+class HistoryPage extends StatefulWidget {
+  const HistoryPage({
+    super.key,
+    required this.services,
+    required this.onOpen,
+    this.initialTab = 0,
+    this.initialFavoritesOnly = false,
+  });
+
+  final AppServices services;
+  final OpenHistoryDocument onOpen;
+  final int initialTab;
+  final bool initialFavoritesOnly;
+
+  @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  static const _pageSize = 40;
+  final _scroll = ScrollController();
+  final _searchController = TextEditingController();
+  late bool _favorites = widget.initialFavoritesOnly;
+  bool _searchVisible = false;
+  String _query = '';
+  List<HistoryEntry> _timeline = [];
+  Map<int, int> _counts = {};
+  List<HistoryEntry> _dayEntries = [];
+  late DateTime _month;
+  int? _day;
+  int _timelineRequest = 0;
+  int _calendarRequest = 0;
+  bool _loading = false;
+  bool _more = true;
+  bool _timelineError = false;
+  bool _calendarError = false;
+
+  HistoryRepository get _history => widget.services.history;
+  bool get _filtered => _favorites || _query.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = widget.services.clock();
+    _month = DateTime(now.year, now.month);
+    _scroll.addListener(_loadNearEnd);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _loadNearEnd() {
+    if (_scroll.position.extentAfter < 240 &&
+        !_loading &&
+        _more &&
+        !_timelineError) {
+      _loadTimeline();
+    }
+  }
+
+  Future<void> _refresh() async {
+    await Future.wait([_loadTimeline(reset: true), _loadCalendar()]);
+  }
+
+  Future<void> _loadTimeline({bool reset = false}) async {
+    final request = ++_timelineRequest;
+    final previous = reset ? <HistoryEntry>[] : _timeline;
+    final limit = _filtered ? previous.length + _pageSize : _pageSize;
+    setState(() {
+      _loading = true;
+      _timelineError = false;
+      if (reset) _timeline = [];
+    });
+    try {
+      final List<HistoryEntry> rows;
+      if (_filtered) {
+        rows = await _history.search(
+          query: _query,
+          favoritesOnly: _favorites,
+          limit: limit,
+        );
+      } else if (previous.isEmpty) {
+        rows = await _history.timeline(limit: limit);
+      } else {
+        final cursor = previous.last;
+        rows = await _history.timelineAfter(
+          openId: cursor.openId,
+          openedMs: cursor.openedMs,
+          limit: limit,
+        );
+      }
+      if (!mounted || request != _timelineRequest) return;
+      setState(() {
+        _timeline = _filtered ? rows : [...previous, ...rows];
+        _more = rows.length == limit;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _timelineRequest) return;
+      setState(() {
+        _loading = false;
+        _timelineError = true;
+      });
+    }
+  }
+
+  Future<void> _loadCalendar() async {
+    final request = ++_calendarRequest;
+    final month = _month;
+    final day = _day;
+    try {
+      final days = await _history.calendarMonth(
+        year: month.year,
+        month: month.month,
+      );
+      final entries = day == null
+          ? <HistoryEntry>[]
+          : await _history.entriesOnDay(
+              year: month.year,
+              month: month.month,
+              day: day,
+            );
+      if (!mounted || request != _calendarRequest) return;
+      setState(() {
+        _calendarError = false;
+        _counts = {for (final day in days) day.day: day.count};
+        _dayEntries = entries
+            .where(
+              (entry) =>
+                  (!_favorites || entry.favorite) &&
+                  entry.displayName.toLowerCase().contains(
+                    _query.toLowerCase(),
+                  ),
+            )
+            .toList();
+      });
+    } catch (_) {
+      if (!mounted || request != _calendarRequest) return;
+      setState(() => _calendarError = true);
+    }
+  }
+
+  Future<void> _change(Future<void> Function() write) async {
+    try {
+      await write();
+      if (mounted) await _refresh();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('履歴を更新できませんでした。')));
+      }
+    }
+  }
+
+  Future<void> _open(HistoryEntry entry) async {
+    await widget.onOpen(
+      PickedDocument(documentKey: entry.docKey, displayName: entry.displayName),
+    );
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _delete(HistoryEntry entry) async {
+    final all = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('この履歴を削除'),
+              onTap: () => Navigator.pop(context, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: const Text('このファイルの履歴をすべて削除'),
+              subtitle: const Text('このファイルのしおりも削除されます。'),
+              onTap: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (all == null || !mounted) return;
+    await _change(
+      () => all
+          ? _history.deleteDocument(docKey: entry.docKey)
+          : _history.deleteOpen(openId: entry.openId),
+    );
+  }
+
+  Future<void> _recording() async {
+    await _change(() async {
+      final enabled = await _history.recordingEnabled();
+      if (!mounted) return;
+      final selected = await showDialog<bool>(
+        context: context,
+        builder: (context) => _RecordingDialog(enabled: enabled),
+      );
+      if (selected != null) {
+        await _history.setRecordingEnabled(enabled: selected);
+      }
+    });
+  }
+
+  Future<void> _retention() async {
+    await _change(() async {
+      final current = await _history.retentionDays();
+      if (!mounted) return;
+      final days = await showDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('保存期間'),
+          children: [
+            for (final value in [0, 30, 90, 365])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, value),
+                child: ListTile(
+                  title: Text(value == 0 ? '無期限' : '$value日'),
+                  trailing: (current ?? 0) == value
+                      ? const Icon(Icons.check)
+                      : null,
+                ),
+              ),
+          ],
+        ),
+      );
+      if (days == null) return;
+      await _history.setRetentionDays(days: days == 0 ? null : days);
+      await _history.applyRetention(
+        nowMs: widget.services.clock().millisecondsSinceEpoch,
+      );
+    });
+  }
+
+  Future<void> _clear() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('履歴をすべて削除しますか？'),
+        content: const Text('お気に入り、しおり、前回の閲覧位置も削除されます。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _change(_history.clearAll);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      initialIndex: widget.initialTab,
+      child: Scaffold(
+        appBar: AppBar(
+          title: _searchVisible
+              ? TextField(
+                  controller: _searchController,
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: 'ファイル名を検索'),
+                  onChanged: (value) {
+                    _query = value;
+                    _refresh();
+                  },
+                )
+              : const Text('閲覧履歴'),
+          actions: [
+            IconButton(
+              tooltip: _searchVisible ? '検索を閉じる' : '検索',
+              icon: Icon(_searchVisible ? Icons.close : Icons.search),
+              onPressed: () {
+                setState(() => _searchVisible = !_searchVisible);
+                if (!_searchVisible) {
+                  _searchController.clear();
+                  _query = '';
+                  _refresh();
+                }
+              },
+            ),
+            PopupMenuButton<Future<void> Function()>(
+              tooltip: '履歴の設定',
+              onSelected: (action) => action(),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: _recording, child: const Text('履歴の記録')),
+                PopupMenuItem(value: _retention, child: const Text('保存期間')),
+                PopupMenuItem(value: _clear, child: const Text('すべて削除')),
+              ],
+            ),
+          ],
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'タイムライン'),
+              Tab(text: 'カレンダー'),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 800),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      child: FilterChip(
+                        label: const Text('お気に入りのみ'),
+                        selected: _favorites,
+                        onSelected: (selected) {
+                          _favorites = selected;
+                          _refresh();
+                        },
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: TabBarView(children: [_timelineView(), _calendar()]),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(HistoryEntry entry) {
+    final time = entry.localTime;
+    return Dismissible(
+      key: ValueKey(entry.openId),
+      direction: DismissDirection.endToStart,
+      background: const ColoredBox(
+        color: Colors.red,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Icon(Icons.delete_outline, color: Colors.white),
+          ),
+        ),
+      ),
+      confirmDismiss: (_) async {
+        await _delete(entry);
+        return false;
+      },
+      child: ListTile(
+        title: Text(entry.displayName),
+        subtitle: Text(
+          '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+        ),
+        onTap: () => _open(entry),
+        onLongPress: () => _delete(entry),
+        trailing: IconButton(
+          tooltip: entry.favorite ? 'お気に入りを解除' : 'お気に入りに追加',
+          onPressed: () => _change(
+            () => _history.setFavorite(
+              docKey: entry.docKey,
+              favorite: !entry.favorite,
+            ),
+          ),
+          icon: Icon(entry.favorite ? Icons.star : Icons.star_border),
+        ),
+      ),
+    );
+  }
+
+  Widget _timelineView() {
+    final groups = <DateTime, List<HistoryEntry>>{};
+    for (final entry in _timeline) {
+      final time = entry.localTime;
+      final day = DateTime.utc(time.year, time.month, time.day);
+      groups.putIfAbsent(day, () => []).add(entry);
+    }
+    final days = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+    final rows = [
+      for (final day in days) ...[day, ...groups[day]!],
+    ];
+    return ListView.builder(
+      key: const PageStorageKey('history-timeline'),
+      controller: _scroll,
+      itemCount: rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index == rows.length) {
+          if (_timelineError) {
+            return TextButton(
+              onPressed: () => _loadTimeline(reset: rows.isEmpty),
+              child: const Text('履歴を再読み込み'),
+            );
+          }
+          if (_loading) return const Center(child: CircularProgressIndicator());
+          return rows.isEmpty
+              ? const Center(child: Text('履歴がありません'))
+              : const SizedBox.shrink();
+        }
+        return switch (rows[index]) {
+          final HistoryEntry entry => _row(entry),
+          final DateTime day => Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(
+              '${day.year}年${day.month}月${day.day}日',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          _ => const SizedBox.shrink(),
+        };
+      },
+    );
+  }
+
+  void _changeMonth(int delta) {
+    setState(() {
+      _month = DateTime(_month.year, _month.month + delta);
+      _day = null;
+      _counts = {};
+      _dayEntries = [];
+    });
+    _loadCalendar();
+  }
+
+  Widget _calendar() {
+    final offset = _month.weekday - DateTime.monday;
+    final lastDay = DateTime(_month.year, _month.month + 1, 0).day;
+    return ListView(
+      key: const PageStorageKey('history-calendar'),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            IconButton(
+              tooltip: '前の月',
+              onPressed: () => _changeMonth(-1),
+              icon: const Icon(Icons.chevron_left),
+            ),
+            Text(
+              '${_month.year}年${_month.month}月',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            IconButton(
+              tooltip: '次の月',
+              onPressed: () => _changeMonth(1),
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            for (final label in ['月', '火', '水', '木', '金', '土', '日'])
+              Expanded(child: Center(child: Text(label))),
+          ],
+        ),
+        for (var start = 1 - offset; start <= lastDay; start += 7)
+          Row(
+            children: [
+              for (var day = start; day < start + 7; day++)
+                Expanded(
+                  child: day < 1 || day > lastDay
+                      ? const SizedBox.shrink()
+                      : _dayCell(day),
+                ),
+            ],
+          ),
+        if (_calendarError)
+          TextButton(
+            onPressed: _loadCalendar,
+            child: const Text('カレンダーを再読み込み'),
+          ),
+        if (_day != null) ...[
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text('${_month.month}月$_day日の履歴'),
+          ),
+          for (final entry in _dayEntries) _row(entry),
+          if (_dayEntries.isEmpty)
+            const Padding(padding: EdgeInsets.all(8), child: Text('履歴がありません')),
+        ],
+      ],
+    );
+  }
+
+  Widget _dayCell(int day) {
+    final count = _counts[day];
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      selected: _day == day,
+      label: count == null ? '$day日' : '$day日、$count件',
+      child: InkWell(
+        key: ValueKey('calendar-day-$day'),
+        onTap: () {
+          setState(() {
+            _day = day;
+            _dayEntries = [];
+          });
+          _loadCalendar();
+        },
+        child: ColoredBox(
+          color: _day == day ? scheme.secondaryContainer : Colors.transparent,
+          child: SizedBox(
+            height: 48,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('$day'),
+                if (count != null) Badge(label: Text('$count')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecordingDialog extends StatefulWidget {
+  const _RecordingDialog({required this.enabled});
+  final bool enabled;
+
+  @override
+  State<_RecordingDialog> createState() => _RecordingDialogState();
+}
+
+class _RecordingDialogState extends State<_RecordingDialog> {
+  late bool _enabled = widget.enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('履歴の記録'),
+      content: SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('閲覧履歴を記録する'),
+        value: _enabled,
+        onChanged: (value) => setState(() => _enabled = value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _enabled),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}

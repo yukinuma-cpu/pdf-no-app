@@ -1,0 +1,302 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'page_history.dart';
+
+Future<bool> confirmPageAction(
+  BuildContext context,
+  String message,
+  String action,
+) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<String?> askPdfName(BuildContext context, String suggested) async {
+  var name = suggested;
+  return showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('ファイル名'),
+      content: TextFormField(
+        initialValue: suggested,
+        autofocus: true,
+        onChanged: (value) => name = value,
+        onFieldSubmitted: (value) => Navigator.pop(context, value),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, name),
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+}
+
+class PageOrganizer extends StatefulWidget {
+  const PageOrganizer({
+    super.key,
+    required this.title,
+    required this.history,
+    required this.thumbnail,
+    required this.onSaveAs,
+    required this.onExtract,
+    this.onOverwrite,
+  });
+
+  final String title;
+  final PageHistory history;
+  final Widget Function(OrganizedPage) thumbnail;
+  final Future<void> Function()? onOverwrite;
+  final Future<void> Function(String name) onSaveAs;
+  final Future<void> Function(List<int> pages, String name) onExtract;
+
+  @override
+  State<PageOrganizer> createState() => _PageOrganizerState();
+}
+
+class _PageOrganizerState extends State<PageOrganizer> {
+  PageHistory get _history => widget.history;
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+    } on PlatformException catch (error) {
+      switch (error.code) {
+        case 'cancelled':
+          break;
+        case 'original_changed':
+          _error('編集中に元のPDFが変更されました。別名で保存してください。');
+        case 'permission_lost':
+          _error('書き込みできません。別名で保存してください。');
+        default:
+          _error('処理に失敗しました。');
+      }
+    } catch (error) {
+      debugPrint('ページ整理: $error');
+      _error('処理に失敗しました。PDFを開き直してからお試しください。');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _error(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Widget _button(String label, IconData icon, VoidCallback? action) =>
+      IconButton(
+        tooltip: label,
+        icon: Icon(icon),
+        onPressed: _busy ? null : action,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _history.selectedIndices;
+    final hasSelection = selected.isNotEmpty;
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('ページを整理'),
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: '保存',
+              enabled: !_busy,
+              onSelected: (value) => _run(() async {
+                if (value == 'overwrite') {
+                  if (await confirmPageAction(
+                        context,
+                        '元のPDFを上書きしますか？',
+                        '上書き',
+                      ) &&
+                      mounted) {
+                    await widget.onOverwrite?.call();
+                  }
+                } else {
+                  final name = await askPdfName(
+                    context,
+                    '編集済み_${widget.title}',
+                  );
+                  if (name != null && mounted) await widget.onSaveAs(name);
+                }
+              }),
+              itemBuilder: (_) => [
+                if (widget.onOverwrite != null)
+                  PopupMenuItem(
+                    value: 'overwrite',
+                    enabled: _history.canUndo,
+                    child: const Text('上書き保存'),
+                  ),
+                const PopupMenuItem(value: 'copy', child: Text('別名保存')),
+              ],
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (_busy && ModalRoute.isCurrentOf(context) == true)
+                const LinearProgressIndicator(),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      '${_history.pages.length} ページ · ${selected.length} 選択',
+                    ),
+                  ],
+                ),
+              ),
+              Wrap(
+                children: [
+                  _button(
+                    '元に戻す',
+                    Icons.undo,
+                    _history.canUndo ? () => setState(_history.undo) : null,
+                  ),
+                  _button(
+                    'やり直す',
+                    Icons.redo,
+                    _history.canRedo ? () => setState(_history.redo) : null,
+                  ),
+                  _button(
+                    '左に回転',
+                    Icons.rotate_left,
+                    hasSelection
+                        ? () => setState(() => _history.rotate(-1))
+                        : null,
+                  ),
+                  _button(
+                    '右に回転',
+                    Icons.rotate_right,
+                    hasSelection
+                        ? () => setState(() => _history.rotate(1))
+                        : null,
+                  ),
+                  _button(
+                    '削除',
+                    Icons.delete_outline,
+                    hasSelection && selected.length < _history.pages.length
+                        ? () => _run(() async {
+                            if (await confirmPageAction(
+                                  context,
+                                  '${selected.length} ページを削除しますか？',
+                                  '削除',
+                                ) &&
+                                mounted) {
+                              setState(_history.deleteSelected);
+                            }
+                          })
+                        : null,
+                  ),
+                  _button(
+                    '白紙を挿入',
+                    Icons.note_add_outlined,
+                    () => setState(_history.insertBlank),
+                  ),
+                  _button(
+                    '選択ページを抽出',
+                    Icons.file_download_outlined,
+                    hasSelection
+                        ? () => _run(() async {
+                            final name = await askPdfName(
+                              context,
+                              '抽出_${widget.title}',
+                            );
+                            if (name != null && mounted) {
+                              await widget.onExtract(selected, name);
+                            }
+                          })
+                        : null,
+                  ),
+                ],
+              ),
+              Expanded(
+                child: ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  itemCount: _history.pages.length,
+                  onReorderItem: (from, to) {
+                    if (!_busy) setState(() => _history.move(from, to));
+                  },
+                  itemBuilder: (context, index) {
+                    final page = _history.pages[index];
+                    final label = page.original == null
+                        ? '白紙'
+                        : '元のページ ${page.original! + 1}';
+                    return ListTile(
+                      key: ValueKey('organizer-page-${page.id}'),
+                      selected: _history.isSelected(page.id),
+                      onTap: _busy
+                          ? null
+                          : () => setState(() => _history.toggle(page.id)),
+                      leading: Checkbox(
+                        semanticLabel: '${index + 1} ページを選択',
+                        value: _history.isSelected(page.id),
+                        onChanged: _busy
+                            ? null
+                            : (_) => setState(() => _history.toggle(page.id)),
+                      ),
+                      title: Row(
+                        children: [
+                          SizedBox(
+                            width: 72,
+                            height: 80,
+                            child: widget.thumbnail(page),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text('${index + 1} ページ\n$label')),
+                        ],
+                      ),
+                      trailing: ReorderableDragStartListener(
+                        key: ValueKey('organizer-drag-${page.id}'),
+                        index: index,
+                        enabled: !_busy,
+                        child: const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Icon(Icons.drag_handle, semanticLabel: '並べ替え'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

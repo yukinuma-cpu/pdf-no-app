@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "p02-edit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lopdf = { version = "0.48", default-features = false }
+pdf_oxide = { version = "0.3.78", default-features = false }
+hayro = "0.10"
+hayro-syntax = "0.10"
+getrandom = "0.4"

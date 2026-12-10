@@ -1,0 +1,29 @@
+# cargo-deny 設定（docs/LICENSE_POLICY.md）
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+# lopdf 0.48.0 (MIT, default features disabled) uses the existing allowlist.
+allow = [
+  "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "BSL-1.0",
+  "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "Unlicense",
+]
+# MPL-2.0 / LGPL / GPL / AGPL は許可リストに含めない（要相談・不採用）
+
+# 自作の非公開クレート（publish = false）はライセンス未決定のため検査対象外
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[advisories]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
