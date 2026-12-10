@@ -5,6 +5,7 @@ import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
 import 'platform/file_access.dart';
+import 'share/pdf_sharer.dart';
 import 'workspace/workspace_store.dart';
 
 class AppServices {
@@ -16,6 +17,7 @@ class AppServices {
     this.workspaceStore,
     DateTime Function()? clock,
     DocumentOpener? opener,
+    this.pdfSharer = const PrintingPdfSharer(),
   }) : bookmarks =
            bookmarks ??
            (history is InMemoryHistoryRepository
@@ -31,4 +33,5 @@ class AppServices {
   final JsonWorkspaceStore? workspaceStore;
   final DateTime Function() clock;
   final DocumentOpener opener;
+  final PdfSharer pdfSharer;
 }
