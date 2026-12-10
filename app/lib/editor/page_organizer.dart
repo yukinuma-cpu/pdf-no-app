@@ -1,8 +1,12 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
 import 'page_history.dart';
+import 'page_ranges.dart';
+
+enum _PageAction { duplicate, split, crop, resize }
 
 Future<bool> confirmPageAction(
   BuildContext context,
@@ -64,6 +68,8 @@ class PageOrganizer extends StatefulWidget {
     required this.onSaveAs,
     required this.onExtract,
     this.onOverwrite,
+    this.onSplit,
+    this.onCrop,
   });
 
   final String title;
@@ -72,6 +78,8 @@ class PageOrganizer extends StatefulWidget {
   final Future<void> Function()? onOverwrite;
   final Future<void> Function(String name) onSaveAs;
   final Future<void> Function(List<int> pages, String name) onExtract;
+  final Future<void> Function(List<PageRange> ranges, String name)? onSplit;
+  final Future<CropChoice?> Function(BuildContext context, int page)? onCrop;
 
   @override
   State<PageOrganizer> createState() => _PageOrganizerState();
@@ -125,6 +133,55 @@ class _PageOrganizerState extends State<PageOrganizer> {
         icon: Icon(icon),
         onPressed: _busy ? null : action,
       );
+
+  Future<void> _edit(_PageAction action, List<int> selected) async {
+    switch (action) {
+      case _PageAction.duplicate:
+        setState(() {
+          _history.duplicateSelected();
+        });
+      case _PageAction.split:
+        final ranges = await askSplitRanges(
+          context,
+          _history.pages.length,
+          selected,
+        );
+        if (ranges == null || !mounted) {
+          return;
+        }
+        final name = await askPdfName(context, widget.title);
+        if (name != null && mounted) {
+          await widget.onSplit?.call(ranges, name);
+        }
+      case _PageAction.crop:
+        final choice = await widget.onCrop?.call(context, selected.first);
+        if (choice == null || !mounted) {
+          return;
+        }
+        if (selected.length > 1) {
+          final apply = await confirmPageAction(
+            context,
+            choice.rect == null
+                ? '選択した全ページのトリミングをリセットしますか？'
+                : '選択した全ページに同じ矩形を適用しますか？',
+            '適用',
+          );
+          if (!apply || !mounted) {
+            return;
+          }
+        }
+        setState(() {
+          _history.cropSelected(choice.rect);
+        });
+      case _PageAction.resize:
+        final size = await askPageSize(context);
+        if (size != null && mounted) {
+          setState(() {
+            _history.resizeSelected(size);
+          });
+        }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -198,25 +255,37 @@ class _PageOrganizerState extends State<PageOrganizer> {
                   _button(
                     '元に戻す',
                     Icons.undo,
-                    _history.canUndo ? () => setState(_history.undo) : null,
+                    _history.canUndo
+                        ? () => setState(() {
+                            _history.undo();
+                          })
+                        : null,
                   ),
                   _button(
                     'やり直す',
                     Icons.redo,
-                    _history.canRedo ? () => setState(_history.redo) : null,
+                    _history.canRedo
+                        ? () => setState(() {
+                            _history.redo();
+                          })
+                        : null,
                   ),
                   _button(
                     '左に回転',
                     Icons.rotate_left,
                     hasSelection
-                        ? () => setState(() => _history.rotate(-1))
+                        ? () => setState(() {
+                            _history.rotate(-1);
+                          })
                         : null,
                   ),
                   _button(
                     '右に回転',
                     Icons.rotate_right,
                     hasSelection
-                        ? () => setState(() => _history.rotate(1))
+                        ? () => setState(() {
+                            _history.rotate(1);
+                          })
                         : null,
                   ),
                   _button(
@@ -230,7 +299,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
                                   '削除',
                                 ) &&
                                 mounted) {
-                              setState(_history.deleteSelected);
+                              setState(() {
+                                _history.deleteSelected();
+                              });
                             }
                           })
                         : null,
@@ -238,7 +309,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
                   _button(
                     '白紙を挿入',
                     Icons.note_add_outlined,
-                    () => setState(_history.insertBlank),
+                    () => setState(() {
+                      _history.insertBlank();
+                    }),
                   ),
                   _button(
                     '選択ページを抽出',
@@ -254,6 +327,33 @@ class _PageOrganizerState extends State<PageOrganizer> {
                             }
                           })
                         : null,
+                  ),
+                  PopupMenuButton<_PageAction>(
+                    tooltip: 'ページ操作',
+                    enabled: !_busy,
+                    onSelected: (action) => _run(() => _edit(action, selected)),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _PageAction.duplicate,
+                        enabled: hasSelection,
+                        child: const Text('複製'),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.split,
+                        enabled: widget.onSplit != null,
+                        child: const Text('分割…'),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.crop,
+                        enabled: hasSelection && widget.onCrop != null,
+                        child: const Text('トリミング…'),
+                      ),
+                      PopupMenuItem(
+                        value: _PageAction.resize,
+                        enabled: hasSelection,
+                        child: const Text('ページサイズ…'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -278,13 +378,17 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       selected: _history.isSelected(page.id),
                       onTap: _busy
                           ? null
-                          : () => setState(() => _history.toggle(page.id)),
+                          : () => setState(() {
+                              _history.toggle(page.id);
+                            }),
                       leading: Checkbox(
                         semanticLabel: '${index + 1} ページを選択',
                         value: _history.isSelected(page.id),
                         onChanged: _busy
                             ? null
-                            : (_) => setState(() => _history.toggle(page.id)),
+                            : (_) => setState(() {
+                                _history.toggle(page.id);
+                              }),
                       ),
                       title: Row(
                         children: [

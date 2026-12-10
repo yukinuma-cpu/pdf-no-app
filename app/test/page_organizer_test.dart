@@ -1,7 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/editor/page_edit_dialogs.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
+import 'package:pdf_no_app/editor/page_ranges.dart';
+
+Finder iconButton(String label) => find.byWidgetPredicate(
+  (widget) => widget is IconButton && widget.tooltip == label,
+);
 
 void main() {
   testWidgets('selects, rotates, deletes, undoes, inserts and extracts', (
@@ -28,7 +34,9 @@ void main() {
     }
 
     Future<void> button(String label) async {
-      await tester.tap(find.byTooltip(label));
+      await tester.tap(
+        label == '保存' ? find.byTooltip(label) : iconButton(label),
+      );
       await frame();
     }
 
@@ -66,5 +74,72 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '保存'));
     await frame();
     expect(saved, 'copy.pdf');
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('replays page actions and exports a split', (tester) async {
+    final history = PageHistory(3);
+    List<PageRange>? exported;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PageOrganizer(
+          title: 'test.pdf',
+          history: history,
+          thumbnail: (_) => const SizedBox.shrink(),
+          onSaveAs: (_) async {},
+          onExtract: (_, _) async {},
+          onSplit: (ranges, _) async {
+            exported = ranges;
+          },
+          onCrop: (context, _) => askPageCrop(
+            context,
+            const Size(100, 200),
+            const ColoredBox(color: Colors.white),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> menu(String label) async {
+      await tap(find.byTooltip('ページ操作'));
+      await tap(find.text(label));
+    }
+
+    await tap(find.byKey(const ValueKey('organizer-page-0')));
+    await menu('複製');
+    expect(history.pages.map((page) => page.original), [0, 0, 1, 2]);
+    await tap(iconButton('元に戻す'));
+    expect(history.pages, hasLength(3));
+    await tap(iconButton('やり直す'));
+    expect(history.pages, hasLength(4));
+
+    await menu('トリミング…');
+    await tester.drag(
+      find.byKey(const ValueKey((true, true))),
+      const Offset(20, 20),
+    );
+    await tester.pump();
+    await tap(find.widgetWithText(FilledButton, '適用'));
+    expect(history.edits.last.crop!.left, greaterThan(5));
+    expect(history.edits.last.crop!.top, greaterThan(10));
+    await tap(iconButton('元に戻す'));
+    expect(history.edits.last.kind, PageEditKind.duplicate);
+
+    await menu('ページサイズ…');
+    await tap(find.widgetWithText(FilledButton, '適用'));
+    expect(history.edits.last.size?.widthPt, closeTo(595.28, 0.01));
+    await tap(iconButton('元に戻す'));
+    expect(history.edits.last.kind, PageEditKind.duplicate);
+
+    await menu('分割…');
+    await tester.enterText(find.byType(TextFormField), '1-2, 3-4');
+    await tap(find.widgetWithText(FilledButton, '次へ'));
+    await tap(find.widgetWithText(FilledButton, '保存'));
+    expect(exported, [(start: 0, end: 2), (start: 2, end: 4)]);
+    expect(history.edits.single.kind, PageEditKind.duplicate);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }
