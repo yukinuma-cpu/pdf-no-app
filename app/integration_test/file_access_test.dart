@@ -17,10 +17,12 @@ void main() {
     addTearDown(() async => directory.delete(recursive: true));
     final original = File('${directory.path}/original file.pdf');
     final source = File('${directory.path}/working.pdf');
+    final snapshot = File('${directory.path}/snapshot.pdf');
     final key = original.uri.toString();
 
     await original.writeAsBytes([1, 2, 3, 4]);
     await source.writeAsBytes([9, 8]);
+    await original.copy(snapshot.path);
     expect(await access.isAccessible(key), isTrue);
 
     final opened = await access.openForRead(key);
@@ -30,8 +32,26 @@ void main() {
       await access.close(opened.handleId);
     }
 
-    await access.writeBack(key, source.path);
-    await access.recoverWriteBack(key);
+    // A same-length update still differs from the edit's snapshot.
+    await original.writeAsBytes([4, 3, 2, 1]);
+    await expectLater(
+      access.writeBack(key, source.path, expectedOriginal: snapshot.path),
+      throwsA(
+        isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          'original_changed',
+        ),
+      ),
+    );
+    expect(await original.readAsBytes(), [4, 3, 2, 1]);
+    await original.copy(snapshot.path);
+
+    await access.writeBack(key, source.path, expectedOriginal: snapshot.path);
+    expect(
+      await access.recoverWriteBack(key),
+      WriteBackRecoveryResult.resolved,
+    );
     final reopened = await access.openForRead(key);
     try {
       expect(reopened.handleId, isNot(opened.handleId));
