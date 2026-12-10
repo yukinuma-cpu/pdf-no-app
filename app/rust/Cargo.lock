@@ -532,6 +532,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forms"
+version = "0.0.1"
+dependencies = [
+ "annotations",
+ "lopdf",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1077,6 +1085,7 @@ dependencies = [
  "annotations",
  "engine_lopdf",
  "flutter_rust_bridge",
+ "forms",
  "lopdf",
  "pdfapp_core",
  "tempfile",
