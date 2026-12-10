@@ -71,6 +71,9 @@ class _LocalFileSelection extends FileAccess {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // iOS のカーソルはフェード・アニメーションで常にフレームを要求し、
+  // 検索欄にフォーカスがある間 settle() が終わらない（2026-12-10 CI で再発）。
+  EditableText.debugDeterministicCursor = true;
   setUpAll(() => bounded(initRust(), 'Rust initialization'));
 
   testWidgets('restores the saved tabs and page after rebuilding the app', (
