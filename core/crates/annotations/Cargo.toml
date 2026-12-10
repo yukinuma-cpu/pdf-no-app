@@ -16,7 +16,7 @@ lopdf = { version = "=0.48.0", default-features = false }
 pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
 sha2 = "0.11"
 subsetter = "=0.2.6"
-ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout", "glyph-names"] }
+skrifa = "=0.42.1"
 thiserror = "2"
 
 [dev-dependencies]

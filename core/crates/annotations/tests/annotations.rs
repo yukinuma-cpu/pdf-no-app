@@ -1827,8 +1827,14 @@ fn appearance_text<'a>(doc: &'a Document, id: &str) -> TestResult<(&'a Dictionar
 
 #[test]
 fn embedded_cff_survives_save_and_round_trip_with_supplementary_kanji() -> TestResult {
+    use skrifa::raw::{ps::cff::CffFontRef, TableProvider};
+    use skrifa::{FontRef, GlyphId, MetadataProvider};
+
     let bytes = noto_sans_jp()?;
-    let original = ttf_parser::Face::parse(&bytes, 0)?;
+    let original = FontRef::new(&bytes)?;
+    let charmap = original.charmap();
+    let hmtx = original.hmtx()?;
+    let units_per_em = original.head()?.units_per_em();
     let text = "日本語ABC𠮷A";
     let annotation = freetext_annotation(text);
     let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
@@ -1855,7 +1861,9 @@ fn embedded_cff_survives_save_and_round_trip_with_supplementary_kanji() -> TestR
     assert_eq!(font_file.dict.get(b"Subtype")?.as_name()?, b"CIDFontType0C");
     let cff_bytes = font_file.get_plain_content()?;
     assert!(cff_bytes.len() < 200_000 && cff_bytes.len() * 10 < bytes.len());
-    let cff = ttf_parser::cff::Table::parse(&cff_bytes).ok_or("invalid embedded CFF")?;
+    let cff = CffFontRef::new_cff(&cff_bytes, 0, None)?;
+    assert!(cff.is_cid());
+    let charset = cff.charset().ok_or("missing embedded CFF charset")?;
 
     assert_eq!(lines.len(), 1);
     let encoding = font.get_font_encoding(raw)?;
@@ -1863,21 +1871,25 @@ fn embedded_cff_survives_save_and_round_trip_with_supplementary_kanji() -> TestR
     assert_eq!(encoding.bytes_to_string(&lines[0])?, text);
     let widths = cid_font.get(b"W")?.as_array()?;
     assert_eq!(widths.len(), 2 * text.chars().collect::<HashSet<_>>().len());
-    for (code, ch) in lines[0].chunks_exact(2).zip(text.chars()) {
-        let cid = u16::from_be_bytes([code[0], code[1]]);
+    let (codes, remainder) = lines[0].as_chunks::<2>();
+    assert!(remainder.is_empty());
+    assert_eq!(codes.len(), text.chars().count());
+    let (widths, remainder) = widths.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (code, ch) in codes.iter().zip(text.chars()) {
+        let cid = u16::from_be_bytes(*code);
         assert_ne!(cid, 0);
         // subsetter uses identity in the rewritten CFF charset.
-        assert_eq!(cff.glyph_cid(ttf_parser::GlyphId(cid)), Some(cid));
+        assert_eq!(charset.string_id(GlyphId::from(cid))?.to_u16(), cid);
         let width = widths
-            .chunks_exact(2)
+            .iter()
             .find(|pair| pair[0].as_i64().ok() == Some(i64::from(cid)))
             .ok_or("missing CID width")?[1]
             .as_array()?[0]
             .as_float()?;
-        let gid = original.glyph_index(ch).ok_or("missing source glyph")?;
-        let expected = 1000.0
-            * f32::from(original.glyph_hor_advance(gid).ok_or("missing advance")?)
-            / f32::from(original.units_per_em());
+        let gid = charmap.map(ch).ok_or("missing source glyph")?;
+        let expected = 1000.0 * f32::from(hmtx.advance(gid).ok_or("missing advance")?)
+            / f32::from(units_per_em);
         assert!((width - expected).abs() < 0.01);
     }
     Ok(())

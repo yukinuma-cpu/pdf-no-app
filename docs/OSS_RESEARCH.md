@@ -88,7 +88,7 @@
 | R11 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
 
 | R12 | subsetter 0.2.6（Typst） | `subset`、`GlyphRemapper` | 通常依存（annotations） | MIT OR Apache-2.0 | 純 Rust | FreeText 用 CFF サブセット化 | 採用（ローカルのクレート配布物で確認）。外部ビューア検証は RD-18 |
-| R13 | ttf-parser 0.25.1 | `Face`、cmap・字幅・CFF charset | 通常依存（annotations） | MIT OR Apache-2.0 | 純 Rust | FreeText の文字・字幅・CID の取得 | 採用（ローカルのクレート配布物で確認） |
+| R13 | skrifa 0.42.1（read-fonts 0.39.2 を再公開） | cmap・字幅・フォントメトリクス・CFF charset | 通常依存（annotations、subsetter と共有） | MIT OR Apache-2.0 | 純 Rust | FreeText の文字・字幅・CID の取得 | 採用（ローカルのクレート配布物で確認） |
 | R14 | Noto Sans JP Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/JP） | `app/rust/assets/fonts/NotoSansJP-Regular.otf` | アプリ同梱フォント | OFL-1.1 | Android/iOS | FreeText のグリフ | 同梱ファイルと OFL 原文を確認。SHA-256 は `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
 
 ### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）

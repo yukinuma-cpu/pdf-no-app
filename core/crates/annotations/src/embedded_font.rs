@@ -2,8 +2,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
+use skrifa::instance::{LocationRef, Size};
+use skrifa::raw::{
+    ps::cff::CffFontRef,
+    tables::{
+        cmap::{Cmap, CmapSubtable, PlatformId},
+        os2::SelectionFlags,
+    },
+    TableProvider,
+};
+use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 use subsetter::GlyphRemapper;
-use ttf_parser::{Face, GlyphId, Tag};
 
 use crate::appearance::add_object;
 use crate::encoding::encode_utf16be_hex_string;
@@ -34,8 +43,19 @@ fn invalid_font(reason: impl std::fmt::Display) -> AnnotationError {
 
 impl EmbeddedFont {
     pub(crate) fn prepare(bytes: &[u8], text: &str) -> Result<Self, AnnotationError> {
-        let face = Face::parse(bytes, 0).map_err(invalid_font)?;
-        if face.tables().cff.is_none() {
+        let face = FontRef::from_index(bytes, 0).map_err(invalid_font)?;
+        let metrics = face.metrics(Size::unscaled(), LocationRef::default());
+        let bbox = metrics
+            .bounds
+            .ok_or_else(|| invalid_font("missing head bounds"))?;
+        if !(16..=16384).contains(&metrics.units_per_em) {
+            return Err(invalid_font("invalid units per em"));
+        }
+        face.maxp().map_err(invalid_font)?;
+        let (ascender, descender) = line_metrics(&face)?;
+        let cmap = face.cmap().ok();
+        let lookup = |ch| unicode_glyph(cmap.as_ref()?, ch);
+        if face.cff().is_err() {
             return Err(invalid_font("expected a CFF OpenType font"));
         }
         let mut mapped = BTreeMap::new();
@@ -44,33 +64,38 @@ impl EmbeddedFont {
         // encode_line (wrap_lines only trims a trailing one) and must not panic.
         for ch in text.chars().filter(|ch| *ch != '\n') {
             if let std::collections::btree_map::Entry::Vacant(entry) = mapped.entry(ch) {
-                let (displayed, gid) =
-                    match face.glyph_index(ch) {
-                        Some(gid) if gid.0 != 0 => (ch, gid),
-                        _ => {
-                            let gid = face.glyph_index('？').filter(|gid| gid.0 != 0).ok_or_else(
-                                || invalid_font(format!("no glyph for U+{:04X} or ？", ch as u32)),
-                            )?;
-                            ('？', gid)
-                        }
-                    };
-                remapper.remap(gid.0);
+                let (displayed, gid) = match lookup(ch) {
+                    Some(gid) => (ch, gid),
+                    _ => {
+                        let gid = lookup('？').ok_or_else(|| {
+                            invalid_font(format!("no glyph for U+{:04X} or ？", ch as u32))
+                        })?;
+                        ('？', gid)
+                    }
+                };
+                let gid = u16::try_from(gid.to_u32())
+                    .map_err(|_| invalid_font("glyph ID exceeds OpenType range"))?;
+                remapper.remap(gid);
                 entry.insert((displayed, gid));
             }
         }
 
         let subset = subsetter::subset(bytes, 0, &remapper).map_err(invalid_font)?;
-        let subset_face = Face::parse(&subset, 0).map_err(invalid_font)?;
-        let cff = subset_face
-            .tables()
-            .cff
-            .ok_or_else(|| invalid_font("missing subset CFF table"))?;
+        let subset_face = FontRef::new(&subset).map_err(invalid_font)?;
         let cff_bytes = subset_face
-            .raw_face()
-            .table(Tag::from_bytes(b"CFF "))
-            .ok_or_else(|| invalid_font("missing subset CFF data"))?;
+            .table_data(Tag::new(b"CFF "))
+            .ok_or_else(|| invalid_font("missing subset CFF data"))?
+            .as_bytes();
+        let cff = CffFontRef::new_cff(cff_bytes, 0, None).map_err(invalid_font)?;
+        if !cff.is_cid() {
+            return Err(invalid_font("expected CID-keyed subset CFF"));
+        }
+        let charset = cff
+            .charset()
+            .ok_or_else(|| invalid_font("missing subset charset"))?;
 
-        let em_scale = 1000.0 / f32::from(face.units_per_em());
+        let em_scale = 1000.0 / f32::from(metrics.units_per_em);
+        let hmtx = face.hmtx().ok();
         let mut glyphs = HashMap::new();
         let mut unicode = BTreeMap::new();
         let mut widths = BTreeMap::new();
@@ -78,13 +103,16 @@ impl EmbeddedFont {
             // The CFF charset is authoritative for CID → subset GID (ISO 32000-1
             // §9.7.4). CIDToGIDMap applies to CIDFontType2 only.
             let subset_gid = remapper
-                .get(gid.0)
+                .get(gid)
                 .ok_or_else(|| invalid_font("missing remapped glyph"))?;
-            let cid = cff
-                .glyph_cid(GlyphId(subset_gid))
-                .ok_or_else(|| invalid_font("missing subset CID"))?;
+            // CID-keyed CFF stores CIDs in the charset's SID fields.
+            let cid = charset
+                .string_id(GlyphId::from(subset_gid))
+                .map_err(invalid_font)?
+                .to_u16();
             let width = f32::from(
-                face.glyph_hor_advance(gid)
+                hmtx.as_ref()
+                    .and_then(|table| table.advance(GlyphId::from(gid)))
                     .ok_or_else(|| invalid_font("missing glyph advance"))?,
             ) * em_scale;
             glyphs.insert(
@@ -99,18 +127,17 @@ impl EmbeddedFont {
             widths.insert(cid, width);
         }
 
-        let bbox = face.global_bounding_box();
-        let metric = |value| Object::Real(f64::from(f32::from(value) * em_scale));
-        let ascent = f32::from(face.ascender()) * em_scale / 1000.0;
-        let leading = f32::from(face.height()) * em_scale / 1000.0;
+        let metric = |value: f32| Object::Real(f64::from(value * em_scale));
+        let ascent = ascender * em_scale / 1000.0;
+        let leading = (ascender - descender) * em_scale / 1000.0;
         let metrics = dictionary! {
             "Type" => "FontDescriptor",
             "Flags" => 4,
             "FontBBox" => vec![metric(bbox.x_min), metric(bbox.y_min), metric(bbox.x_max), metric(bbox.y_max)],
-            "ItalicAngle" => face.italic_angle(),
-            "Ascent" => metric(face.ascender()),
-            "Descent" => metric(face.descender()),
-            "CapHeight" => metric(face.capital_height().unwrap_or(face.ascender())),
+            "ItalicAngle" => metrics.italic_angle,
+            "Ascent" => metric(ascender),
+            "Descent" => metric(descender),
+            "CapHeight" => metric(metrics.cap_height.unwrap_or(ascender)),
             "StemV" => 80,
         };
         Ok(Self {
@@ -234,6 +261,53 @@ impl EmbeddedFont {
         cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
         cmap
     }
+}
+
+// Search Unicode subtables in font order so a mapping in a later table can
+// supply a glyph omitted by an earlier table.
+fn unicode_glyph(cmap: &Cmap<'_>, ch: char) -> Option<GlyphId> {
+    cmap.encoding_records().iter().find_map(|record| {
+        let table = record.subtable(cmap.offset_data()).ok()?;
+        let is_unicode = match (record.platform_id(), record.encoding_id()) {
+            (PlatformId::Unicode, _) | (PlatformId::Windows, 1) => true,
+            (PlatformId::Windows, 10) => {
+                matches!(table, CmapSubtable::Format12(_) | CmapSubtable::Format13(_))
+            }
+            _ => false,
+        };
+        is_unicode
+            .then(|| table.map_codepoint(ch))
+            .flatten()
+            .filter(|gid| *gid != GlyphId::NOTDEF)
+    })
+}
+
+// Keep the existing per-axis OS/2 fallback for fonts with a zero hhea metric.
+fn line_metrics(face: &FontRef<'_>) -> Result<(f32, f32), AnnotationError> {
+    let hhea = face.hhea().map_err(invalid_font)?;
+    let ascender = hhea.ascender().to_i16();
+    let descender = hhea.descender().to_i16();
+    let Ok(os2) = face.os2() else {
+        return Ok((f32::from(ascender), f32::from(descender)));
+    };
+    let typo_ascender = os2.s_typo_ascender();
+    let typo_descender = os2.s_typo_descender();
+    if os2.version() >= 4
+        && os2
+            .fs_selection()
+            .contains(SelectionFlags::USE_TYPO_METRICS)
+    {
+        return Ok((f32::from(typo_ascender), f32::from(typo_descender)));
+    }
+    let metric = |hhea: i16, typo: i16, win: f32| match (hhea, typo) {
+        (0, 0) => win,
+        (0, typo) => f32::from(typo),
+        (hhea, _) => f32::from(hhea),
+    };
+    Ok((
+        metric(ascender, typo_ascender, f32::from(os2.us_win_ascent())),
+        metric(descender, typo_descender, -f32::from(os2.us_win_descent())),
+    ))
 }
 
 fn subset_name(document: &Document) -> Result<String, AnnotationError> {
