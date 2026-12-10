@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../print/pdf_printer.dart';
+
+enum _ReaderMenuAction { print }
+
 /// Viewer actions expose only data and callbacks to the toolbar.
 abstract interface class ReaderActions implements Listenable {
   int get page;
@@ -25,9 +29,16 @@ class ReaderOutlineEntry {
 }
 
 class ReaderToolbar extends StatefulWidget {
-  const ReaderToolbar({super.key, required this.reader});
+  const ReaderToolbar({
+    super.key,
+    required this.reader,
+    this.printDocument,
+    this.printService = const PdfPrintService(),
+  });
 
   final ReaderActions reader;
+  final PrintDocumentSource? printDocument;
+  final PdfPrintService printService;
 
   @override
   State<ReaderToolbar> createState() => _ReaderToolbarState();
@@ -35,6 +46,7 @@ class ReaderToolbar extends StatefulWidget {
 
 class _ReaderToolbarState extends State<ReaderToolbar> {
   bool _searchOpen = false;
+  bool _printing = false;
 
   ReaderActions get _reader => widget.reader;
 
@@ -43,6 +55,26 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     final reader = _reader;
     if (_searchOpen) scheduleMicrotask(() => reader.search(''));
     super.dispose();
+  }
+
+  Future<void> _print() async {
+    final source = widget.printDocument;
+    if (source == null || _printing) return;
+    setState(() => _printing = true);
+    try {
+      await widget.printService.printDocument(source);
+    } on PdfPrintException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
+    } catch (error) {
+      debugPrint('PDFの印刷: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('PDFを印刷できませんでした。')));
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
   }
 
   Future<void> _jump() async {
@@ -203,6 +235,23 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                     onPressed: _thumbnails,
                     icon: const Icon(Icons.grid_view),
                   ),
+                  if (widget.printDocument != null)
+                    PopupMenuButton<_ReaderMenuAction>(
+                      enabled: !_printing,
+                      tooltip: 'リーダーメニュー',
+                      onSelected: (action) {
+                        switch (action) {
+                          case _ReaderMenuAction.print:
+                            unawaited(_print());
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.print,
+                          child: Text('印刷'),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),

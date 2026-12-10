@@ -38,6 +38,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore は統合済みで�
 - [x] **C6 ライブラリのファイル操作と画面**: アプリ専用領域でフォルダ整理、PDF のコピー、確認付き削除を実装。ホーム本体への接続は変更範囲確認待ち。
 
 ## 未検証（完了扱いにしない）
+- BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証。
 - 実機すべて（[REAL_DEVICE_CHECKLIST](REAL_DEVICE_CHECKLIST.md)）。C6 は RD-16。
 - ファイルアクセスのピッカー経由操作・再起動後の再オープン・書き戻し（統合テストは file:// 経路のみ）
 - モバイルでの描画速度・メモリ（P01 はデスクトップ代理値）

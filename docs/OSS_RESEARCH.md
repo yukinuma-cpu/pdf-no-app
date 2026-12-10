@@ -84,4 +84,26 @@
 | R7 | Ferrous 4f35b71 | `rust/src/api/pdf.rs::render_pdf_page`, `PdfGpuImageCache` | 参照（必要時 MIT 表示付きで部分コピー） | MIT | Android | キャッシュ・世代管理の参照 | — |
 | R8 | pdfium-binaries af6beb5 | `steps/08-licenses.sh` | 参照（ライセンス収集手順） | MIT | — | NOTICE 生成 | — |
 | R9 | [path_provider 2.1.6](https://pub.dev/packages/path_provider/versions/2.1.6) | `getApplicationSupportDirectory` | 通常依存（既存の推移依存を同じバージョンで直接指定） | BSD-3-Clause | Android/iOS | 履歴 DB とホーム設定の保存先 | 実機での起動を CI で確認予定 |
-| R10 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
+| R10 | [printing 5.15.1](https://pub.dev/packages/printing/versions/5.15.1)（`DavBfr/dart_pdf`） | `Printing.layoutPdf`（`PdfPrintAdapter` / `PrintingPdfAdapter` で隔離） | 通常依存（pub: `printing: 5.15.1`） | Apache-2.0（§3.1） | Android/iOS（PDFium 不使用） | 閲覧中 PDF の OS 標準印刷ダイアログ呼び出し | モック MethodChannel テストは CI 確認予定、実機印刷は未検証 |
+| R11 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
+
+### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）
+
+- **採用バージョン**: `printing: 5.15.1`（`app/pubspec.yaml` / `app/pubspec.lock`、sha256: `0f72f29f2e08b8453b7a45b6c7781eb792b1da3468bf0910be0eb3b1d6781f49`）
+- **LICENSE 原文の確認元**: pub.dev 配布アーカイブ `https://pub.dev/api/archives/printing-5.15.1.tar.gz` 内の `LICENSE` 原文（Apache License, Version 2.0）。Flutter の `LicenseRegistry` によりアプリ内「ライセンス」画面へ自動収集される。
+- **新規追加された推移的依存（`app/pubspec.lock` 差分・全 8 件、すべて pub.dev 配布アーカイブ内の `LICENSE` 原文で確認、許可ライセンスのみ）**:
+  - `pdf 3.13.1`: Apache-2.0（`pdf-3.13.1.tar.gz` の `LICENSE` 原文）
+  - `pdf_widget_wrapper 1.0.4`: Apache-2.0（`pdf_widget_wrapper-1.0.4.tar.gz` の `LICENSE` 原文）
+  - `barcode 2.2.9`: Apache-2.0（`barcode-2.2.9.tar.gz` の `LICENSE` 原文）
+  - `bidi 2.0.13`: MIT（`bidi-2.0.13.tar.gz` の `LICENSE` 原文）
+  - `path_parsing 1.1.0`: MIT（`path_parsing-1.1.0.tar.gz` の `LICENSE` 原文）
+  - `petitparser 7.3.0`: MIT（`petitparser-7.3.0.tar.gz` の `LICENSE` 原文）
+  - `qr 3.0.3`: BSD-3-Clause（`qr-3.0.3.tar.gz` の `LICENSE` 原文）
+  - `xml 7.2.0`: MIT（`xml-7.2.0.tar.gz` の `LICENSE` 原文）
+- **既存と共有される推移的依存（いずれも pub.dev 配布アーカイブ内の `LICENSE` 原文で確認、許可ライセンス）**:
+  - `http 1.6.0` (BSD-3-Clause), `image 4.13.1` (MIT), `meta 1.19.0` (BSD-3-Clause), `plugin_platform_interface 2.1.8` (BSD-3-Clause), `web 1.1.2` (BSD-3-Clause), `archive 4.7.1` (MIT), `crypto 3.0.8` (BSD-3-Clause), `vector_math 2.4.3` (BSD-3-Clause), `collection 1.19.1` (BSD-3-Clause)
+- **Android / iOS の使用経路（`printing-5.15.1.tar.gz` のソースで確認）**:
+  - **Android**: `Printing.layoutPdf`（`dynamicLayout: false`）→ MethodChannel `net.nfet.flutter.printing` (`printPdf`) → `PrintingJob`（`android.print.PrintDocumentAdapter` 継承）が `android.print.PrintManager.print()` 経由で OS 印刷スプーラへ PDF バイト列を書き出す（`onWrite` で `ParcelFileDescriptor` に出力）。`android/build.gradle` に追加の外部ネイティブ依存はなく、PDFium は使用しない。
+  - **iOS**: `Printing.layoutPdf` → `PrintJob`（`UIPrintPageRenderer` / `UIPrintInteractionControllerDelegate`）が `CGPDFDocument` で PDF を読み込み、`UIPrintInteractionController.shared` で OS 印刷ダイアログを表示して描画する（`drawPage`）。`ios/printing.podspec` / `ios/printing/Package.swift` に外部ネイティブ依存はなく、PDFium は使用しない。
+  - ※ デスクトップ向け実装（Windows / Linux / macOS）は本アプリの対象外。Rust 側クレート依存の追加もない。
+
