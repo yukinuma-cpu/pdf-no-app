@@ -12,9 +12,50 @@ import '../editor/page_edit_flow.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
+import '../src/rust/api/core_api.dart' as core;
 import '../workspace/workspace.dart';
 import 'page_layout.dart';
 import 'reader_toolbar.dart';
+
+typedef PdfDirectionReader = Future<String?> Function({required String path});
+
+Future<BindingDirection?> readDocumentBindingDirection({
+  required SettingsStore settings,
+  required String documentKey,
+  required Future<String> path,
+  required PdfDirectionReader readPdfDirection,
+}) async {
+  final String localPath;
+  try {
+    localPath = await path;
+  } catch (_) {
+    return null;
+  }
+  try {
+    final saved = await settings.loadDocumentBindingDirection(documentKey);
+    if (saved != null) {
+      return saved;
+    }
+  } catch (error) {
+    debugPrint('document binding settings: $error');
+  }
+  try {
+    return await readPdfDirection(path: localPath) == 'r2l'
+        ? BindingDirection.rightToLeft
+        : null;
+  } catch (error) {
+    debugPrint('PDF reading direction: $error');
+    return null;
+  }
+}
+
+class _DocumentBinding {
+  _DocumentBinding(this.revision);
+
+  final Object? revision;
+  BindingDirection? direction;
+  bool loaded = false;
+}
 
 /// タブ・分割・フローティングを表示するワークスペース画面。
 /// この画面には広告を表示しない（D-002）。
@@ -27,6 +68,7 @@ class WorkspacePage extends StatefulWidget {
     required this.onChanged,
     required this.display,
     required this.onDisplayChanged,
+    this.readPdfDirection = core.pdfReadingDirection,
   });
 
   final Workspace initial;
@@ -35,6 +77,7 @@ class WorkspacePage extends StatefulWidget {
   final ValueChanged<Workspace> onChanged;
   final ValueNotifier<DisplaySettings> display;
   final Future<void> Function(DisplaySettings) onDisplayChanged;
+  final PdfDirectionReader readPdfDirection;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -43,6 +86,7 @@ class WorkspacePage extends StatefulWidget {
 class _WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
   final _readers = <String, ReaderActions>{};
+  final _bindings = <String, _DocumentBinding>{};
   bool _fullScreen = false;
   bool _fileAction = false;
   Future<void> _systemUiChange = Future.value();
@@ -96,9 +140,13 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final view = _w.allViews.where((view) => view.id == id).firstOrNull;
     if (view == null) return;
     final next = _w.closeView(id);
+    final last = !next.openDocumentKeys.contains(view.documentKey);
+    if (last) {
+      _bindings.remove(view.documentKey);
+    }
     final closing = widget.documents.close(
       view,
-      last: !next.openDocumentKeys.contains(view.documentKey),
+      last: last,
       afterUnmount: WidgetsBinding.instance.endOfFrame,
     );
     _set(next);
@@ -351,8 +399,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       onAnnotations: () => _annotate(focused, reader.page - 1),
                       pageLayout: display.pageLayout,
                       onPageLayoutChanged: _setPageLayout,
-                      bindingDirection: display.bindingDirection,
-                      onBindingDirectionChanged: _setBindingDirection,
+                      bindingDirection:
+                          _bindings[focused.documentKey]?.direction ??
+                          display.bindingDirection,
+                      onBindingDirectionChanged: (direction) =>
+                          _saveDocumentBinding(focused.documentKey, direction),
                       bookmarks: (
                         repository: widget.documents.services.bookmarks,
                         docKey: focused.documentKey,
@@ -411,6 +462,50 @@ class _WorkspacePageState extends State<WorkspacePage> {
       return;
     }
     await _saveDisplaySettings(settings.copyWith(bindingDirection: direction));
+  }
+
+  _DocumentBinding _documentBinding(ViewState view, Object? revision) {
+    final key = view.documentKey;
+    final existing = _bindings[key];
+    if (existing != null && existing.revision == revision) {
+      return existing;
+    }
+    final binding = _DocumentBinding(revision);
+    _bindings[key] = binding;
+    unawaited(
+      readDocumentBindingDirection(
+        settings: widget.documents.services.settings,
+        documentKey: key,
+        path: widget.documents.path(view),
+        readPdfDirection: widget.readPdfDirection,
+      ).then((direction) {
+        if (mounted && identical(_bindings[key], binding)) {
+          setState(() {
+            binding.direction ??= direction;
+            binding.loaded = true;
+          });
+        }
+      }),
+    );
+    return binding;
+  }
+
+  Future<void> _saveDocumentBinding(
+    String key,
+    BindingDirection direction,
+  ) async {
+    try {
+      await widget.documents.services.settings.saveDocumentBindingDirection(
+        key,
+        direction,
+      );
+      final binding = _bindings[key];
+      if (mounted && binding != null) {
+        setState(() => binding.direction = direction);
+      }
+    } catch (_) {
+      _notice('文書の綴じ方向を保存できませんでした。');
+    }
   }
 
   Future<void> _saveDisplaySettings(DisplaySettings settings) async {
@@ -571,6 +666,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final revision = active == null
         ? null
         : widget.documents.revision(active.documentKey);
+    final binding = active != null && visible.contains(active.id)
+        ? _documentBinding(active, revision)
+        : null;
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -621,6 +719,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
           Expanded(
             child: active == null || !visible.contains(active.id)
                 ? const Center(child: Text('タブがありません'))
+                : binding?.loaded != true
+                ? const Center(child: CircularProgressIndicator())
                 : Listener(
                     behavior: HitTestBehavior.translucent,
                     onPointerDown: (_) {
@@ -637,6 +737,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                       view: active,
                       path: widget.documents.path(active),
                       display: widget.display,
+                      documentBinding: binding?.direction,
                       onPositionChanged: (view) {
                         if (widget.documents.revision(view.documentKey) ==
                             revision) {
@@ -762,6 +863,7 @@ class _DocumentView extends StatefulWidget {
     required this.path,
     required this.revision,
     required this.display,
+    required this.documentBinding,
     required this.onPositionChanged,
     required this.onReady,
     required this.onDetach,
@@ -771,6 +873,7 @@ class _DocumentView extends StatefulWidget {
   final Future<String> path;
   final Object? revision;
   final ValueListenable<DisplaySettings> display;
+  final BindingDirection? documentBinding;
   final ValueChanged<ViewState> onPositionChanged;
   final ValueChanged<ReaderActions> onReady;
   final ValueChanged<ReaderActions> onDetach;
@@ -863,7 +966,8 @@ class _DocumentViewState extends State<_DocumentView> {
   late final _reader = _PdfReader(_controller, widget.display);
   late final _initialPage = widget.view.page + 1;
   late var _layoutMode = widget.display.value.pageLayout;
-  late var _bindingDirection = widget.display.value.bindingDirection;
+  late var _bindingDirection =
+      widget.documentBinding ?? widget.display.value.bindingDirection;
   late var _params = _createParams(_layoutMode, _bindingDirection);
 
   PdfViewerParams _createParams(
@@ -966,7 +1070,7 @@ class _DocumentViewState extends State<_DocumentView> {
 
   void _updateLayout(DisplaySettings display) {
     final mode = display.pageLayout;
-    final direction = display.bindingDirection;
+    final direction = widget.documentBinding ?? display.bindingDirection;
     if (mode == _layoutMode &&
         (mode == PageLayoutMode.single || direction == _bindingDirection)) {
       return;

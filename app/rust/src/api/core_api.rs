@@ -60,3 +60,8 @@ pub fn recover_interrupted_save(path: String) -> Result<String, String> {
         .map(|r| format!("{r:?}"))
         .map_err(|e| e.to_string())
 }
+
+/// PDF の右綴じ指定を返す。指定がない場合や読めない場合は None。
+pub fn pdf_reading_direction(path: String) -> Result<Option<String>, String> {
+    Ok(engine_lopdf::pdf_reading_direction(&PathBuf::from(path)).map(str::to_owned))
+}
