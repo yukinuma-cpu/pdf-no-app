@@ -7,6 +7,7 @@ import '../editor/page_organizer.dart';
 import '../src/rust/api/annotation_api.dart';
 import 'annotation_errors.dart';
 import 'annotation_geometry.dart';
+import 'annotation_text.dart';
 
 abstract interface class AnnotationStore {
   Future<List<AnnotationDto>> listPage(int page);
@@ -16,19 +17,21 @@ abstract interface class AnnotationStore {
 
 typedef AnnotationPageInfo = ({Size size, bool rotated});
 
-enum _Tool { note, ink }
+enum _Tool { note, ink, freeText, highlight }
 
-enum _InkColor {
+enum _AnnotationColor {
   red('赤', Colors.red, ColorDto(r: 1, g: 0, b: 0)),
   blue('青', Colors.blue, ColorDto(r: 0, g: 0, b: 1)),
   black('黒', Colors.black, ColorDto(r: 0, g: 0, b: 0));
 
-  const _InkColor(this.label, this.preview, this.pdf);
+  const _AnnotationColor(this.label, this.preview, this.pdf);
 
   final String label;
   final Color preview;
   final ColorDto pdf;
 }
+
+const _highlightColor = ColorDto(r: 1, g: 1, b: 0);
 
 class AnnotationsPage<T extends Object> extends StatefulWidget {
   const AnnotationsPage({
@@ -41,6 +44,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     required this.canOverwrite,
     required this.save,
     this.refreshPreview,
+    this.textSource,
   });
 
   final String title;
@@ -51,6 +55,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final bool canOverwrite;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
+  final AnnotationTextSource? textSource;
 
   @override
   State<AnnotationsPage<T>> createState() => _AnnotationsPageState<T>();
@@ -60,14 +65,48 @@ class _AnnotationsPageState<T extends Object>
     extends State<AnnotationsPage<T>> {
   late int _page = widget.initialPage.clamp(0, widget.pages.length - 1);
   _Tool? _tool;
-  _InkColor _color = _InkColor.black;
+  _AnnotationColor _color = _AnnotationColor.black;
   bool _dirty = false;
   bool _busy = false;
   bool _confirmingDiscard = false;
   final _added = <String, AnnotationDto>{};
   final _stroke = <PointDto>[];
+  PointDto? _dragStart;
+  RectDto? _draftBox;
+  HighlightSelection? _draftHighlight;
+  List<AnnotationCharacter>? _characters;
+  bool _textLoadFailed = false;
+  int _textRequest = 0;
 
   AnnotationPageInfo get _info => widget.pages[_page];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPageText();
+  }
+
+  Future<void> _loadPageText() async {
+    final source = widget.textSource;
+    if (_info.rotated || source == null) {
+      return;
+    }
+    final request = ++_textRequest;
+    try {
+      final characters = await source.loadPage(_page);
+      if (mounted && request == _textRequest) {
+        setState(() {
+          _characters = characters.any(isSelectableCharacter) ? characters : [];
+        });
+      }
+    } catch (_) {
+      if (mounted && request == _textRequest) {
+        setState(() {
+          _textLoadFailed = true;
+        });
+      }
+    }
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) {
@@ -109,8 +148,11 @@ class _AnnotationsPageState<T extends Object>
     setState(() {
       _page = page;
       _tool = null;
-      _stroke.clear();
+      _characters = null;
+      _textLoadFailed = false;
+      _textRequest++;
     });
+    _loadPageText();
   }
 
   PointDto _point(Offset local, Size display) => pdfPointFromLocal(
@@ -180,6 +222,152 @@ class _AnnotationsPageState<T extends Object>
       ),
     );
   });
+
+  Future<void> _addFreeText(RectDto rect) => _run(() async {
+    var contents = '';
+    var fontSize = 12.0;
+    var color = _AnnotationColor.black;
+    final input =
+        await showDialog<
+          ({String text, double fontSize, _AnnotationColor color})
+        >(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('テキストを追加'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  autofocus: true,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(labelText: '本文'),
+                  onChanged: (value) => contents = value,
+                ),
+                DropdownButtonFormField<double>(
+                  initialValue: fontSize,
+                  decoration: const InputDecoration(labelText: '文字サイズ'),
+                  items: [
+                    for (final size in const [10.0, 12.0, 14.0, 18.0, 24.0])
+                      DropdownMenuItem(
+                        value: size,
+                        child: Text('${size.toInt()} pt'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    fontSize = value ?? fontSize;
+                  },
+                ),
+                DropdownButtonFormField<_AnnotationColor>(
+                  initialValue: color,
+                  decoration: const InputDecoration(labelText: '文字色'),
+                  items: [
+                    for (final option in _AnnotationColor.values)
+                      DropdownMenuItem(
+                        value: option,
+                        child: Text(option.label),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    color = value ?? color;
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('キャンセル'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, (
+                  text: contents,
+                  fontSize: fontSize,
+                  color: color,
+                )),
+                child: const Text('追加'),
+              ),
+            ],
+          ),
+        );
+    if (!mounted || input == null || input.text.trim().isEmpty) {
+      return;
+    }
+    await _add(
+      AnnotationDto(
+        id: '',
+        page: _page,
+        rect: rect,
+        opacity: 1,
+        contents: input.text,
+        subtype: AnnotationSubtype.freeText,
+        quadPoints: const [],
+        strokes: const [],
+        borderWidth: 0,
+        text: input.text,
+        fontSize: input.fontSize,
+        textColor: input.color.pdf,
+      ),
+    );
+  });
+
+  void _updateDrag(PointDto point) {
+    final start = _dragStart;
+    if (start == null) {
+      return;
+    }
+    setState(() {
+      if (_tool == _Tool.freeText) {
+        _draftBox = pdfRectBetween(start, point);
+      } else if (_tool == _Tool.highlight) {
+        _draftHighlight = selectHighlight(_characters!, start, point);
+      }
+    });
+  }
+
+  void _cancelDrag() {
+    setState(() {
+      _dragStart = null;
+      _draftBox = null;
+      _draftHighlight = null;
+    });
+  }
+
+  void _finishDrag(PointDto end) {
+    final start = _dragStart;
+    _cancelDrag();
+    if (start == null) {
+      return;
+    }
+    if (_tool == _Tool.freeText) {
+      final rect = pdfRectBetween(start, end);
+      if (rect.x2 > rect.x1 && rect.y2 > rect.y1) {
+        _addFreeText(rect);
+      }
+    } else if (_tool == _Tool.highlight) {
+      final selection = selectHighlight(_characters!, start, end);
+      if (selection != null) {
+        _run(
+          () => _add(
+            AnnotationDto(
+              id: '',
+              page: _page,
+              rect: selection.bounds,
+              color: _highlightColor,
+              opacity: 1,
+              contents: selection.contents,
+              subtype: AnnotationSubtype.highlight,
+              quadPoints: selection.quads,
+              strokes: const [],
+              borderWidth: 0,
+              fontSize: 0,
+            ),
+          ),
+        );
+      }
+    }
+  }
 
   void _finishInk() {
     final points = List<PointDto>.of(_stroke);
@@ -301,33 +489,57 @@ class _AnnotationsPageState<T extends Object>
         builder: (context, constraints) {
           final display = constraints.biggest;
           final active = !_busy && !_info.rotated;
+          final ink = active && _tool == _Tool.ink;
+          final select =
+              active && (_tool == _Tool.freeText || _tool == _Tool.highlight);
           return GestureDetector(
             key: const ValueKey('annotation-canvas'),
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
-            onTapUp: active && _tool == _Tool.note
-                ? (event) => _addNote(_point(event.localPosition, display))
+            onTapUp: active && (_tool == _Tool.note || _tool == _Tool.freeText)
+                ? (event) {
+                    final point = _point(event.localPosition, display);
+                    if (_tool == _Tool.note) {
+                      _addNote(point);
+                    } else {
+                      _addFreeText(defaultFreeTextRect(point, _info.size));
+                    }
+                  }
                 : null,
-            onPanStart: active && _tool == _Tool.ink
+            onPanStart: ink
                 ? (event) => setState(() {
                     _stroke
                       ..clear()
                       ..add(_point(event.localPosition, display));
                   })
+                : select
+                ? (event) {
+                    final point = _point(event.localPosition, display);
+                    _dragStart = point;
+                    _updateDrag(point);
+                  }
                 : null,
-            onPanUpdate: active && _tool == _Tool.ink
+            onPanUpdate: ink
                 ? (event) => setState(() {
                     final point = _point(event.localPosition, display);
                     if (_stroke.isNotEmpty && point != _stroke.last) {
                       _stroke.add(point);
                     }
                   })
+                : select
+                ? (event) => _updateDrag(_point(event.localPosition, display))
                 : null,
-            onPanEnd: active && _tool == _Tool.ink ? (_) => _finishInk() : null,
-            onPanCancel: active && _tool == _Tool.ink
+            onPanEnd: ink
+                ? (_) => _finishInk()
+                : select
+                ? (event) => _finishDrag(_point(event.localPosition, display))
+                : null,
+            onPanCancel: ink
                 ? () => setState(() {
                     _stroke.clear();
                   })
+                : select
+                ? _cancelDrag
                 : null,
             child: ClipRect(
               child: CustomPaint(
@@ -337,6 +549,8 @@ class _AnnotationsPageState<T extends Object>
                       .where((item) => item.page == _page)
                       .toList(),
                   draft: List.of(_stroke),
+                  draftBox: _draftBox,
+                  draftQuads: _draftHighlight?.quads ?? const [],
                   color: _color.preview,
                 ),
                 child: SizedBox.expand(child: widget.preview(_page)),
@@ -350,7 +564,7 @@ class _AnnotationsPageState<T extends Object>
 
   @override
   Widget build(BuildContext context) {
-    final idle = !_busy && _stroke.isEmpty;
+    final idle = !_busy && _stroke.isEmpty && _dragStart == null;
     final canAdd = idle && !_info.rotated;
     return PopScope<T>(
       canPop: !_dirty && !_busy,
@@ -426,11 +640,31 @@ class _AnnotationsPageState<T extends Object>
                     icon: const Icon(Icons.draw_outlined),
                     selectedIcon: const Icon(Icons.draw),
                   ),
+                  IconButton(
+                    tooltip: 'テキスト',
+                    isSelected: _tool == _Tool.freeText,
+                    onPressed: canAdd
+                        ? () => setState(() {
+                            _tool = _Tool.freeText;
+                          })
+                        : null,
+                    icon: const Icon(Icons.text_fields),
+                  ),
+                  IconButton(
+                    tooltip: 'ハイライト',
+                    isSelected: _tool == _Tool.highlight,
+                    onPressed: canAdd && (_characters?.isNotEmpty ?? false)
+                        ? () => setState(() {
+                            _tool = _Tool.highlight;
+                          })
+                        : null,
+                    icon: const Icon(Icons.highlight),
+                  ),
                   if (_tool == _Tool.ink)
-                    DropdownButton<_InkColor>(
+                    DropdownButton<_AnnotationColor>(
                       value: _color,
                       items: [
-                        for (final color in _InkColor.values)
+                        for (final color in _AnnotationColor.values)
                           DropdownMenuItem(
                             value: color,
                             child: Text(color.label),
@@ -445,6 +679,9 @@ class _AnnotationsPageState<T extends Object>
                 ],
               ),
               if (_info.rotated) const Text('回転したページには注釈を追加できません。'),
+              if (_characters?.isEmpty ?? false)
+                const Text('このページには選択できる文字がありません'),
+              if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
               Expanded(child: _canvas()),
             ],
           ),
@@ -469,17 +706,22 @@ class _AnnotationOverlay extends CustomPainter {
     required this.size,
     required this.annotations,
     required this.draft,
+    required this.draftBox,
+    required this.draftQuads,
     required this.color,
   });
 
   final Size size;
   final List<AnnotationDto> annotations;
   final List<PointDto> draft;
+  final RectDto? draftBox;
+  final List<QuadDto> draftQuads;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size display) {
     Offset toLocal(PointDto point) => localFromPdfPoint(point, size, display);
+    Rect toLocalRect(RectDto rect) => localFromPdfRect(rect, size, display);
 
     void drawStroke(List<PointDto> points, Color color, double width) {
       if (points.length < 2) {
@@ -502,16 +744,49 @@ class _AnnotationOverlay extends CustomPainter {
       );
     }
 
+    void drawHighlight(List<QuadDto> quads, double alpha) {
+      final paint = Paint()
+        ..color = const Color(0xFFFFFF00).withValues(alpha: alpha)
+        ..blendMode = BlendMode.multiply;
+      for (final quad in quads) {
+        canvas.drawRect(
+          Rect.fromPoints(toLocal(quad.points[0]), toLocal(quad.points[3])),
+          paint,
+        );
+      }
+    }
+
     for (final annotation in annotations) {
       if (annotation.subtype == AnnotationSubtype.text) {
-        final rect = annotation.rect;
         canvas.drawRect(
-          Rect.fromPoints(
-            toLocal(PointDto(x: rect.x1, y: rect.y2)),
-            toLocal(PointDto(x: rect.x2, y: rect.y1)),
-          ),
+          toLocalRect(annotation.rect),
           Paint()..color = Colors.amber,
         );
+      } else if (annotation.subtype == AnnotationSubtype.freeText) {
+        final rect = toLocalRect(annotation.rect);
+        final color = annotation.textColor!;
+        final painter = TextPainter(
+          text: TextSpan(
+            text: annotation.text,
+            style: TextStyle(
+              color: Color.from(
+                alpha: 1,
+                red: color.r,
+                green: color.g,
+                blue: color.b,
+              ),
+              fontSize: annotation.fontSize * display.width / size.width,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: rect.width);
+        canvas.save();
+        canvas.clipRect(rect);
+        painter.paint(canvas, rect.topLeft);
+        canvas.restore();
+        painter.dispose();
+      } else if (annotation.subtype == AnnotationSubtype.highlight) {
+        drawHighlight(annotation.quadPoints, annotation.opacity);
       }
       final ink = annotation.color;
       if (ink != null) {
@@ -525,6 +800,14 @@ class _AnnotationOverlay extends CustomPainter {
       }
     }
     drawStroke(draft, color, 2);
+    final box = draftBox;
+    if (box != null) {
+      canvas.drawRect(
+        toLocalRect(box),
+        Paint()..color = Colors.blue.withValues(alpha: .18),
+      );
+    }
+    drawHighlight(draftQuads, .45);
   }
 
   @override

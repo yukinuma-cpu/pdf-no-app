@@ -10,6 +10,7 @@ import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
 import 'annotation_errors.dart';
+import 'annotation_text.dart';
 import 'annotations_page.dart';
 
 typedef AnnotationEditResult = ({PickedDocument? copy});
@@ -156,6 +157,7 @@ Future<AnnotationEditResult?> editAnnotations(
                 decoration: const BoxDecoration(color: Colors.white),
               ),
               store: _SessionStore(editing),
+              textSource: _PdfrxTextSource(current),
               refreshPreview: refreshPreview,
               canOverwrite: writable,
               save: (name) async {
@@ -204,6 +206,37 @@ Future<AnnotationEditResult?> editAnnotations(
         debugPrint('注釈の一時ファイルの削除: $error');
       }
     }
+  }
+}
+
+class _PdfrxTextSource implements AnnotationTextSource {
+  const _PdfrxTextSource(this.document);
+
+  final ValueNotifier<PdfDocument> document;
+
+  @override
+  Future<List<AnnotationCharacter>> loadPage(int page) async {
+    final raw = await document.value.pages[page].loadText();
+    if (raw == null) {
+      return const [];
+    }
+    // PDFium supplies a box per Unicode scalar. Some backends supply boxes
+    // indexed by UTF-16 code unit, so use that index when the lengths match.
+    final utf16 = raw.charRects.length == raw.fullText.length;
+    final characters = <AnnotationCharacter>[];
+    var index = 0;
+    for (final rune in raw.fullText.runes) {
+      final text = String.fromCharCode(rune);
+      final box = index < raw.charRects.length ? raw.charRects[index] : null;
+      characters.add((
+        text: text,
+        rect: box == null || box.isEmpty
+            ? null
+            : RectDto(x1: box.left, y1: box.bottom, x2: box.right, y2: box.top),
+      ));
+      index += utf16 ? text.length : 1;
+    }
+    return characters;
   }
 }
 

@@ -1,9 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/annotations/annotation_text.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
 
 const _canvas = ValueKey('annotation-canvas');
+
+Finder _button(String tooltip) => find.byWidgetPredicate(
+  (widget) => widget is IconButton && widget.tooltip == tooltip,
+);
+
+class _TextSource implements AnnotationTextSource {
+  const _TextSource(this.characters);
+
+  final List<AnnotationCharacter> characters;
+
+  @override
+  Future<List<AnnotationCharacter>> loadPage(int page) async => characters;
+}
 
 class _Store implements AnnotationStore {
   final rows = <String, AnnotationDto>{};
@@ -15,7 +29,26 @@ class _Store implements AnnotationStore {
 
   @override
   Future<String> add(AnnotationDto annotation) async {
-    rows['added'] = annotation;
+    // Like the Rust session, store the annotation under the id it assigns.
+    rows['added'] = AnnotationDto(
+      id: 'added',
+      page: annotation.page,
+      rect: annotation.rect,
+      color: annotation.color,
+      opacity: annotation.opacity,
+      author: annotation.author,
+      contents: annotation.contents,
+      subtype: annotation.subtype,
+      quadPoints: annotation.quadPoints,
+      strokes: annotation.strokes,
+      borderWidth: annotation.borderWidth,
+      text: annotation.text,
+      fontSize: annotation.fontSize,
+      textColor: annotation.textColor,
+      borderColor: annotation.borderColor,
+      icon: annotation.icon,
+      unsupportedSubtype: annotation.unsupportedSubtype,
+    );
     return 'added';
   }
 
@@ -44,6 +77,7 @@ Future<void> _open(
   WidgetTester tester,
   _Store store, {
   bool rotated = false,
+  AnnotationTextSource? textSource,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -61,6 +95,7 @@ Future<void> _open(
                   ],
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
+                  textSource: textSource,
                   canOverwrite: true,
                   save: (_) async => true,
                 ),
@@ -87,7 +122,7 @@ Future<void> _showRoute(WidgetTester tester) async {
 }
 
 Future<void> _addNote(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('付箋を追加'));
+  await tester.tap(_button('付箋を追加'));
   await tester.pump();
   await tester.tapAt(_at(tester, .25, .30));
   await _showRoute(tester);
@@ -116,7 +151,7 @@ void main() {
   testWidgets('maps the pen gesture to a PDF ink stroke', (tester) async {
     final store = _Store();
     await _open(tester, store);
-    await tester.tap(find.byTooltip('手書き'));
+    await tester.tap(_button('手書き'));
     await tester.pump();
     await tester.tap(find.text('黒'));
     await tester.pumpAndSettle();
@@ -147,12 +182,12 @@ void main() {
     store.rows['note'] = _existing(AnnotationSubtype.text, 'note');
     store.rows['other'] = _existing(AnnotationSubtype.unsupported, 'other');
     await _open(tester, store);
-    await tester.tap(find.byTooltip('注釈一覧'));
+    await tester.tap(_button('注釈一覧'));
     await _showRoute(tester);
 
     expect(find.textContaining('作成者 A'), findsNWidgets(2));
     expect(find.textContaining('この種類は編集できません'), findsOneWidget);
-    await tester.tap(find.byTooltip('削除'));
+    await tester.tap(_button('削除'));
     await _showRoute(tester);
 
     expect(store.deletions, [(1, 'note')]);
@@ -176,28 +211,138 @@ void main() {
     expect(find.text('開く'), findsOneWidget);
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  testWidgets('disables both tools on a rotated page', (tester) async {
-    await _open(tester, _Store(), rotated: true);
+  testWidgets('adds multiline FreeText inside the dragged box', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    await tester.tap(_button('テキスト'));
+    await tester.pump();
+    final start = _at(tester, .75, .6);
+    await tester.dragFrom(start, _at(tester, .25, .25) - start);
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+
+    await tester.enterText(find.byType(TextField), '日本語\nABC');
+    await tester.tap(find.text('12 pt'));
+    await _showRoute(tester);
+    await tester.tap(find.text('18 pt').last);
+    await _showRoute(tester);
+    await tester.tap(find.text('黒'));
+    await _showRoute(tester);
+    await tester.tap(find.text('青').last);
+    await _showRoute(tester);
+    await tester.tap(find.text('追加'));
+    await _showRoute(tester);
+
+    final annotation = store.rows.values.single;
+    expect(annotation.page, 1);
+    expect(annotation.subtype, AnnotationSubtype.freeText);
+    expect(annotation.text, '日本語\nABC');
+    expect(annotation.contents, annotation.text);
+    expect(annotation.fontSize, 18);
+    expect(annotation.textColor, const ColorDto(r: 0, g: 0, b: 1));
+    expect(annotation.color, isNull);
+    expect(annotation.borderColor, isNull);
+    expect(annotation.borderWidth, 0);
+    expect(annotation.rect.x1, closeTo(50, .001));
+    expect(annotation.rect.y1, closeTo(80, .001));
+    expect(annotation.rect.x2, closeTo(150, .001));
+    expect(annotation.rect.y2, closeTo(150, .001));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('テキスト'), findsOneWidget);
+    expect(find.textContaining('日本語\nABC'), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('adds a 160 by 48 point text box on tap', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    await tester.tap(_button('テキスト'));
+    await tester.pump();
+    await tester.tapAt(_at(tester, .75, .9));
+    await _showRoute(tester);
+    await tester.enterText(find.byType(TextField), '端のテキスト');
+    await tester.tap(find.text('追加'));
+    await _showRoute(tester);
+    expect(
+      store.rows.values.single.rect,
+      const RectDto(x1: 40, y1: 0, x2: 200, y2: 48),
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('commits a multiline highlight on drag end and can delete it', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 30, y2: 160)),
+        (text: 'い', rect: RectDto(x1: 30, y1: 142, x2: 40, y2: 158)),
+        (text: '\n', rect: null),
+        (text: 'う', rect: RectDto(x1: 50, y1: 100, x2: 65, y2: 120)),
+      ]),
+    );
+    await tester.tap(_button('ハイライト'));
+    await tester.pump();
+    final gesture = await tester.startGesture(_at(tester, .125, .25));
+    await gesture.moveTo(_at(tester, .30, .45));
+    await tester.pump();
+    expect(store.rows, isEmpty);
+    await gesture.up();
+    await tester.pump();
+
+    final annotation = store.rows.values.single;
+    expect(annotation.page, 1);
+    expect(annotation.subtype, AnnotationSubtype.highlight);
+    expect(annotation.contents, 'あい\nう');
+    expect(annotation.color, const ColorDto(r: 1, g: 1, b: 0));
+    expect(annotation.opacity, 1);
+    expect(annotation.rect, const RectDto(x1: 20, y1: 100, x2: 65, y2: 160));
+    expect(annotation.quadPoints.map((quad) => quad.points), const [
+      [
+        PointDto(x: 20, y: 160),
+        PointDto(x: 40, y: 160),
+        PointDto(x: 20, y: 140),
+        PointDto(x: 40, y: 140),
+      ],
+      [
+        PointDto(x: 50, y: 120),
+        PointDto(x: 65, y: 120),
+        PointDto(x: 50, y: 100),
+        PointDto(x: 65, y: 100),
+      ],
+    ]);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('ハイライト'), findsOneWidget);
+    expect(find.textContaining('あい\nう'), findsOneWidget);
+    await tester.tap(_button('削除'));
+    await _showRoute(tester);
+    expect(store.deletions, [(1, 'added')]);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('disables highlighting on a page without text', (tester) async {
+    await _open(tester, _Store(), textSource: const _TextSource([]));
+    expect(find.text('このページには選択できる文字がありません'), findsOneWidget);
+    expect(tester.widget<IconButton>(_button('ハイライト')).onPressed, isNull);
+    expect(tester.widget<IconButton>(_button('テキスト')).onPressed, isNotNull);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('disables the add tools on a rotated page', (tester) async {
+    await _open(
+      tester,
+      _Store(),
+      rotated: true,
+      textSource: const _TextSource([
+        (text: 'A', rect: RectDto(x1: 20, y1: 140, x2: 30, y2: 160)),
+      ]),
+    );
     expect(find.text('回転したページには注釈を追加できません。'), findsOneWidget);
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (widget) => widget is IconButton && widget.tooltip == '付箋を追加',
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (widget) => widget is IconButton && widget.tooltip == '手書き',
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
+    for (final tool in ['付箋を追加', '手書き', 'テキスト', 'ハイライト']) {
+      expect(tester.widget<IconButton>(_button(tool)).onPressed, isNull);
+    }
   }, timeout: const Timeout(Duration(seconds: 60)));
 }
