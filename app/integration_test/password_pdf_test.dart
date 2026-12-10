@@ -67,7 +67,16 @@ void main() {
     await tester.enterText(find.byType(TextField), 'test1234');
     await tap(tester, find.widgetWithText(FilledButton, '開く'));
     await waitFor(tester, find.text('1 / 1'));
-    expect(title, findsNothing);
+    // iPad ではダイアログの閉じるアニメーション中にページ表示が先に出る。
+    // 二度目の入力要求が出る不具合なら、ここで待ち切れずに失敗する。
+    expect(
+      await pumpUntil(
+        tester,
+        'password dialog to close',
+        () => title.evaluate().isEmpty,
+      ),
+      isTrue,
+    );
     final viewer = find.byType(PdfViewer);
     expect(
       tester.widget<PdfViewer>(viewer).controller!.document.permissions,
@@ -83,6 +92,7 @@ void main() {
       }),
       isTrue,
     );
+    await tester.pump(const Duration(milliseconds: 500));
     expect(title, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   }, timeout: const Timeout(Duration(seconds: 60)));
