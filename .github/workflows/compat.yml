@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - core/crates/annotations/**
+      - core/crates/forms/**
       - app/rust/assets/fonts/**
       - tool/compat/**
       - .github/workflows/compat.yml
@@ -11,6 +12,7 @@ on:
     branches: [main, develop]
     paths:
       - core/crates/annotations/**
+      - core/crates/forms/**
       - app/rust/assets/fonts/**
       - tool/compat/**
       - .github/workflows/compat.yml
@@ -39,9 +41,13 @@ jobs:
       - name: Install viewers
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils mupdf-tools
+          sudo apt-get install -y --no-install-recommends poppler-utils mupdf-tools qpdf
           npm ci --prefix tool/compat --omit=optional --ignore-scripts
       - name: Generate fixtures
         run: cargo run --locked --manifest-path core/Cargo.toml -p annotations --example compat_samples -- "$RUNNER_TEMP/pdf-compat"
       - name: Verify annotations
         run: python3 tool/compat/check.py "$RUNNER_TEMP/pdf-compat" --report "$GITHUB_STEP_SUMMARY"
+      - name: Generate form fixtures
+        run: cargo run --locked --manifest-path core/Cargo.toml -p forms --example compat_forms -- "$RUNNER_TEMP/pdf-forms-compat"
+      - name: Verify forms
+        run: python3 tool/compat/check.py "$RUNNER_TEMP/pdf-forms-compat" --manifest forms_manifest.json --report "$GITHUB_STEP_SUMMARY" --append

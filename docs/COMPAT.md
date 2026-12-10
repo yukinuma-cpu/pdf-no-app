@@ -28,3 +28,36 @@ python3 tool/compat/check.py "$samples"
 
 ## 既知の差異（2026-12-11 初回 CI）
 - 90 度回転ページの付箋（Text）: Poppler・MuPDF は PDF 32000 12.5.6.4 に従いアイコンを正立のまま /Rect の左上基点で描くため、アイコンが /Rect の外に出る。検証では付箋のみ /Rect を四方に広げた範囲で描画を確認する。本アプリの注釈画面が回転ページで付箋アイコンをどう描くかは他ビューアと揃っていない可能性がある（未検証。RD-18 で Acrobat・iOS プレビューと見比べる）。
+
+## フォーム入力（AcroForm）の外部ビューア互換性
+
+同じ `annotation-compat` ワークフロー内で、`core/crates/forms/examples/compat_forms.rs` が生成した AcroForm 入力済み PDF（`forms.pdf`）と比較用の空ページ PDF（`forms-baseline.pdf`）、および `forms_manifest.json` を Poppler・MuPDF・pdf.js・qpdf で検証する。
+
+`/NeedAppearances` は `false` のまま保存し、ビューア側の自動再生成に頼らず本アプリが生成した `/AP /N` 外観ストリーム（Noto Sans JP サブセット埋め込み）だけで描画されることを確認する。対象は以下の 2 ページ・13 欄（計 15 ウィジェット）。
+
+- 1 ページ目（`/Rotate 0`）: 単一行テキスト（日本語・英数字・`𠮷`）、複数行テキスト、Comb（`MaxLen 6`）、右寄せテキスト（`/Q 2`）、チェックボックス ON / OFF、ラジオ 3 択（中央を選択・両端は未選択）、コンボボックス、リストボックス、`/MK /R 90` 回転テキスト欄
+- 2 ページ目（`/Rotate 90`）: 回転ページ上のテキスト欄、チェックボックス ON / OFF
+
+| 実装 | 自動確認する項目 |
+|---|---|
+| Poppler / qpdf | `pdfinfo` で開けること、`qpdf --check` で構造エラーがないこと、`pdftoppm`（72 dpi）の描画差分（値入り欄のインク検出、`/Q 2` の右寄せ位置、チェックなし・未選択ラジオの内側にインクがないこと＋オフ状態枠の描画） |
+| MuPDF | `mutool run` による `/NeedAppearances false`・`/V`・`/AS`・`/Rect`・`/AP /N` の照合、埋め込みフォントの `ToUnicode` による表示文字列の復元、`mutool draw`（72 dpi）の描画差分（Poppler と同条件） |
+| pdf.js | `getFieldObjects()` および `getAnnotations()` によるフィールド値（`/V`）・`/Rect` の照合、`getOperatorList(AnnotationMode.ENABLE)` による外観描画命令の検出（テキスト・コンボ・リストの `showText`、チェック ON / ラジオ選択のマーク描画、チェック OFF / ラジオ未選択にマーク命令がないこと） |
+
+ボタン欄（チェックボックス・ラジオ）のオフ状態は外枠・外円のみを `/AP /N /Off` で描くため、Poppler・MuPDF のラスタライズ照合では `/Rect` 全体で外枠のインク（12 画素以上）を確認しつつ、内側の領域（チェックボックスは四方 25%、ラジオは 26% 内側）の変化画素が 0 であることを検証する。
+
+### フォーム検証の実行方法
+
+Ubuntu では `poppler-utils`・`mupdf-tools`・`qpdf` を導入する。
+
+```sh
+sudo apt-get install poppler-utils mupdf-tools qpdf
+npm ci --prefix tool/compat --omit=optional --ignore-scripts
+forms="$(mktemp -d)"
+cargo run --offline --locked --manifest-path core/Cargo.toml -p forms --example compat_forms -- "$forms"
+python3 tool/compat/check.py "$forms" --manifest forms_manifest.json
+```
+
+### フォームの既知の差異・制約
+- pdf.js は `tool/compat/package.json` の追加依存（ネイティブ canvas 等）を増やさない方針のため、Node.js 上ではピクセルラスタライズではなく `getOperatorList` による描画命令検査を行う。ピクセル単位のラスタライズ照合は Poppler と MuPDF で実施する。
+- CI 上での初回実測および Acrobat・iOS プレビュー・Chrome（PDFium）での目視確認は未検証（CI 実行後に差異が見つかればここに追記する）。
