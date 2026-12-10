@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `entries`, `store`, `with_store`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`
 
 Future<void> historyOpen({required String dbPath}) =>
     RustLib.instance.api.crateApiHistoryApiHistoryOpen(dbPath: dbPath);
@@ -143,6 +143,66 @@ Future<int?> historyRetentionDays() =>
 
 Future<int> historyApplyRetention({required int nowMs}) =>
     RustLib.instance.api.crateApiHistoryApiHistoryApplyRetention(nowMs: nowMs);
+
+Future<int> bookmarkAdd({
+  required String docKey,
+  required int page,
+  required String name,
+  required int createdMs,
+}) => RustLib.instance.api.crateApiHistoryApiBookmarkAdd(
+  docKey: docKey,
+  page: page,
+  name: name,
+  createdMs: createdMs,
+);
+
+Future<void> bookmarkRename({required int id, required String name}) =>
+    RustLib.instance.api.crateApiHistoryApiBookmarkRename(id: id, name: name);
+
+Future<void> bookmarkDelete({required int id}) =>
+    RustLib.instance.api.crateApiHistoryApiBookmarkDelete(id: id);
+
+Future<List<BookmarkDto>> bookmarkList({String? docKey}) =>
+    RustLib.instance.api.crateApiHistoryApiBookmarkList(docKey: docKey);
+
+class BookmarkDto {
+  final int id;
+  final String docKey;
+  final int page;
+  final String name;
+  final int createdMs;
+  final String? displayName;
+
+  const BookmarkDto({
+    required this.id,
+    required this.docKey,
+    required this.page,
+    required this.name,
+    required this.createdMs,
+    this.displayName,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      docKey.hashCode ^
+      page.hashCode ^
+      name.hashCode ^
+      createdMs.hashCode ^
+      displayName.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BookmarkDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          docKey == other.docKey &&
+          page == other.page &&
+          name == other.name &&
+          createdMs == other.createdMs &&
+          displayName == other.displayName;
+}
 
 class CalendarDay {
   final int day;

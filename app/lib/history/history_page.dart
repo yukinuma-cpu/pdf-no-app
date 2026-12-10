@@ -187,6 +187,7 @@ class _HistoryPageState extends State<HistoryPage> {
             ListTile(
               leading: const Icon(Icons.delete_sweep_outlined),
               title: const Text('このファイルの履歴をすべて削除'),
+              subtitle: const Text('このファイルのしおりも削除されます。'),
               onTap: () => Navigator.pop(context, true),
             ),
           ],
@@ -250,7 +251,7 @@ class _HistoryPageState extends State<HistoryPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('履歴をすべて削除しますか？'),
-        content: const Text('お気に入りと前回の閲覧位置も削除されます。'),
+        content: const Text('お気に入り、しおり、前回の閲覧位置も削除されます。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),

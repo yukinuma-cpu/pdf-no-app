@@ -1,5 +1,8 @@
+import 'bookmarks/bookmark_repository.dart';
+import 'bookmarks/rust_bookmark_repository.dart';
 import 'documents/document_opener.dart';
 import 'history/history_repository.dart';
+import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
 import 'platform/file_access.dart';
 import 'workspace/workspace_store.dart';
@@ -9,13 +12,20 @@ class AppServices {
     required this.history,
     required this.fileAccess,
     required this.settings,
+    BookmarkRepository? bookmarks,
     this.workspaceStore,
     DateTime Function()? clock,
     DocumentOpener? opener,
-  }) : clock = clock ?? DateTime.now,
+  }) : bookmarks =
+           bookmarks ??
+           (history is InMemoryHistoryRepository
+               ? history.bookmarks
+               : const RustBookmarkRepository()),
+       clock = clock ?? DateTime.now,
        opener = opener ?? DocumentOpener(fileAccess);
 
   final HistoryRepository history;
+  final BookmarkRepository bookmarks;
   final FileAccessApi fileAccess;
   final SettingsStore settings;
   final JsonWorkspaceStore? workspaceStore;
