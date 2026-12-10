@@ -302,6 +302,13 @@ void main() {
     final store = await _mount(tester, [_field('名前', 'text')]);
     await _tap(tester, _highlight('名前'));
     await tester.enterText(find.byType(TextField), '未保存');
+    await tester.pump();
+    final scopes = tester.widgetList<PopScope<Object?>>(
+      find.byType(PopScope<String>),
+    );
+    expect(scopes.map((scope) => scope.canPop).toList(), [
+      false,
+    ], reason: '未確定の入力があるときは戻る操作を止める');
     await _tap(tester, find.byType(BackButton));
     expect(find.text('変更を破棄しますか？'), findsOneWidget);
     await _tap(tester, find.text('キャンセル'));
@@ -313,7 +320,7 @@ void main() {
     expect(store.saved, isEmpty);
   }, timeout: _timeout);
 
-  testWidgets('MaxLen allows composing and limits committed graphemes', (
+  testWidgets('MaxLen allows composing and limits committed scalar values', (
     tester,
   ) async {
     final store = await _mount(tester, [_field('短い欄', 'text', maxLen: 2)]);
@@ -334,13 +341,30 @@ void main() {
     expect(store.values['短い欄']?.textValue, isEmpty);
     tester.testTextInput.updateEditingValue(
       const TextEditingValue(
-        text: '👩‍👩‍👧‍👦あい',
-        selection: TextSelection.collapsed(offset: 13),
+        text: '𠮷あい',
+        selection: TextSelection.collapsed(offset: 4),
       ),
     );
     await tester.pump();
-    expect(tester.widget<TextField>(field).controller?.text, '👩‍👩‍👧‍👦あ');
+    // MaxLen は F1 のコアと同じく Unicode スカラー値で数える（𠮷 は 1）。
+    expect(tester.widget<TextField>(field).controller?.text, '𠮷あ');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '👩‍👩‍👧‍👦',
+        selection: TextSelection.collapsed(offset: 11),
+      ),
+    );
+    await tester.pump();
+    // 7 スカラー値の書記素は途中で切らずに入れない。
+    expect(tester.widget<TextField>(field).controller?.text, isEmpty);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '𠮷あ',
+        selection: TextSelection.collapsed(offset: 3),
+      ),
+    );
+    await tester.pump();
     await _tap(tester, find.text('完了'));
-    expect(store.values['短い欄']?.textValue, '👩‍👩‍👧‍👦あ');
+    expect(store.values['短い欄']?.textValue, '𠮷あ');
   }, timeout: _timeout);
 }
