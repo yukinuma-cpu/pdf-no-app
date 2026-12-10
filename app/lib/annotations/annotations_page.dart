@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show kPrimaryButton, kTouchSlop;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kPrimaryButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
@@ -30,6 +31,7 @@ enum _AnnotationColor {
 }
 
 const _inkWidth = 2.0;
+const _minimumPinchSpan = 8.0;
 const _highlightColor = ColorDto(r: 1, g: 1, b: 0);
 
 class AnnotationsPage<T extends Object> extends StatefulWidget {
@@ -71,16 +73,18 @@ class _AnnotationsPageState<T extends Object>
   bool _busy = false;
   bool _confirmingDiscard = false;
   final _added = <String, AnnotationDto>{};
-  final _stroke = <PointDto>[];
+  final _draft = ValueNotifier(const _AnnotationDraft());
+  final _drawing = ValueNotifier(false);
   PointDto? _dragStart;
-  RectDto? _draftBox;
-  HighlightSelection? _draftHighlight;
   List<AnnotationCharacter>? _characters;
   bool _textLoadFailed = false;
   int _textRequest = 0;
 
   final _defaultTransform = TransformationController();
   final _pointers = <int, Offset>{};
+  ({Size viewport, Rect page})? _canvasLayout;
+  double? _pinchFrameScale;
+  int? _drawingStylus;
   Offset? _pressStart;
   bool _dragged = false;
 
@@ -100,6 +104,8 @@ class _AnnotationsPageState<T extends Object>
 
   @override
   void dispose() {
+    _draft.dispose();
+    _drawing.dispose();
     _defaultTransform.dispose();
     super.dispose();
   }
@@ -130,8 +136,7 @@ class _AnnotationsPageState<T extends Object>
     if (_busy) {
       return;
     }
-    _pointers.clear();
-    _pressStart = null;
+    _cancelGesture();
     setState(() {
       _busy = true;
     });
@@ -333,22 +338,18 @@ class _AnnotationsPageState<T extends Object>
     if (start == null) {
       return;
     }
-    setState(() {
-      if (_tool == _Tool.freeText) {
-        _draftBox = pdfRectBetween(start, point);
-      } else if (_tool == _Tool.highlight) {
-        _draftHighlight = selectHighlight(_characters!, start, point);
-      }
-    });
+    _draft.value = _tool == _Tool.freeText
+        ? _AnnotationDraft(box: pdfRectBetween(start, point))
+        : _AnnotationDraft(
+            highlight: selectHighlight(_characters!, start, point),
+          );
+    _drawing.value = true;
   }
 
   void _cancelDrag() {
-    setState(() {
-      _stroke.clear();
-      _dragStart = null;
-      _draftBox = null;
-      _draftHighlight = null;
-    });
+    _dragStart = null;
+    _draft.value = const _AnnotationDraft();
+    _drawing.value = false;
   }
 
   void _finishDrag(PointDto end) {
@@ -387,11 +388,9 @@ class _AnnotationsPageState<T extends Object>
   }
 
   void _finishInk() {
-    final points = List<PointDto>.of(_stroke);
-    setState(() {
-      _stroke.clear();
-    });
-    if (points.length < 2) {
+    final points = _draft.value.stroke;
+    _cancelDrag();
+    if (points.isEmpty) {
       return;
     }
     var minX = points.first.x;
@@ -498,14 +497,20 @@ class _AnnotationsPageState<T extends Object>
     }
   });
 
-  void _resetView() {
+  void _cancelGesture() {
     _pointers.clear();
     _pressStart = null;
+    _drawingStylus = null;
+    _cancelDrag();
+  }
+
+  void _resetView() {
+    _cancelGesture();
     _transform.value = Matrix4.identity();
   }
 
   void _selectTool(_Tool tool) {
-    _pressStart = null;
+    _cancelGesture();
     setState(() {
       _tool = _tool == tool ? null : tool;
     });
@@ -515,21 +520,35 @@ class _AnnotationsPageState<T extends Object>
       _point(_transform.toScene(position) - page.topLeft, page.size);
 
   void _pointerDown(PointerDownEvent event, Rect page) {
-    if (_busy || event.buttons != kPrimaryButton) {
+    if (page.isEmpty ||
+        _busy ||
+        (event.buttons & kPrimaryButton) == 0 ||
+        (_drawingStylus != null && event.kind == PointerDeviceKind.touch)) {
       return;
     }
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 1) {
-      _pressStart = page.contains(_transform.toScene(event.localPosition))
-          ? event.localPosition
-          : null;
+      final inside = page.contains(_transform.toScene(event.localPosition));
+      _pressStart = inside || _tool == _Tool.note ? event.localPosition : null;
       _dragged = false;
+      if (inside &&
+          _drawTool &&
+          (event.kind == PointerDeviceKind.stylus ||
+              event.kind == PointerDeviceKind.invertedStylus)) {
+        _drawingStylus = event.pointer;
+      }
+      if (inside && _tool == _Tool.ink) {
+        _draft.value = _AnnotationDraft(
+          stroke: [_viewportPoint(event.localPosition, page)],
+        );
+        _drawing.value = true;
+      }
     } else {
       // A multi-touch gesture cancels the draft until all fingers lift.
       _pressStart = null;
-      if (_stroke.isNotEmpty || _dragStart != null) {
-        _cancelDrag();
-      }
+      _dragged = true;
+      _drawingStylus = null;
+      _cancelDrag();
     }
   }
 
@@ -544,7 +563,21 @@ class _AnnotationsPageState<T extends Object>
     final scale = (_transform.value.getMaxScaleOnAxis() * factor)
         .clamp(1.0, 5.0)
         .toDouble();
-    final translation = after - anchor * scale;
+    _constrainTransform(after - anchor * scale, scale, page, viewport);
+  }
+
+  void _constrainTransform(
+    Offset translation,
+    double scale,
+    Rect page,
+    Size viewport,
+  ) {
+    if (scale == 1) {
+      if (!_transform.value.isIdentity()) {
+        _transform.value = Matrix4.identity();
+      }
+      return;
+    }
 
     double constrain(double proposed, double start, double end, double extent) {
       if ((end - start) * scale <= extent) {
@@ -570,7 +603,7 @@ class _AnnotationsPageState<T extends Object>
 
   void _pointerMove(PointerMoveEvent event, Rect page, Size viewport) {
     final previous = _pointers[event.pointer];
-    if (previous == null) {
+    if (page.isEmpty || previous == null) {
       return;
     }
     final position = event.localPosition;
@@ -580,10 +613,27 @@ class _AnnotationsPageState<T extends Object>
           .firstWhere((entry) => entry.key != event.pointer)
           .value;
       final span = (other - previous).distance;
+      final nextSpan = (other - position).distance;
+      var factor = 1.0;
+      if (span >= _minimumPinchSpan && nextSpan >= _minimumPinchSpan) {
+        final scale = _transform.value.getMaxScaleOnAxis();
+        if (_pinchFrameScale == null) {
+          _pinchFrameScale = scale;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _pinchFrameScale = null;
+          });
+        }
+        final frameScale = _pinchFrameScale!;
+        final nextScale = (scale * nextSpan / span).clamp(
+          frameScale * 0.5,
+          frameScale * 2.0,
+        );
+        factor = nextScale / scale;
+      }
       _transformView(
         (other + previous) / 2,
         (other + position) / 2,
-        span > 0 ? (other - position).distance / span : 1,
+        factor,
         page,
         viewport,
       );
@@ -593,42 +643,56 @@ class _AnnotationsPageState<T extends Object>
       return;
     }
     final start = _pressStart;
+    final wasDragged = _dragged;
     if (start != null && (position - start).distance > kTouchSlop) {
       _dragged = true;
     }
     if (!_drawTool) {
-      _transformView(previous, position, 1, page, viewport);
-    } else if (start != null && _dragged) {
-      final point = _viewportPoint(position, page);
+      if (_tool != _Tool.note || _dragged) {
+        final anchor = !wasDragged && _tool == _Tool.note ? start! : previous;
+        _transformView(anchor, position, 1, page, viewport);
+      }
+    } else if (start != null) {
       if (_tool == _Tool.ink) {
-        setState(() {
-          if (_stroke.isEmpty) {
-            _stroke.add(_viewportPoint(start, page));
-          }
-          if (point != _stroke.last) {
-            _stroke.add(point);
-          }
-        });
-      } else {
+        _extendStroke(_viewportPoint(position, page));
+      } else if (_dragged) {
         _dragStart ??= _viewportPoint(start, page);
-        _updateDrag(point);
+        _updateDrag(_viewportPoint(position, page));
       }
     }
   }
 
+  void _extendStroke(PointDto point) {
+    final stroke = _draft.value.stroke;
+    if (stroke.isNotEmpty && point != stroke.last) {
+      stroke.add(point);
+      _draft.value = _AnnotationDraft(stroke: stroke);
+    }
+  }
+
   void _pointerUp(PointerUpEvent event, Rect page) {
-    if (_pointers.remove(event.pointer) == null || _pressStart == null) {
+    if (_pointers.remove(event.pointer) == null) {
       return;
     }
+    if (_drawingStylus == event.pointer) {
+      _drawingStylus = null;
+    }
+    final start = _pressStart;
     _pressStart = null;
+    if (page.isEmpty || start == null) {
+      _cancelDrag();
+      return;
+    }
     final point = _viewportPoint(event.localPosition, page);
-    if (_stroke.isNotEmpty) {
+    if (_draft.value.stroke.isNotEmpty) {
+      _extendStroke(point);
       _finishInk();
     } else if (_dragStart != null) {
       _finishDrag(point);
     } else if (!_dragged &&
+        (event.localPosition - start).distance <= kTouchSlop &&
         page.contains(_transform.toScene(event.localPosition))) {
-      if (_tool == _Tool.note) {
+      if (_tool == _Tool.note && page.contains(_transform.toScene(start))) {
         _addNote(point);
       } else if (_tool == _Tool.freeText) {
         _addFreeText(
@@ -638,25 +702,58 @@ class _AnnotationsPageState<T extends Object>
     }
   }
 
+  void _updateCanvasLayout(Size viewport, Rect page) {
+    final layout = (viewport: viewport, page: page);
+    if (_canvasLayout == layout) {
+      return;
+    }
+    _canvasLayout = layout;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _canvasLayout != layout) {
+        return;
+      }
+      if (page.isEmpty) {
+        _cancelGesture();
+      } else {
+        final matrix = _transform.value;
+        _constrainTransform(
+          Offset(matrix.entry(0, 3), matrix.entry(1, 3)),
+          matrix.getMaxScaleOnAxis(),
+          page,
+          viewport,
+        );
+      }
+    });
+  }
+
   Widget _canvas() => LayoutBuilder(
     builder: (context, constraints) {
       final viewport = constraints.biggest;
       final size = _geometry.displaySize;
-      final fit = math.min(
-        viewport.width / size.width,
-        viewport.height / size.height,
-      );
+      final fit = viewport.isEmpty || size.isEmpty
+          ? 0.0
+          : math.min(
+              viewport.width / size.width,
+              viewport.height / size.height,
+            );
       final page = Alignment.center.inscribe(
         size * fit,
         Offset.zero & viewport,
       );
+      _updateCanvasLayout(viewport, page);
+      if (page.isEmpty) {
+        return const SizedBox.expand();
+      }
       return Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (event) => _pointerDown(event, page),
         onPointerMove: (event) => _pointerMove(event, page, viewport),
         onPointerUp: (event) => _pointerUp(event, page),
         onPointerCancel: (event) {
-          if (_pointers.remove(event.pointer) != null && _pressStart != null) {
+          if (_pointers.remove(event.pointer) != null) {
+            if (_drawingStylus == event.pointer) {
+              _drawingStylus = null;
+            }
             _pressStart = null;
             _cancelDrag();
           }
@@ -677,12 +774,12 @@ class _AnnotationsPageState<T extends Object>
                       annotations: _added.values
                           .where((item) => item.page == _page)
                           .toList(),
-                      draft: List.of(_stroke),
-                      draftBox: _draftBox,
-                      draftQuads: _draftHighlight?.quads ?? const [],
+                      draft: _draft,
                       color: _color.preview,
                     ),
-                    child: SizedBox.expand(child: widget.preview(_page)),
+                    child: RepaintBoundary(
+                      child: SizedBox.expand(child: widget.preview(_page)),
+                    ),
                   ),
                 ),
               ),
@@ -694,8 +791,14 @@ class _AnnotationsPageState<T extends Object>
   );
 
   @override
-  Widget build(BuildContext context) {
-    final idle = !_busy && _stroke.isEmpty && _dragStart == null;
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: _drawing,
+    child: _canvas(),
+    builder: (context, drawing, canvas) => _buildScaffold(canvas!, drawing),
+  );
+
+  Widget _buildScaffold(Widget canvas, bool drawing) {
+    final idle = !_busy && !drawing;
     return PopScope<T>(
       canPop: !_dirty && !_busy,
       onPopInvokedWithResult: (didPop, _) {
@@ -802,7 +905,7 @@ class _AnnotationsPageState<T extends Object>
               if (_characters?.isEmpty ?? false)
                 const Text('このページには選択できる文字がありません'),
               if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
-              Expanded(child: _canvas()),
+              Expanded(child: canvas),
             ],
           ),
         ),
@@ -821,21 +924,25 @@ String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
   AnnotationSubtype.unsupported => annotation.unsupportedSubtype ?? '未対応',
 };
 
+class _AnnotationDraft {
+  const _AnnotationDraft({this.stroke = const [], this.box, this.highlight});
+
+  final List<PointDto> stroke;
+  final RectDto? box;
+  final HighlightSelection? highlight;
+}
+
 class _AnnotationOverlay extends CustomPainter {
-  const _AnnotationOverlay({
+  _AnnotationOverlay({
     required this.geometry,
     required this.annotations,
     required this.draft,
-    required this.draftBox,
-    required this.draftQuads,
     required this.color,
-  });
+  }) : super(repaint: draft);
 
   final PageGeometry geometry;
   final List<AnnotationDto> annotations;
-  final List<PointDto> draft;
-  final RectDto? draftBox;
-  final List<QuadDto> draftQuads;
+  final ValueNotifier<_AnnotationDraft> draft;
   final Color color;
 
   @override
@@ -846,10 +953,14 @@ class _AnnotationOverlay extends CustomPainter {
     Rect toLocalRect(RectDto rect) => localFromPdfRect(rect, geometry, display);
 
     void drawStroke(List<PointDto> points, Color color, double width) {
-      if (points.length < 2) {
+      if (points.isEmpty) {
         return;
       }
       final start = toLocal(points.first);
+      if (points.length == 1) {
+        canvas.drawCircle(start, width * scale / 2, Paint()..color = color);
+        return;
+      }
       final path = Path()..moveTo(start.dx, start.dy);
       for (final point in points.skip(1)) {
         final local = toLocal(point);
@@ -929,15 +1040,16 @@ class _AnnotationOverlay extends CustomPainter {
         }
       }
     }
-    drawStroke(draft, color, _inkWidth);
-    final box = draftBox;
+    final current = draft.value;
+    drawStroke(current.stroke, color, _inkWidth);
+    final box = current.box;
     if (box != null) {
       canvas.drawRect(
         toLocalRect(box),
         Paint()..color = Colors.blue.withValues(alpha: .18),
       );
     }
-    drawHighlight(draftQuads, .45);
+    drawHighlight(current.highlight?.quads ?? const [], .45);
   }
 
   @override

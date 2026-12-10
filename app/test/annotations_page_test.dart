@@ -1,3 +1,5 @@
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kPrimaryButton, kPrimaryStylusButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
@@ -152,19 +154,21 @@ TransformationController _zoomController() {
   return controller;
 }
 
+Finder _viewport(TransformationController controller) => find.ancestor(
+  of: find.byKey(_canvas),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is ValueListenableBuilder<Matrix4> &&
+        widget.valueListenable == controller,
+  ),
+);
+
 Future<void> _zoomAtPageCenter(
   WidgetTester tester,
   TransformationController controller,
 ) async {
   final canvas = find.byKey(_canvas);
-  final viewport = find.ancestor(
-    of: canvas,
-    matching: find.byWidgetPredicate(
-      (widget) =>
-          widget is ValueListenableBuilder<Matrix4> &&
-          widget.valueListenable == controller,
-    ),
-  );
+  final viewport = _viewport(controller);
   final center = tester.getCenter(canvas) - tester.getTopLeft(viewport);
   const scale = 1.5;
   controller.value = Matrix4.identity()
@@ -257,6 +261,136 @@ void main() {
     await tester.pump();
     expect(controller.value.getMaxScaleOnAxis(), 1.5);
     expect(controller.value.entry(1, 3), closeTo(initialY + 40, .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('constrains the zoomed page after the viewport resizes', (
+    tester,
+  ) async {
+    final controller = _zoomController();
+    await _open(tester, _Store(), transformationController: controller);
+    await _zoomAtPageCenter(tester, controller);
+    final before = controller.value.entry(1, 3);
+
+    await tester.binding.setSurfaceSize(const Size(400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pump();
+    await tester.pump();
+
+    final page = tester.getRect(find.byKey(_canvas));
+    final viewport = tester.getRect(_viewport(controller));
+    expect(controller.value.getMaxScaleOnAxis(), 1.5);
+    expect(controller.value.entry(1, 3), isNot(closeTo(before, .001)));
+    expect(page.center.dy, closeTo(viewport.center.dy, .001));
+    expect(page.left, lessThanOrEqualTo(viewport.left + .001));
+    expect(page.right, greaterThanOrEqualTo(viewport.right - .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('keeps a stylus stroke when a touch arrives', (tester) async {
+    final store = _Store();
+    final controller = _zoomController();
+    await _open(tester, store, transformationController: controller);
+    await tester.tap(_button('手書き'));
+    await tester.pump();
+
+    final start = _at(tester, .25, .25);
+    final end = _at(tester, .75, .75);
+    final pen = await tester.startGesture(
+      start,
+      kind: PointerDeviceKind.stylus,
+    );
+    final touch = await tester.startGesture(_at(tester, .5, .5));
+    await pen.moveTo(end);
+    await touch.moveBy(const Offset(-30, 0));
+    await pen.up();
+    await touch.up();
+    await tester.pump();
+
+    final stroke = store.rows.values.single.strokes.single;
+    expect(stroke, hasLength(2));
+    expect(stroke.first.x, closeTo(50, .001));
+    expect(stroke.last.x, closeTo(150, .001));
+    expect(controller.value.isIdentity(), isTrue);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('draws with the stylus side button held', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    await tester.tap(_button('手書き'));
+    await tester.pump();
+
+    final pen = await tester.startGesture(
+      _at(tester, .25, .25),
+      kind: PointerDeviceKind.stylus,
+      buttons: kPrimaryButton | kPrimaryStylusButton,
+    );
+    await pen.moveTo(_at(tester, .75, .75));
+    await pen.up();
+    await tester.pump();
+
+    expect(store.rows.values.single.strokes.single, hasLength(2));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('pans past touch slop without placing a Note', (tester) async {
+    final store = _Store();
+    final controller = _zoomController();
+    await _open(tester, store, transformationController: controller);
+    await tester.tap(_button('付箋を追加'));
+    await tester.pump();
+    await _zoomAtPageCenter(tester, controller);
+
+    final before = controller.value.clone();
+    final drag = await tester.startGesture(_at(tester, .5, .5));
+    await drag.moveBy(const Offset(0, 4));
+    await tester.pump();
+    expect(controller.value.storage, orderedEquals(before.storage));
+
+    await drag.moveBy(const Offset(0, 36));
+    await drag.up();
+    await _showRoute(tester);
+    expect(
+      controller.value.entry(1, 3),
+      closeTo(before.entry(1, 3) + 40, .001),
+    );
+    expect(find.text('付箋の内容'), findsNothing);
+    expect(store.rows, isEmpty);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('saves a single ink point on tap', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    await tester.tap(_button('手書き'));
+    await tester.pump();
+    await tester.tapAt(_at(tester, .25, .25));
+    await tester.pump();
+
+    final ink = store.rows.values.single;
+    expect(ink.subtype, AnnotationSubtype.ink);
+    final point = ink.strokes.single.single;
+    expect(point.x, closeTo(50, .001));
+    expect(point.y, closeTo(150, .001));
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('skips tiny pinch spans and limits each scale change', (
+    tester,
+  ) async {
+    final controller = _zoomController();
+    await _open(tester, _Store(), transformationController: controller);
+    final center = _at(tester, .5, .5);
+    final first = await tester.startGesture(center);
+    final second = await tester.startGesture(center + const Offset(2, 0));
+
+    await second.moveTo(center + const Offset(12, 0));
+    expect(controller.value.getMaxScaleOnAxis(), 1);
+    await second.moveTo(center + const Offset(120, 0));
+    expect(controller.value.getMaxScaleOnAxis(), 2);
+    await second.moveTo(center + const Offset(180, 0));
+    expect(controller.value.getMaxScaleOnAxis(), 2);
+    await second.moveTo(center + const Offset(4, 0));
+    expect(controller.value.getMaxScaleOnAxis(), 2);
+
+    await second.up();
+    await first.up();
+    await tester.pump();
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('fits the page again on reset and page change', (tester) async {
