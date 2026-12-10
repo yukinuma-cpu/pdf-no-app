@@ -18,7 +18,7 @@ use crate::appearance::add_object;
 use crate::encoding::encode_utf16be_hex_string;
 use crate::model::AnnotationError;
 
-pub(crate) const RESOURCE_NAME: &str = "EmbeddedText";
+pub const RESOURCE_NAME: &str = "EmbeddedText";
 
 #[derive(Clone, Copy)]
 struct Glyph {
@@ -27,14 +27,14 @@ struct Glyph {
     displayed: char,
 }
 
-pub(crate) struct EmbeddedFont {
+pub struct EmbeddedFont {
     cff: Vec<u8>,
     glyphs: HashMap<char, Glyph>,
     unicode: BTreeMap<u16, char>,
     widths: BTreeMap<u16, f32>,
     metrics: Dictionary,
-    pub(crate) ascent: f32,
-    pub(crate) leading: f32,
+    pub ascent: f32,
+    pub leading: f32,
 }
 
 fn invalid_font(reason: impl std::fmt::Display) -> AnnotationError {
@@ -42,7 +42,7 @@ fn invalid_font(reason: impl std::fmt::Display) -> AnnotationError {
 }
 
 impl EmbeddedFont {
-    pub(crate) fn prepare(bytes: &[u8], text: &str) -> Result<Self, AnnotationError> {
+    pub fn prepare(bytes: &[u8], text: &str) -> Result<Self, AnnotationError> {
         let face = FontRef::from_index(bytes, 0).map_err(invalid_font)?;
         let metrics = face.metrics(Size::unscaled(), LocationRef::default());
         let bbox = metrics
@@ -151,11 +151,13 @@ impl EmbeddedFont {
         })
     }
 
-    pub(crate) fn advance(&self, ch: char, font_size: f32) -> f32 {
+    /// Return the advance of a character present in the prepared text.
+    pub fn advance(&self, ch: char, font_size: f32) -> f32 {
         self.glyphs[&ch].width * font_size / 1000.0
     }
 
-    pub(crate) fn encode_line(&self, line: &str, out: &mut String) {
+    /// Append PDF text operators for a line made of prepared characters.
+    pub fn encode_line(&self, line: &str, out: &mut String) {
         // Unicode cmap aliases may share a single CID. ActualText preserves the
         // displayed Unicode in that case, since ToUnicode has one entry per CID.
         let needs_actual_text = line.chars().any(|ch| {
@@ -182,7 +184,7 @@ impl EmbeddedFont {
         }
     }
 
-    pub(crate) fn embed(&self, document: &mut Document) -> Result<ObjectId, AnnotationError> {
+    pub fn embed(&self, document: &mut Document) -> Result<ObjectId, AnnotationError> {
         let font_name = subset_name(document)?;
         // subsetter emits CID-keyed CFF and drops the OpenType cmap. Embed the
         // standalone CFF as CIDFontType0C (ISO 32000-1 §9.9), with the PDF's

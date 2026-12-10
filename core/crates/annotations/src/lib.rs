@@ -15,6 +15,11 @@ mod model;
 mod read;
 mod write;
 
+/// Shared CFF font support for PDF text appearances.
+pub mod text_font {
+    pub use super::embedded_font::{EmbeddedFont, RESOURCE_NAME};
+}
+
 use std::fs;
 use std::io::{self, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
