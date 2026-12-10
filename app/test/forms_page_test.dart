@@ -137,8 +137,8 @@ Future<_Store> _mount(
   List<FormFieldDto> fields, {
   int pageCount = 1,
 }) async {
-  final semantics = tester.ensureSemantics();
-  addTearDown(semantics.dispose);
+  // testWidgets は既定で semanticsEnabled: true。ensureSemantics の handle は
+  // addTearDown より前に終了検査が走るため使わない。
   final store = _Store(fields);
   await tester.pumpWidget(
     MaterialApp(
