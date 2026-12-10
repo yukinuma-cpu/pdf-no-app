@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/editor/page_edit_files.dart';
@@ -37,12 +37,13 @@ class _TrackingFileAccess extends FakeFileAccess {
 }
 
 class _DialogObserver extends NavigatorObserver {
-  final pushed = Completer<void>();
+  Completer<void>? pushed;
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    if (route is PopupRoute<dynamic> && !pushed.isCompleted) {
-      pushed.complete();
+    final dialog = pushed;
+    if (route is PopupRoute<dynamic> && dialog != null && !dialog.isCompleted) {
+      dialog.complete();
     }
   }
 }
@@ -81,7 +82,7 @@ void main() {
     await tester.tap(find.text('閉じる'));
     await tester.pumpAndSettle();
     expect(await result, isNull);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('cancelling the signature warning returns null', (tester) async {
     final directory = Directory.systemTemp.createTempSync('page-edit-test-');
@@ -90,10 +91,6 @@ void main() {
     final bytes = Uint8List.fromList([1, 2, 3]);
     file.writeAsBytesSync(bytes);
     final access = _TrackingFileAccess()..files[file.path] = bytes;
-    const channel = MethodChannel('plugins.flutter.io/path_provider');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (_) async => directory.path);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final observer = _DialogObserver();
     late BuildContext context;
     await tester.pumpWidget(
@@ -111,20 +108,20 @@ void main() {
     late Future<OrganizerResult?> result;
     String? copiedPath;
     await tester.runAsync(() async {
+      // The dialog signal must complete in the same real zone as the copy.
+      final dialog = observer.pushed = Completer<void>();
       result = organizePdf(
         context,
         title: 'original.pdf',
         documentKey: file.uri.toString(),
         access: access,
+        temporaryDirectory: () async => directory,
         checkSignature: ({required String path}) async {
           copiedPath = path;
           return true;
         },
       );
-      await Future.any<void>([
-        observer.pushed.future,
-        result.then<void>((_) {}),
-      ]);
+      await Future.any<void>([dialog.future, result.then<void>((_) {})]);
     });
     await tester.pumpAndSettle();
     expect(find.text('電子署名付きの PDF です'), findsOneWidget);
@@ -138,7 +135,7 @@ void main() {
     expect(find.byType(PageOrganizer), findsNothing);
     expect(access.openHandles, isEmpty);
     expect(File(copiedPath!).existsSync(), isFalse);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('failed validation shows a snackbar and skips writeBack', (
     tester,
@@ -179,12 +176,15 @@ void main() {
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('上書き保存'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('元のPDFを上書きしますか？'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '上書き'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('保存用の PDF を確認できなかったため保存を中止しました。'), findsOneWidget);
     expect(validationCalls, 1);
     expect(access.writeBackCalls, 0);
     expect(access.files[file.path], [1, 2, 3]);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

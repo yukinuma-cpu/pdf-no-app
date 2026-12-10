@@ -20,6 +20,7 @@ Future<OrganizerResult?> organizePdf(
   required FileAccessApi access,
   PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
   SavedPdfValidator validateOutput = validateSavedPdf,
+  Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
 }) async {
   // 書き込めない文書には復旧状態が無い（従来どおり書き込み可能なときだけ確認する）。
   final writable = await access.canWrite(documentKey);
@@ -47,7 +48,7 @@ Future<OrganizerResult?> organizePdf(
     return null;
   }
 
-  final temporary = await getTemporaryDirectory();
+  final temporary = await temporaryDirectory();
   final directory = await temporary.createTemp('page-organizer-');
   PdfDocument? document;
   try {
