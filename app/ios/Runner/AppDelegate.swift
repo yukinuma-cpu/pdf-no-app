@@ -281,11 +281,32 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
   }
 
+  private func canonicalAppPath(_ url: URL) throws -> URL {
+    if let path = realpath(url.path, nil) {
+      defer { free(path) }
+      return URL(fileURLWithPath: String(cString: path))
+    }
+    let error = errno
+    if error != ENOENT {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(error), userInfo: nil)
+    }
+
+    // realpath needs an existing path. Resolve the parent of a missing entry,
+    // but do not treat a dangling symlink as a new file inside the container.
+    let parent = url.deletingLastPathComponent()
+    guard parent.path != url.path, !parent.path.isEmpty,
+      (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil
+    else { throw AccessError("not_found", "File does not exist") }
+    return try canonicalAppPath(parent).appendingPathComponent(url.lastPathComponent)
+  }
+
   private func appFile(_ url: URL) throws -> URL {
-    let canonical = url.resolvingSymlinksInPath().standardizedFileURL
-    let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL
-    guard url.isFileURL, (url.host ?? "").isEmpty, canonical.path.hasPrefix(home.path + "/") else {
-      throw AccessError("permission_lost", "Path must be in the app container")
+    let outsideContainer = AccessError("permission_lost", "Path must be in the app container")
+    guard url.isFileURL, (url.host ?? "").isEmpty else { throw outsideContainer }
+    let canonical = try canonicalAppPath(url.standardizedFileURL)
+    let home = try canonicalAppPath(URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL)
+    guard canonical.path.hasPrefix(home.path + "/") else {
+      throw outsideContainer
     }
     return canonical
   }
