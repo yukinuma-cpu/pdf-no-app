@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'file_access_test.dart' as file_access;
+import 'forms_test.dart' as forms;
 import 'history_flow_test.dart' as history_flow;
 import 'home_acceptance_test.dart' as home_acceptance;
 import 'simple_test.dart' as simple;
@@ -15,6 +16,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   group('simple', simple.main);
   group('file_access', file_access.main);
+  group('forms', forms.main);
   group('home_acceptance', home_acceptance.main);
   group('history_flow', history_flow.main);
   group('viewer', viewer.main);

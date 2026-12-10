@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_flow.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
+import '../forms/form_flow.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
@@ -203,6 +204,27 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }, '注釈を保存できませんでした。');
 
+  Future<void> _fillForms(ViewState view, int page) => _runFileAction(() async {
+    final key = view.documentKey;
+    final result = await editForms(
+      context,
+      title: widget.documents.title(key),
+      documentKey: key,
+      access: widget.documents.services.fileAccess,
+      settings: widget.documents.services.settings,
+      initialPage: page,
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    final copy = result.copy;
+    if (copy != null) {
+      await _openOutput(copy, position: view.copyWith(page: page));
+    } else {
+      await _reloadAfterEdit(key);
+    }
+  }, 'フォームを保存できませんでした。');
+
   Future<void> _reloadAfterEdit(
     String key, {
     int Function(int)? mapPage,
@@ -349,6 +371,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     builder: (_, display, _) => ReaderToolbar(
                       reader: reader,
                       onAnnotations: () => _annotate(focused, reader.page - 1),
+                      onForms: () => _fillForms(focused, reader.page - 1),
                       pageLayout: display.pageLayout,
                       onPageLayoutChanged: _setPageLayout,
                       bindingDirection: display.bindingDirection,

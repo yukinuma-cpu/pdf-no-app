@@ -42,6 +42,8 @@ abstract interface class SettingsStore {
   Future<void> saveDisplaySettings(DisplaySettings settings);
   Future<bool> loadAutoRestoreWorkspace();
   Future<void> saveAutoRestoreWorkspace(bool enabled);
+  Future<bool> loadFormScriptNoticeSeen();
+  Future<void> saveFormScriptNoticeSeen();
 }
 
 class JsonSettingsStore implements SettingsStore {
@@ -50,6 +52,21 @@ class JsonSettingsStore implements SettingsStore {
   final File file;
   File get _displayFile => File('${file.path}.display.json');
   File get _startupFile => File('${file.path}.startup.json');
+  File get _formNoticeFile => File('${file.path}.form-notice.json');
+
+  @override
+  Future<bool> loadFormScriptNoticeSeen() async {
+    try {
+      return jsonDecode(await _formNoticeFile.readAsString()) == true;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> saveFormScriptNoticeSeen() => _write(_formNoticeFile, true);
 
   @override
   Future<bool> loadAutoRestoreWorkspace() async {
@@ -136,6 +153,15 @@ class InMemorySettingsStore implements SettingsStore {
   HomeLayout layout;
   DisplaySettings display = const DisplaySettings();
   bool _autoRestoreWorkspace = false;
+  bool _formScriptNoticeSeen = false;
+
+  @override
+  Future<bool> loadFormScriptNoticeSeen() async => _formScriptNoticeSeen;
+
+  @override
+  Future<void> saveFormScriptNoticeSeen() async {
+    _formScriptNoticeSeen = true;
+  }
 
   @override
   Future<bool> loadAutoRestoreWorkspace() async => _autoRestoreWorkspace;
