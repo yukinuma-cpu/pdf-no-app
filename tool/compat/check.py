@@ -66,6 +66,13 @@ def changed_pixels(annotated, baseline, sample):
         raise ValueError("rendered page size differs from the expected CropBox/rotation")
     if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
         raise ValueError("annotation rectangle lies outside the rendered page")
+    if sample.get("subtype") == "Text" and sample["rotation"] != 0:
+        # PDF 32000 12.5.6.4: 付箋（Text）は NoRotate/NoZoom として扱われ、回転ページでは
+        # アイコンが正立のまま /Rect の左上を基点に描かれる（Poppler・MuPDF・Acrobat）。
+        # そのため /Rect の外へはみ出す。/Rect の幅・高さ分だけ四方に広げた範囲で数える。
+        w, h = x2 - x1, y2 - y1
+        x1, y1 = max(0, x1 - w), max(0, y1 - h)
+        x2, y2 = min(width, x2 + w), min(height, y2 + h)
 
     # Only count pixels fully inside fractional rectangles.
     x1, y1, x2, y2 = math.ceil(x1), math.ceil(y1), math.floor(x2), math.floor(y2)
