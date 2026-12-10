@@ -1,0 +1,226 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
+
+import '../editor/page_edit_files.dart';
+import '../editor/page_edit_flow.dart';
+import '../platform/file_access.dart';
+import '../src/rust/api/annotation_api.dart';
+import '../src/rust/api/editor_api.dart';
+import 'annotation_errors.dart';
+import 'annotations_page.dart';
+
+typedef AnnotationEditResult = ({PickedDocument? copy});
+
+/// Returns null if the editor closed without saving. [initialPage] is zero-based.
+Future<AnnotationEditResult?> editAnnotations(
+  BuildContext context, {
+  required String title,
+  required String documentKey,
+  required FileAccessApi access,
+  required int initialPage,
+  PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
+  SavedPdfValidator validateOutput = validateSavedPdf,
+  Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
+  Future<AnnotationSession> Function({required String path}) openSession =
+      AnnotationSession.open,
+}) async {
+  Directory? directory;
+  AnnotationSession? session;
+  ValueNotifier<PdfDocument>? preview;
+  String? previewPath;
+  try {
+    final writable = await access.canWrite(documentKey);
+    final recovery = writable
+        ? await access.recoverWriteBack(documentKey)
+        : WriteBackRecoveryResult.resolved;
+    if (!context.mounted) {
+      return null;
+    }
+    if (recovery == WriteBackRecoveryResult.needsReview) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          title: const Text('前回の保存が中断されました'),
+          content: const Text(
+            '元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('閉じる'),
+            ),
+          ],
+        ),
+      );
+      return null;
+    }
+
+    final temporary = await temporaryDirectory();
+    final working = directory = await temporary.createTemp('annotations-');
+    final source = File('${working.path}/original.pdf');
+    final input = await access.openForRead(documentKey);
+    try {
+      await File(input.path).openRead().pipe(source.openWrite());
+    } finally {
+      await access.close(input.handleId);
+    }
+
+    var hasSignature = false;
+    try {
+      hasSignature = await checkSignature(path: source.path);
+    } catch (error) {
+      debugPrint('PDF の電子署名の確認: $error');
+    }
+    if (!context.mounted) {
+      return null;
+    }
+    if (hasSignature) {
+      // 注釈コアは署名付き PDF への書き込みを拒否するため、編集画面を開かない。
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('電子署名付きの PDF です'),
+          content: const Text('署名を無効にしないため、この PDF には注釈を追加できません。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('閉じる'),
+            ),
+          ],
+        ),
+      );
+      return null;
+    }
+
+    final editing = session = await openSession(path: source.path);
+    final count = await editing.pageCount();
+    await pdfrxFlutterInitialize();
+    Future<PdfDocument> openPreview(String path) =>
+        PdfDocument.openFile(path, useProgressiveLoading: false);
+
+    final current = preview = ValueNotifier(await openPreview(source.path));
+    if (count == 0 || current.value.pages.length != count) {
+      throw StateError(
+        'The annotation session and preview disagree on the page count.',
+      );
+    }
+    if (!context.mounted) {
+      return null;
+    }
+
+    // Use a fresh target on each attempt. The session tracks its last saved hash.
+    var revision = 0;
+    String nextOutput() => '${working.path}/edited-${revision++}.pdf';
+
+    Future<void> refreshPreview() async {
+      final path = nextOutput();
+      await editing.save(path: path);
+      final next = await openPreview(path);
+      final previous = current.value;
+      final previousPath = previewPath;
+      previewPath = path;
+      current.value = next;
+      await WidgetsBinding.instance.endOfFrame;
+      try {
+        await previous.dispose();
+        if (previousPath != null) {
+          await File(previousPath).delete();
+        }
+      } catch (error) {
+        debugPrint('注釈プレビューの解放: $error');
+      }
+    }
+
+    final route = MaterialPageRoute<AnnotationEditResult>(
+      builder: (context) => ValueListenableBuilder(
+        valueListenable: current,
+        builder: (context, document, _) =>
+            AnnotationsPage<AnnotationEditResult>(
+              title: title,
+              initialPage: initialPage,
+              pages: [
+                for (final page in document.pages)
+                  (
+                    size: Size(page.width, page.height),
+                    rotated: page.rotation != PdfPageRotation.none,
+                  ),
+              ],
+              preview: (page) => PdfPageView(
+                key: ObjectKey(document),
+                document: document,
+                pageNumber: page + 1,
+                decoration: const BoxDecoration(color: Colors.white),
+              ),
+              store: _SessionStore(editing),
+              refreshPreview: refreshPreview,
+              canOverwrite: writable,
+              save: (name) async {
+                final path = nextOutput();
+                await editing.save(path: path);
+                if (name == null) {
+                  await writeBackVerifiedPdf(
+                    access,
+                    documentKey,
+                    path,
+                    expectedOriginal: source.path,
+                    pageCount: count,
+                    validate: validateOutput,
+                  );
+                  return (copy: null);
+                }
+                await requireValidSavedPdf(path, count, validateOutput);
+                final copy = await createPdf(name, (output) async {
+                  await File(path).copy(output);
+                });
+                return (copy: copy);
+              },
+            ),
+      ),
+    );
+    final result = await Navigator.of(context).push(route);
+    await route.completed;
+    return result;
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+    }
+    return null;
+  } finally {
+    try {
+      session?.dispose();
+      await preview?.value.dispose();
+    } catch (error) {
+      debugPrint('注釈セッションの解放: $error');
+    } finally {
+      preview?.dispose();
+      try {
+        await directory?.delete(recursive: true);
+      } catch (error) {
+        debugPrint('注釈の一時ファイルの削除: $error');
+      }
+    }
+  }
+}
+
+class _SessionStore implements AnnotationStore {
+  const _SessionStore(this.session);
+
+  final AnnotationSession session;
+
+  @override
+  Future<List<AnnotationDto>> listPage(int page) =>
+      session.listPage(page: page);
+
+  @override
+  Future<String> add(AnnotationDto annotation) =>
+      session.add(annotation: annotation);
+
+  @override
+  Future<void> delete(int page, String id) =>
+      session.delete(page: page, id: id);
+}

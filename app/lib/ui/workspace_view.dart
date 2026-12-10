@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
+import '../annotations/annotation_flow.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
 import '../platform/file_access.dart';
@@ -162,7 +163,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
       documentKey: key,
       access: widget.documents.services.fileAccess,
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted) {
+      return;
+    }
     final copy = result.copy;
     if (copy != null) {
       final current = _w.allViews.firstWhere(
@@ -176,10 +179,39 @@ class _WorkspacePageState extends State<WorkspacePage> {
       );
       return;
     }
+    await _reloadAfterEdit(key, mapPage: result.history.mappedPosition);
+  }, 'ページ整理を開けませんでした。');
+
+  Future<void> _annotate(ViewState view, int page) => _runFileAction(() async {
+    final key = view.documentKey;
+    final result = await editAnnotations(
+      context,
+      title: widget.documents.title(key),
+      documentKey: key,
+      access: widget.documents.services.fileAccess,
+      initialPage: page,
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    final copy = result.copy;
+    if (copy != null) {
+      await _openOutput(copy, position: view.copyWith(page: page));
+    } else {
+      await _reloadAfterEdit(key);
+    }
+  }, '注釈を保存できませんでした。');
+
+  Future<void> _reloadAfterEdit(
+    String key, {
+    int Function(int)? mapPage,
+  }) async {
     try {
       final closePrevious = await widget.documents.reload(key, _w.allViews);
       try {
-        if (!mounted) return;
+        if (!mounted) {
+          return;
+        }
         var next = _w;
         for (final current in _w.allViews.where(
           (current) => current.documentKey == key,
@@ -188,7 +220,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
           next = next.updateView(
             current.id,
             (current) => current.copyWith(
-              page: result.history.mappedPosition(current.page),
+              page: mapPage?.call(current.page) ?? current.page,
             ),
           );
         }
@@ -201,7 +233,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       debugPrint('保存後の再読込: $error');
       _notice('保存しました。表示を更新できなかったため、PDFを開き直してください。');
     }
-  }, 'ページ整理を開けませんでした。');
+  }
 
   Future<void> _merge() => _runFileAction(() async {
     final result = await pickAndMergePdfs(
@@ -313,6 +345,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   ReaderToolbar(
                     key: ValueKey(focused.id),
                     reader: reader,
+                    onAnnotations: () => _annotate(focused, reader.page - 1),
                     bookmarks: (
                       repository: widget.documents.services.bookmarks,
                       docKey: focused.documentKey,

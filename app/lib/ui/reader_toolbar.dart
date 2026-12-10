@@ -8,7 +8,7 @@ import '../bookmarks/bookmark_repository.dart';
 import '../bookmarks/bookmarks_page.dart';
 import '../print/pdf_printer.dart';
 
-enum _ReaderMenuAction { print, addBookmark, bookmarks }
+enum _ReaderMenuAction { print, addBookmark, bookmarks, annotations }
 
 /// Viewer actions expose only data and callbacks to the toolbar.
 abstract interface class ReaderActions implements Listenable {
@@ -36,11 +36,13 @@ class ReaderToolbar extends StatefulWidget {
     super.key,
     required this.reader,
     this.bookmarks,
+    this.onAnnotations,
     this.printDocument,
     this.printService = const PdfPrintService(),
   });
 
   final ReaderActions reader;
+  final VoidCallback? onAnnotations;
   final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
@@ -324,7 +326,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                           icon: const Icon(Icons.bookmarks_outlined),
                         ),
                       ],
-                      if (widget.printDocument != null || bookmarksInMenu)
+                      if (widget.printDocument != null ||
+                          bookmarksInMenu ||
+                          widget.onAnnotations != null)
                         PopupMenuButton<_ReaderMenuAction>(
                           enabled: !_printing,
                           tooltip: 'リーダーメニュー',
@@ -336,9 +340,16 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                                 unawaited(_addBookmark());
                               case _ReaderMenuAction.bookmarks:
                                 unawaited(_showBookmarks());
+                              case _ReaderMenuAction.annotations:
+                                widget.onAnnotations?.call();
                             }
                           },
                           itemBuilder: (_) => [
+                            if (widget.onAnnotations != null)
+                              const PopupMenuItem(
+                                value: _ReaderMenuAction.annotations,
+                                child: Text('注釈'),
+                              ),
                             if (widget.printDocument != null)
                               const PopupMenuItem(
                                 value: _ReaderMenuAction.print,
