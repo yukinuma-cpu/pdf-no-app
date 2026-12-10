@@ -13,7 +13,7 @@ use crate::model::{
 const MAX_DEREF_DEPTH: usize = 32;
 
 /// Safely resolve an object reference chain without risking infinite loops or panics.
-pub(crate) fn safe_deref<'a>(
+pub fn safe_deref<'a>(
     document: &'a Document,
     mut object: &'a Object,
 ) -> Option<(Option<ObjectId>, &'a Object)> {
@@ -45,7 +45,7 @@ pub(crate) fn dict_get_deref<'a>(
 }
 
 /// Collect page `ObjectId`s in document order using a cycle-safe iterative traversal.
-pub(crate) fn collect_pages(document: &Document) -> Vec<ObjectId> {
+pub fn collect_pages(document: &Document) -> Vec<ObjectId> {
     let mut pages = Vec::new();
     let Some(root_ref) = document.trailer.get(b"Root").ok() else {
         return pages;
