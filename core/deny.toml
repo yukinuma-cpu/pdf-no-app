@@ -1,4 +1,5 @@
 # cargo-deny 設定（docs/LICENSE_POLICY.md）
+# Android OCR PoC の Gradle 依存は Cargo の検査対象外。docs/OSS_RESEARCH.md で管理。
 [graph]
 all-features = true
 

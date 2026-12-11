@@ -69,6 +69,13 @@ jobs:
             --dart-define=OCR_LONG_TEXT=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/mlkit-long/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/mlkit-long/app-debug-androidTest.apk"
+          mkdir -p "$RUNNER_TEMP/apks/install"
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_INSTALL_MODEL=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/install/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/install/app-debug-androidTest.apk"
           ls -lh "$RUNNER_TEMP/apks/baseline/" "$RUNNER_TEMP/apks/mlkit/" "$RUNNER_TEMP/apks/mlkit-long/"
       - uses: actions/upload-artifact@v4
         with:
@@ -87,12 +94,19 @@ jobs:
         include:
           - variant: mlkit
             network: offline
+            image: google_apis
           - variant: mlkit
             network: online
+            image: google_apis
           - variant: mlkit-long
             network: online
+            image: google_apis
           - variant: baseline
             network: online
+            image: google_apis
+          - variant: install
+            network: online
+            image: default
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -111,7 +125,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.image }}
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
             -tcpdump ${{ runner.temp }}/ocr/emulator.pcap
@@ -121,6 +135,7 @@ jobs:
             "${{ matrix.variant }}"
             "$RUNNER_TEMP/apks/${{ matrix.variant }}"
             "$RUNNER_TEMP/ocr"
+            "$RUNNER_TEMP/apks/install"
       - name: Ensure emulator stopped and pcap flushed
         if: always()
         run: |
@@ -148,14 +163,14 @@ jobs:
           echo "## Android CER (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Report emulator traffic and verify pcap coverage
-        if: always()
+        if: always() && matrix.image == 'google_apis'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ocr"
           mkdir -p "$out"
           echo "## Android traffic (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
           python3 lab/p08-ocr/report.py traffic "$out" \
-            --mode "${{ matrix.network }}" \
+            --mode online \
             --variant "${{ matrix.variant }}" \
             | tee "$out/traffic.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

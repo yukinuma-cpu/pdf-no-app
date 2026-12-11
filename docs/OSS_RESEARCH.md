@@ -61,6 +61,7 @@
 | harumi 1.28.0 (MIT OR Apache-2.0) | lopdf ベース。日本語のレイアウト保持置換、不可視テキスト追加 | 既存文字編集（P07）・OCR レイヤーの候補 |
 | krilla 0.8.2 (MIT OR Apache-2.0) | 生成（画像・shaping・サブセット）。純 Rust | 白紙PDF・画像→PDF の第一候補 |
 | printpdf 0.13.1 (MIT AND BSD-3-Clause) | 不可視テキスト（`3 Tr`）あり | OCR テキストレイヤーの候補 |
+| ML Kit Text Recognition v2 Japanese 非バンドル版 16.0.2 | [ML Kit 利用規約](https://developers.google.com/ml-kit/terms) 適用。Android OCR PoC の有効時にのみ使用 | GMS が初回モデルを配信。容量・通信・オフライン動作は [O2](research/p08-ocr-ondemand.md#poc-o2-の確認手順) で検証 |
 | ocrs / ocrs-cjk | コードは MIT/Apache。**ocrs の既定モデルは CC-BY-SA-4.0 表示**、ocrs-cjk の PaddleOCR 変換モデルの来歴は未確認 | OCR は OS 標準（Vision / ML Kit）を先に評価 |
 | pdfcraft 0.23.1 (MIT OR Apache-2.0) | vendored lopdf + hayro/vello 系。真の墨消し（redact + 保存後検証）、注釈・フォーム外観、テキスト読み順・検索の実装 | **参照実装**（ブランド資産は除外） |
 | civilian7/rustpdf 0.5.0 (MIT) | 追記保存、暗号書き出し、墨消し、AcroForm | 参照 |

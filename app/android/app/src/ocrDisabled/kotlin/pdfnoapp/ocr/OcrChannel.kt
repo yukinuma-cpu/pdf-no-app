@@ -1,7 +1,7 @@
 package pdfnoapp.ocr
 
+import android.content.Context
 import io.flutter.plugin.common.BinaryMessenger
-import io.flutter.plugin.common.MethodChannel
 
 @Suppress("UNUSED_PARAMETER")
-internal fun registerOcr(messenger: BinaryMessenger): MethodChannel? = null
+internal fun registerOcr(context: Context, messenger: BinaryMessenger): (() -> Unit)? = null

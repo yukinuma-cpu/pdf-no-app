@@ -963,6 +963,66 @@ def find_probe_packets(
     }
 
 
+def uid_totals(path: Path) -> dict[int, list[int]]:
+    """Read untagged UID histories, which already include tagged traffic."""
+    totals: dict[int, list[int]] = {}
+    uid = None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.strip() == "UID tag stats:":
+            break
+        identity = re.search(r"\buid=(\d+).*?\btag=(0x[0-9a-f]+|\d+)", line)
+        if identity:
+            uid = int(identity[1]) if int(identity[2], 0) == 0 else None
+            if uid is not None:
+                totals.setdefault(uid, [0, 0])
+            continue
+        traffic = re.search(r"\b(?:rb|rxBytes)=(\d+).*?\b(?:tb|txBytes)=(\d+)", line)
+        if traffic and uid is not None:
+            totals[uid][0] += int(traffic[1])
+            totals[uid][1] += int(traffic[2])
+    return totals
+
+
+def model_install_stats(directory: Path, packets: list[PacketInfo], guests: set[str],
+                        start: float, end: float, domains: dict, snis: dict) -> dict:
+    peers: dict[str, list[int]] = {}
+    for pkt in packets:
+        if not start <= pkt.ts < end:
+            continue
+        if pkt.src_ip in guests and pkt.dst_ip:
+            peers.setdefault(pkt.dst_ip, [0, 0])[1] += pkt.frame_len
+        elif pkt.dst_ip in guests and pkt.src_ip:
+            peers.setdefault(pkt.src_ip, [0, 0])[0] += pkt.frame_len
+
+    uid_file = directory / "package-uids.txt"
+    before_file = directory / "netstats-before.txt"
+    after_file = directory / "netstats-after.txt"
+    packages = uid_file.read_text(encoding="utf-8") if uid_file.exists() else ""
+    before = uid_totals(before_file) if before_file.exists() else {}
+    after = uid_totals(after_file) if after_file.exists() else {}
+    uid_rows = []
+    for package in ("jp.pdfnoapp.app", "com.google.android.gms"):
+        match = re.search(rf"^package:{re.escape(package)}\s+uid:(\d+)", packages, re.M)
+        uid = int(match[1]) if match else None
+        delta = None
+        if uid is not None and (before or after):
+            values = [end - start for start, end in zip(before.get(uid, [0, 0]), after.get(uid, [0, 0]))]
+            if min(values) >= 0:
+                delta = values
+        uid_rows.append({"package": package, "uid": uid, "delta": delta})
+
+    install_log = (directory / "model-install.log").read_text(encoding="utf-8", errors="replace")
+    total_sizes = [int(size) for size in re.findall(r"OCR_POC_MODEL_PROGRESS \d+/(\d+)", install_log)]
+    return {
+        "sdk_total_download_bytes": max(total_sizes, default=None),
+        "peers": [
+            {"ip": ip, "hosts": sorted(snis.get(ip, set()) | domains.get(ip, set())), "bytes": counts}
+            for ip, counts in sorted(peers.items(), key=lambda row: sum(row[1]), reverse=True)
+        ],
+        "uids": uid_rows,
+    }
+
+
 def analyze_directory(
     directory: Path,
     mode: str | None = None,
@@ -1140,6 +1200,13 @@ def analyze_directory(
         else:
             inferred_variant = "mlkit"
 
+    install = next(((start, end) for name, start, end in windows if name == "model-install"), None)
+    model_install = (
+        model_install_stats(directory, packets, source_set, *install, ip_to_domains, ip_to_snis)
+        if install else None
+    )
+    if model_install and any(row["delta"] is None for row in model_install["uids"]):
+        errors.append("モデル取得区間のアプリ/GMS UID 差分を確認できません。netstats の生データを参照してください。")
     report_data = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "variant": inferred_variant,
@@ -1156,6 +1223,7 @@ def analyze_directory(
         "tshark": tshark_info,
         "probes": probes,
         "windows": window_results,
+        "model_install": model_install,
         "samples": samples,
         "ip_to_domains": {k: sorted(v) for k, v in sorted(ip_to_domains.items())},
         "ip_to_snis": {k: sorted(v) for k, v in sorted(ip_to_snis.items())},
@@ -1553,6 +1621,22 @@ def traffic_report(
             f"{row['tls_app_data_bytes']} | {g_cell} | {format_list(row['dns'])} | "
             f"{format_list(row['sni'])} | {format_list(row['ips'])} |"
         )
+
+    if model := data["model_install"]:
+        print("\n### 初回モデル取得\n")
+        print(f"- SDK の取得予定サイズ（B）: {model['sdk_total_download_bytes'] or '観測なし'}")
+        print("\n| 接続先 IP | DNS / TLS SNI の候補 | 受信 (B) | 送信 (B) |")
+        print("| --- | --- | ---: | ---: |")
+        for peer in model["peers"]:
+            rx, tx = peer["bytes"]
+            print(f"| {peer['ip']} | {format_list(peer['hosts'])} | {rx} | {tx} |")
+        print("\n| パッケージ | UID | 受信差分 (B) | 送信差分 (B) |")
+        print("| --- | ---: | ---: | ---: |")
+        for row in model["uids"]:
+            rx, tx = row["delta"] if row["delta"] is not None else ("未確認", "未確認")
+            print(f"| {row['package']} | {row['uid']} | {rx} | {tx} |")
+        print("\npcap の IP 別通信と netstats の UID 別累計は粒度が異なり、個々の接続先を UID に直接ひも付けられません。")
+        print("UID の値には同じ区間のバックグラウンド通信も含まれます。")
 
     print_size_comparison(data["samples"], data["windows"])
 

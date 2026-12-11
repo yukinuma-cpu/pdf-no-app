@@ -30,21 +30,21 @@ private func registerOcr(messenger: FlutterBinaryMessenger) {
   let channel = FlutterMethodChannel(name: "pdfnoapp/ocr", binaryMessenger: messenger)
   let queue = DispatchQueue(label: "pdfnoapp.ocr", qos: .userInitiated)
   channel.setMethodCallHandler { call, result in
-    guard call.method == "isAvailable" || call.method == "recognize" else {
+    guard call.method == "availability" || call.method == "recognize" else {
       result(FlutterMethodNotImplemented)
       return
     }
     guard #available(iOS 16, *) else {
-      if call.method == "isAvailable" {
-        result(false)
+      if call.method == "availability" {
+        result(["state": "unavailable", "reason": "unsupportedOs"])
       } else {
         result(FlutterError(
           code: "unavailable", message: "日本語 OCR を使うには iOS 16 以降が必要です。", details: nil))
       }
       return
     }
-    if call.method == "isAvailable" {
-      result(true)
+    if call.method == "availability" {
+      result(["state": "ready"])
       return
     }
     guard let args = call.arguments as? [String: Any],

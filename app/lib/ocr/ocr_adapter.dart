@@ -30,8 +30,58 @@ class OcrResult {
   final List<OcrBlock> blocks;
 }
 
+enum OcrState { ready, notDownloaded, downloading, unavailable }
+
+enum OcrUnavailableReason {
+  noPlayServices,
+  unsupportedOs,
+  disabled,
+  offline,
+  downloadFailed,
+}
+
+class OcrAvailability {
+  const OcrAvailability(
+    this.state, {
+    this.reason,
+    this.bytesDownloaded,
+    this.totalBytes,
+  });
+
+  factory OcrAvailability._fromMap(Map<Object?, Object?> map) {
+    final reason = map['reason'] as String?;
+    return OcrAvailability(
+      OcrState.values.byName(map['state'] as String),
+      reason: reason == null
+          ? null
+          : OcrUnavailableReason.values.byName(reason),
+      bytesDownloaded: map['bytesDownloaded'] as int?,
+      totalBytes: map['totalBytes'] as int?,
+    );
+  }
+
+  final OcrState state;
+  final OcrUnavailableReason? reason;
+  final int? bytesDownloaded;
+  final int? totalBytes;
+
+  double? get progress {
+    final total = totalBytes;
+    final downloaded = bytesDownloaded;
+    if (total == null || total <= 0 || downloaded == null) {
+      return null;
+    }
+    return (downloaded / total).clamp(0.0, 1.0).toDouble();
+  }
+}
+
 abstract interface class OcrAdapter {
   Future<bool> isAvailable();
+
+  Future<OcrAvailability> availability();
+
+  /// Cancelling the subscription requests best-effort cancellation on Android.
+  Stream<OcrAvailability> ensureModel();
 
   /// Reads an app-local image path. The caller keeps the file until completion.
   Future<OcrResult> recognize(String imagePath);
@@ -42,12 +92,47 @@ class PlatformOcrAdapter implements OcrAdapter {
 
   static const _channel = MethodChannel('pdfnoapp/ocr');
 
+  static const _model = EventChannel('pdfnoapp/ocr/model');
+  static bool _requestInProgress = false;
+
   @override
-  Future<bool> isAvailable() async {
+  Future<OcrAvailability> availability() async {
     try {
-      return await _channel.invokeMethod<bool>('isAvailable') ?? false;
+      final response = await _channel.invokeMapMethod<Object?, Object?>(
+        'availability',
+      );
+      return OcrAvailability._fromMap(response!);
     } on MissingPluginException {
-      return false;
+      return const OcrAvailability(
+        OcrState.unavailable,
+        reason: OcrUnavailableReason.disabled,
+      );
+    }
+  }
+
+  @override
+  Future<bool> isAvailable() async =>
+      (await availability()).state == OcrState.ready;
+
+  @override
+  Stream<OcrAvailability> ensureModel() async* {
+    if (_requestInProgress) {
+      yield await availability();
+      return;
+    }
+    _requestInProgress = true;
+    try {
+      final current = await availability();
+      if (current.state != OcrState.notDownloaded ||
+          current.reason == OcrUnavailableReason.offline) {
+        yield current;
+        return;
+      }
+      yield* _model.receiveBroadcastStream().map(
+        (event) => OcrAvailability._fromMap(event as Map<Object?, Object?>),
+      );
+    } finally {
+      _requestInProgress = false;
     }
   }
 

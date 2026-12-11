@@ -5,6 +5,7 @@ mode=$1
 variant=$2
 apk_dir=$3
 out=$4
+install_apk_dir=$5
 app_pkg="jp.pdfnoapp.app"
 test_runner="jp.pdfnoapp.app.test/androidx.test.runner.AndroidJUnitRunner"
 test_class="jp.pdfnoapp.app.MainActivityTest"
@@ -81,33 +82,74 @@ PY
   } >> "$out/jobscheduler-run.log"
 }
 
-echo "Configuring Android network for mode=${mode} variant=${variant}"
-if [[ "$mode" == offline ]]; then
-  adb shell cmd connectivity airplane-mode enable
-  adb shell svc wifi disable
-  adb shell svc data disable
-else
-  # Keep Wi-Fi disabled and cellular (eth0) enabled so all guest traffic passes
-  # through QEMU slirp where `emulator -tcpdump` captures every packet.
-  adb shell cmd connectivity airplane-mode disable
-  adb shell svc wifi disable
-  adb shell svc data enable
-fi
-wait_for_network "$mode"
+configure_network() {
+  local expected=$1
+  if [[ "$expected" == offline ]]; then
+    adb shell cmd connectivity airplane-mode enable
+    adb shell svc wifi disable
+    adb shell svc data disable
+  else
+    adb shell cmd connectivity airplane-mode disable
+    adb shell svc wifi disable
+    adb shell svc data enable
+  fi
+  wait_for_network "$expected"
+}
 
-echo "Installing pre-built APKs from $apk_dir before capture windows start"
-adb install -r -t "$apk_dir/app-debug.apk"
-adb install -r -t "$apk_dir/app-debug-androidTest.apk"
-if [[ "$mode" == online ]]; then
-  # Let package-install OS broadcasts settle before starting the capture windows.
-  sleep 10
+install_apks() {
+  adb install -r -t "$1/app-debug.apk"
+  adb install -r -t "$1/app-debug-androidTest.apk"
+}
+
+instrument() {
+  local log=$1 status=0
+  adb logcat -c || true
+  timeout 480 adb shell am instrument -w -e class "$test_class" "$test_runner" 2>&1 |
+    tee "$out/$log-instrument.log" || status=$?
+  adb logcat -d -v time > "$out/$log-logcat.txt" 2>&1 || true
+  cat "$out/$log-instrument.log" "$out/$log-logcat.txt" > "$out/$log.log"
+  [[ "$status" == 0 ]] &&
+    grep -qE '^OK \([0-9]+ tests?\)' "$out/$log-instrument.log" &&
+    ! grep -qE 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/$log-instrument.log"
+}
+
+snapshot_uid_stats() {
+  local phase=$1
+  adb shell dumpsys netstats --poll > "$out/netstats-$phase-poll.txt"
+  adb shell dumpsys netstats detail > "$out/netstats-$phase.txt"
+}
+
+if [[ "$variant" == install ]]; then
+  adb shell pm list packages > "$out/packages.txt"
+  if grep -q '^package:com\.google\.android\.gms[[:space:]]*$' "$out/packages.txt"; then
+    echo "Expected a default AVD without Google Play services" >&2
+    exit 1
+  fi
+  install_apks "$apk_dir"
+  instrument no-gms
+  grep -q 'OCR_POC_NO_PLAY_SERVICES' "$out/no-gms.log"
+  exit 0
 fi
+
+configure_network online
+if [[ "$variant" == baseline ]]; then
+  install_apks "$apk_dir"
+else
+  install_apks "$install_apk_dir"
+fi
+if [[ "$mode" == offline ]]; then
+  configure_network offline
+  instrument offline-no-model
+  grep -q 'OCR_POC_MODEL_OFFLINE' "$out/offline-no-model.log"
+  configure_network online
+fi
+sleep 10
 
 adb shell ip -j address show > "$out/interfaces.json"
 cp "$out/network-state.txt" "$out/network-before.txt"
 adb shell dumpsys jobscheduler > "$out/jobs-before.txt" 2>&1 || true
 
-if [[ "$mode" == online ]]; then
+{
   start=$(date +%s.%N)
   {
     adb shell ping -c 1 -W 2 probe-start.example.invalid 2>&1 || true
@@ -119,23 +161,28 @@ if [[ "$mode" == online ]]; then
   start=$(date +%s.%N)
   sleep 45
   printf 'idle\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
-fi
+}
 
-adb logcat -c || true
+if [[ "$variant" != baseline ]]; then
+  adb shell pm list packages -U > "$out/package-uids.txt"
+  snapshot_uid_stats before
+  start=$(date +%s.%N)
+  install_status=0
+  instrument model-install || install_status=$?
+  printf 'model-install\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
+  snapshot_uid_stats after
+  [[ "$install_status" == 0 ]]
+  grep -q 'OCR_POC_MODEL_READY' "$out/model-install.log"
+  adb shell am force-stop "$app_pkg"
+  configure_network "$mode"
+  install_apks "$apk_dir"
+fi
+cp "$out/network-state.txt" "$out/network-before-ocr.txt"
+
 start=$(date +%s.%N)
 status=0
-adb shell am instrument -w -e class "$test_class" "$test_runner" 2>&1 | tee "$out/instrument.log" || status=$?
-end=$(date +%s.%N)
-printf 'ocr-test\t%s\t%s\n' "$start" "$end" >> "$out/windows.tsv"
-
-adb logcat -d -v time > "$out/logcat-ocr.txt" 2>&1 || true
-cat "$out/instrument.log" "$out/logcat-ocr.txt" > "$out/test.log"
-
-if ! grep -qE '^OK \([0-9]+ tests?\)' "$out/instrument.log" || \
-   grep -qE 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrument.log"; then
-  echo "Android instrumentation test failed; see $out/instrument.log" >&2
-  status=1
-fi
+instrument test || status=$?
+printf 'ocr-test\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 if [[ "$variant" == "baseline" ]]; then
   if ! grep -q 'OCR_POC_BASELINE_SAMPLE ' "$out/test.log"; then
     echo "Expected OCR_POC_BASELINE_SAMPLE in $out/test.log (dart-define check failed)" >&2
@@ -168,17 +215,6 @@ if [[ "$mode" == online ]]; then
   adb shell am force-stop "$app_pkg"
   sleep 60
   printf 'post-force-stop\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
-
-  # Separate end probe from post-force-stop so emulator clock skew (~1-2s)
-  # does not attribute probe packets to post-force-stop.
-  sleep 3
-  start=$(date +%s.%N)
-  {
-    adb shell ping -c 1 -W 2 probe-end.example.invalid 2>&1 || true
-    adb shell ping -c 1 -W 2 8.8.8.8 2>&1 || true
-  } > "$out/capture-probe-end.txt"
-  sleep 2
-  printf 'capture-probe-end\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 else
   start=$(date +%s.%N)
   flush_app_jobs after-ocr
@@ -196,4 +232,18 @@ adb logcat -d -v time > "$out/logcat-final.txt" 2>&1 || true
 grep -Ei 'TransportRuntime|datatransport|mlkit|JobInfoScheduler|pdfnoapp|OCR_POC_' "$out/logcat-final.txt" > "$out/mlkit-logcat.txt" || true
 
 wait_for_network "$mode"
+if [[ "$mode" == offline ]]; then
+  cp "$out/network-state.txt" "$out/network-after-offline.txt"
+  configure_network online
+fi
+# Separate end probe from post-force-stop so emulator clock skew (~1-2s)
+# does not attribute probe packets to post-force-stop.
+sleep 3
+start=$(date +%s.%N)
+{
+  adb shell ping -c 1 -W 2 probe-end.example.invalid 2>&1 || true
+  adb shell ping -c 1 -W 2 8.8.8.8 2>&1 || true
+} > "$out/capture-probe-end.txt"
+sleep 2
+printf 'capture-probe-end\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 exit "$status"

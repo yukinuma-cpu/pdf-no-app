@@ -14,6 +14,15 @@ class FakeOcrAdapter implements OcrAdapter {
   Future<bool> isAvailable() async => available;
 
   @override
+  Future<OcrAvailability> availability() async =>
+      OcrAvailability(available ? OcrState.ready : OcrState.unavailable);
+
+  @override
+  Stream<OcrAvailability> ensureModel() async* {
+    yield await availability();
+  }
+
+  @override
   Future<OcrResult> recognize(String imagePath) async {
     if (!available) {
       throw PlatformException(code: 'unavailable');
@@ -56,8 +65,8 @@ void main() {
         ),
       );
       messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'isAvailable') {
-          return fake.isAvailable();
+        if (call.method == 'availability') {
+          return {'state': (await fake.availability()).state.name};
         }
         expect(call.method, 'recognize');
         final result = await fake.recognize(
@@ -79,7 +88,9 @@ void main() {
         };
       });
       const adapter = PlatformOcrAdapter();
+      expect((await adapter.availability()).state, OcrState.ready);
       expect(await adapter.isAvailable(), isTrue);
+      expect((await adapter.ensureModel().single).state, OcrState.ready);
       final block = (await adapter.recognize('/cache/sample.png'))
           .blocks
           .single;
@@ -92,7 +103,10 @@ void main() {
 
   test('unregistered OCR is unavailable', () async {
     const adapter = PlatformOcrAdapter();
-    expect(await adapter.isAvailable(), isFalse);
+    expect(
+      (await adapter.availability()).reason,
+      OcrUnavailableReason.disabled,
+    );
     await expectLater(
       adapter.recognize('/cache/sample.png'),
       throwsA(

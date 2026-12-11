@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -10,6 +11,7 @@ import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 
 const _enabled = bool.fromEnvironment('OCR_POC');
 const _expectUnavailable = bool.fromEnvironment('OCR_EXPECT_UNAVAILABLE');
+const _installModel = bool.fromEnvironment('OCR_INSTALL_MODEL');
 const _baseline = bool.fromEnvironment('OCR_BASELINE');
 const _longText = bool.fromEnvironment('OCR_LONG_TEXT');
 const _width = 1200;
@@ -215,7 +217,7 @@ Future<void> _runOcrFixture(
   PlatformOcrAdapter adapter,
   _OcrFixture fixture,
 ) async {
-  expect(await adapter.isAvailable(), isTrue);
+  expect((await adapter.availability()).state, OcrState.ready);
   final dir = await Directory.systemTemp.createTemp('ocr-poc-');
   try {
     final image = File('${dir.path}/sample.png');
@@ -264,44 +266,107 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const adapter = PlatformOcrAdapter();
 
-  testWidgets('iOS 15 hides the OCR action and shows the reason', (
-    tester,
-  ) async {
-    final available = await adapter.isAvailable();
-    expect(available, isFalse);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: available
-              ? FilledButton(
-                  onPressed: () => fail('OCR action must be hidden on iOS 15'),
-                  child: const Text('日本語 OCR'),
-                )
-              : const Text(iosJapaneseOcrUnavailable),
+  testWidgets(
+    'iOS 15 hides the OCR action and shows the reason',
+    (tester) async {
+      final status = await adapter.availability();
+      expect(status.reason, OcrUnavailableReason.unsupportedOs);
+      await tester.pumpWidget(_verificationScreen(adapter, status));
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.text(iosJapaneseOcrUnavailable), findsOneWidget);
+      await expectLater(
+        adapter.recognize('/unused.png'),
+        throwsA(
+          isA<PlatformException>()
+              .having((e) => e.code, 'code', 'unavailable')
+              .having((e) => e.message, 'message', iosJapaneseOcrUnavailable),
         ),
-      ),
-    );
-    expect(find.byType(FilledButton), findsNothing);
-    expect(find.text(iosJapaneseOcrUnavailable), findsOneWidget);
-    await expectLater(
-      adapter.recognize('/unused.png'),
-      throwsA(
-        isA<PlatformException>()
-            .having((e) => e.code, 'code', 'unavailable')
-            .having((e) => e.message, 'message', iosJapaneseOcrUnavailable),
-      ),
-    );
-  }, skip: !_enabled || !_expectUnavailable || _baseline || _longText);
+      );
+    },
+    skip:
+        !_enabled ||
+        !_expectUnavailable ||
+        _baseline ||
+        _longText ||
+        _installModel,
+  );
+
+  testWidgets(
+    'Android OCR model setup',
+    (tester) async {
+      final initial = await adapter.availability();
+      await tester.pumpWidget(_verificationScreen(adapter, initial));
+
+      if (initial.reason == OcrUnavailableReason.noPlayServices) {
+        expect(find.text('この端末では文字認識を利用できません'), findsOneWidget);
+        expect(find.byType(FilledButton), findsNothing);
+        expect((await adapter.ensureModel().single).reason, initial.reason);
+        await expectLater(
+          adapter.recognize('/unused.png'),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'unavailable',
+            ),
+          ),
+        );
+        print('OCR_POC_NO_PLAY_SERVICES');
+        return;
+      }
+
+      expect(
+        initial.state,
+        OcrState.notDownloaded,
+        reason: 'The model must start absent on a fresh AVD',
+      );
+      if (initial.reason == OcrUnavailableReason.offline) {
+        expect(find.text('インターネットに接続してから再度お試しください'), findsOneWidget);
+        expect((await adapter.ensureModel().last).reason, initial.reason);
+        print('OCR_POC_MODEL_OFFLINE');
+        return;
+      }
+      expect(initial.reason, isNull);
+      await tester.tap(find.text('ダウンロード'));
+      await tester.pump();
+      final timer = Stopwatch()..start();
+      while (find.text('文字認識を利用できます').evaluate().isEmpty &&
+          timer.elapsed < const Duration(minutes: 6)) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await tester.pump();
+        if (find.text('ダウンロード').evaluate().isNotEmpty) {
+          fail('Model installation ended without reaching ready');
+        }
+      }
+      expect(find.text('文字認識を利用できます'), findsOneWidget);
+      expect((await adapter.availability()).state, OcrState.ready);
+      print('OCR_POC_MODEL_READY');
+    },
+    skip: !_enabled || !_installModel,
+    timeout: const Timeout(Duration(minutes: 7)),
+  );
 
   for (final fixture in _fixtures) {
-    testWidgets('Japanese OCR: ${fixture.id}', (tester) async {
-      await _runOcrFixture(adapter, fixture);
-    }, skip: !_enabled || _expectUnavailable || _baseline || _longText);
+    testWidgets(
+      'Japanese OCR: ${fixture.id}',
+      (tester) async {
+        await _runOcrFixture(adapter, fixture);
+      },
+      skip:
+          !_enabled ||
+          _expectUnavailable ||
+          _baseline ||
+          _longText ||
+          _installModel,
+    );
 
     testWidgets('Japanese OCR baseline (ML Kit disabled): ${fixture.id}', (
       tester,
     ) async {
-      expect(await adapter.isAvailable(), isFalse);
+      expect(
+        (await adapter.availability()).reason,
+        OcrUnavailableReason.disabled,
+      );
       final dir = await Directory.systemTemp.createTemp('ocr-poc-baseline-');
       try {
         final image = File('${dir.path}/sample.png');
@@ -344,8 +409,128 @@ void main() {
   }
 
   for (final fixture in _longFixtures) {
-    testWidgets('Japanese OCR long text: ${fixture.id}', (tester) async {
-      await _runOcrFixture(adapter, fixture);
-    }, skip: !_enabled || _expectUnavailable || _baseline || !_longText);
+    testWidgets(
+      'Japanese OCR long text: ${fixture.id}',
+      (tester) async {
+        await _runOcrFixture(adapter, fixture);
+      },
+      skip:
+          !_enabled ||
+          _expectUnavailable ||
+          _baseline ||
+          !_longText ||
+          _installModel,
+    );
+  }
+}
+
+Widget _verificationScreen(OcrAdapter adapter, OcrAvailability initial) {
+  return MaterialApp(
+    home: Scaffold(
+      body: Center(
+        child: _OcrModelSetup(adapter: adapter, initial: initial),
+      ),
+    ),
+  );
+}
+
+class _OcrModelSetup extends StatefulWidget {
+  const _OcrModelSetup({required this.adapter, required this.initial});
+
+  final OcrAdapter adapter;
+  final OcrAvailability initial;
+
+  @override
+  State<_OcrModelSetup> createState() => _OcrModelSetupState();
+}
+
+class _OcrModelSetupState extends State<_OcrModelSetup> {
+  late OcrAvailability _status = widget.initial;
+  StreamSubscription<OcrAvailability>? _download;
+  bool _cancelling = false;
+
+  void _start() {
+    setState(() => _status = const OcrAvailability(OcrState.downloading));
+    _download = widget.adapter.ensureModel().listen(
+      (status) {
+        if (status.totalBytes case final bytes?) {
+          print('OCR_POC_MODEL_PROGRESS ${status.bytesDownloaded}/$bytes');
+        }
+        setState(() => _status = status);
+      },
+      onError: (Object error) {
+        setState(
+          () => _status = const OcrAvailability(
+            OcrState.unavailable,
+            reason: OcrUnavailableReason.downloadFailed,
+          ),
+        );
+      },
+      onDone: () => _download = null,
+    );
+  }
+
+  Future<void> _cancel() async {
+    setState(() => _cancelling = true);
+    await _download?.cancel();
+    _download = null;
+    if (!mounted) {
+      return;
+    }
+    final status = await widget.adapter.availability();
+    if (mounted) {
+      setState(() {
+        _status = status;
+        _cancelling = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_download?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_status.state == OcrState.ready) {
+      return const Text('文字認識を利用できます');
+    }
+    if (_status.state == OcrState.downloading) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LinearProgressIndicator(value: _status.progress),
+          if (_status.progress case final progress?)
+            Text('${(progress * 100).round()}%'),
+          TextButton(
+            onPressed: _cancelling ? null : _cancel,
+            child: const Text('キャンセル'),
+          ),
+        ],
+      );
+    }
+    if (_status.reason == OcrUnavailableReason.unsupportedOs) {
+      return const Text(iosJapaneseOcrUnavailable);
+    }
+    if (_status.reason == OcrUnavailableReason.noPlayServices ||
+        _status.reason == OcrUnavailableReason.disabled) {
+      return const Text('この端末では文字認識を利用できません');
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text(
+          'OCR を使うには文字認識データ（数 MB〜十数 MB の見込み、Wi-Fi 推奨）を一度だけダウンロードします。'
+          'ダウンロード後はオフラインで使えます。',
+        ),
+        if (_status.reason == OcrUnavailableReason.offline)
+          const Text('インターネットに接続してから再度お試しください'),
+        if (_status.reason == OcrUnavailableReason.downloadFailed)
+          const Text('ダウンロードに失敗しました。再度お試しください。'),
+        FilledButton(onPressed: _start, child: const Text('ダウンロード')),
+      ],
+    );
   }
 }

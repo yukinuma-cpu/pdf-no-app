@@ -56,7 +56,7 @@ flutter {
 
 dependencies {
     if (ocrPoc) {
-        implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+        implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2")
     }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.3.0")
