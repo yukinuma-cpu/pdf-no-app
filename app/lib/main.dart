@@ -10,6 +10,7 @@ import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
 import 'legal/licenses.dart';
+import 'library/library_store.dart';
 import 'platform/file_access.dart';
 import 'src/rust/frb_generated.dart';
 import 'ui/app.dart';
@@ -20,6 +21,7 @@ Future<void> main() async {
   await RustLib.init();
   registerAppLicenses();
   final support = await getApplicationSupportDirectory();
+  final documents = await getApplicationDocumentsDirectory();
   await support.create(recursive: true);
   // 履歴 DB が開けない（破損・容量不足など）場合でも閲覧は続けられるよう、
   // その起動中だけメモリ上の履歴に切り替える（DB ファイルは消さない）。
@@ -38,6 +40,9 @@ Future<void> main() async {
     history: history,
     bookmarks: bookmarks,
     fileAccess: const FileAccess(),
+    libraryStore: LibraryStore(
+      IoLibraryFileSystem(Directory('${documents.path}/ライブラリ')),
+    ),
     settings: JsonSettingsStore(File('${support.path}/home_layout.json')),
     workspaceStore: JsonWorkspaceStore(File('${support.path}/workspace.json')),
   );
