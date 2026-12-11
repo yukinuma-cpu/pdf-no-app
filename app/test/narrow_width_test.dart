@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
@@ -85,16 +84,6 @@ void _setViewport(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-List<FlutterErrorDetails> _captureFlutterErrors() {
-  final errors = <FlutterErrorDetails>[];
-  final previous = FlutterError.onError;
-  FlutterError.onError = errors.add;
-  addTearDown(() {
-    FlutterError.onError = previous;
-  });
-  return errors;
-}
-
 Widget _wrapApp(Widget home, {double textScale = 1.3}) {
   return MaterialApp(
     builder: (context, child) {
@@ -116,8 +105,11 @@ Finder _iconButton(String tooltip) {
 
 Future<void> _pumpFrames(WidgetTester tester) async {
   await tester.pump();
+  expect(tester.takeException(), isNull);
   await tester.pump(const Duration(milliseconds: 300));
+  expect(tester.takeException(), isNull);
   await tester.pump();
+  expect(tester.takeException(), isNull);
 }
 
 Future<AppServices> _seededHistoryServices() async {
@@ -161,7 +153,6 @@ void main() {
     'HistoryPage timeline, search, filter, and calendar work at 320x480 with textScaler 1.3',
     (tester) async {
       _setViewport(tester, _narrowSize);
-      final errors = _captureFlutterErrors();
       final services = await _seededHistoryServices();
 
       await tester.pumpWidget(
@@ -195,6 +186,8 @@ void main() {
         find.descendant(of: day9, matching: find.widgetWithText(Badge, '3')),
         findsOneWidget,
       );
+      await tester.ensureVisible(day9);
+      await _pumpFrames(tester);
       await tester.tap(day9);
       await _pumpFrames(tester);
 
@@ -217,8 +210,6 @@ void main() {
       await tester.tap(_iconButton('次の月'));
       await _pumpFrames(tester);
       expect(find.text('2026年12月'), findsOneWidget);
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
@@ -227,7 +218,6 @@ void main() {
     'HistoryPage dialogs and delete sheet work at 320x480 with textScaler 1.3',
     (tester) async {
       _setViewport(tester, _narrowSize);
-      final errors = _captureFlutterErrors();
       final services = await _seededHistoryServices();
 
       await tester.pumpWidget(
@@ -267,8 +257,6 @@ void main() {
       await tester.ensureVisible(find.text('キャンセル'));
       await tester.tap(find.text('キャンセル'));
       await _pumpFrames(tester);
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
@@ -277,7 +265,6 @@ void main() {
     'LibraryPage and folder dialogs work at 320x480 with textScaler 1.3',
     (tester) async {
       _setViewport(tester, _narrowSize);
-      final errors = _captureFlutterErrors();
       final fs = _MemoryLibraryFs();
 
       await tester.pumpWidget(
@@ -345,8 +332,6 @@ void main() {
       await _pumpFrames(tester);
       await tester.tap(_iconButton('選択を解除'));
       await _pumpFrames(tester);
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
@@ -355,7 +340,6 @@ void main() {
     'HomeCustomizePage and HomeLibraryButton work at 320x480 with textScaler 1.3',
     (tester) async {
       _setViewport(tester, _narrowSize);
-      final errors = _captureFlutterErrors();
       final settings = InMemorySettingsStore();
       final libraryStore = LibraryStore(_MemoryLibraryFs());
 
@@ -417,8 +401,6 @@ void main() {
       await tester.tap(find.text('ライブラリ'));
       await _pumpFrames(tester);
       expect(find.byType(LibraryPage), findsOneWidget);
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
@@ -427,7 +409,6 @@ void main() {
     'LicensePage renders and navigates back at 320x480 with textScaler 1.3',
     (tester) async {
       _setViewport(tester, _narrowSize);
-      final errors = _captureFlutterErrors();
 
       await tester.pumpWidget(
         _wrapApp(
@@ -462,8 +443,6 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await _pumpFrames(tester);
       expect(find.text('ライセンスを開く'), findsOneWidget);
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
@@ -471,7 +450,6 @@ void main() {
   testWidgets(
     'target screens render without errors across 320x480, 375x667, and 1366x1024',
     (tester) async {
-      final errors = _captureFlutterErrors();
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       tester.view.devicePixelRatio = 1.0;
@@ -515,8 +493,6 @@ void main() {
         );
         await _pumpFrames(tester);
       }
-
-      expect(errors, isEmpty);
     },
     timeout: _timeout,
   );
