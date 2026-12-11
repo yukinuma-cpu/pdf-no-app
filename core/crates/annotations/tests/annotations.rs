@@ -961,9 +961,12 @@ fn huge_ink_10000_points_saves_within_one_second() -> TestResult {
     doc.save(&target)?;
     let elapsed = start.elapsed();
 
+    // 要件は最適化ビルドで 1 秒未満。CI の共有ランナー上のデバッグビルドは 1.7 秒程度まで
+    // 揺れて誤検知したため（2026-12-11 run 48755453132）、デバッグビルドでは 3 秒を上限にする。
+    let limit = if cfg!(debug_assertions) { 3.0 } else { 1.0 };
     assert!(
-        elapsed.as_secs_f64() < 1.0,
-        "saving 10,000-point Ink took {:.3}s (limit: 1.0s)",
+        elapsed.as_secs_f64() < limit,
+        "saving 10,000-point Ink took {:.3}s (limit: {limit:.1}s)",
         elapsed.as_secs_f64()
     );
 
