@@ -18,6 +18,8 @@ import subprocess
 import sys
 import unicodedata
 
+from dataset.score import BAG_DIVIDER, BAG_HEADER, BAG_METRICS, bag_metrics, format_percent
+
 
 GOOGLE_DOMAIN_SUFFIXES = (
     "google.com",
@@ -218,11 +220,11 @@ def accuracy(log: Path) -> int:
     expected_ids = {"long_1", "long_2", "long_3"} if is_long else {"regular", "bold", "small"}
     has_sizes = any("imageBytes" in sample for sample in samples)
     if has_sizes:
-        print("| 合成画像 | 文字数 (正解/認識) | PNG サイズ (B) | Raw CER | NFKC・空白除去 CER |")
-        print("| --- | ---: | ---: | ---: | ---: |")
+        print(f"| 合成画像 | 文字数 (正解/認識) | PNG サイズ (B) | Raw CER | NFKC・空白除去 CER | {BAG_HEADER} |")
+        print(f"| --- | ---: | ---: | ---: | ---: | {BAG_DIVIDER} |")
     else:
-        print("| 合成画像 | 文字数 (正解/認識) | Raw CER | NFKC・空白除去 CER |")
-        print("| --- | ---: | ---: | ---: |")
+        print(f"| 合成画像 | 文字数 (正解/認識) | Raw CER | NFKC・空白除去 CER | {BAG_HEADER} |")
+        print(f"| --- | ---: | ---: | ---: | {BAG_DIVIDER} |")
     total_exp_chars = 0
     total_act_chars = 0
     all_actual_parts: list[str] = []
@@ -230,6 +232,8 @@ def accuracy(log: Path) -> int:
         expected, actual = sample["expected"], sample["actual"]
         raw = cer(expected, actual)
         normalized = cer(normalize(expected), normalize(actual))
+        metrics = bag_metrics(expected, actual, normalized)
+        values = " | ".join(format_percent(metrics[key]) for key in BAG_METRICS)
         scores[sample["id"]] = normalized
         exp_chars = len(expected)
         act_chars = len(actual)
@@ -239,10 +243,10 @@ def accuracy(log: Path) -> int:
         if has_sizes:
             size_text = str(sample.get("imageBytes", "—"))
             print(
-                f"| {sample['id']} | {exp_chars} / {act_chars} | {size_text} | {raw:.1%} | {normalized:.1%} |"
+                f"| {sample['id']} | {exp_chars} / {act_chars} | {size_text} | {raw:.1%} | {normalized:.1%} | {values} |"
             )
         else:
-            print(f"| {sample['id']} | {exp_chars} / {act_chars} | {raw:.1%} | {normalized:.1%} |")
+            print(f"| {sample['id']} | {exp_chars} / {act_chars} | {raw:.1%} | {normalized:.1%} | {values} |")
     if samples:
         joined_actual = "\n".join(all_actual_parts).encode("utf-8")
         gz_len = len(gzip.compress(joined_actual))
