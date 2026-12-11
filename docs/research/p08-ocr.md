@@ -348,3 +348,18 @@ Flutter (Dart)
 | ocrs | `robertknight/ocrs` / `ocrs-models` / `kent-tokyo/ocrs-cjk` | https://github.com/robertknight/ocrs https://github.com/robertknight/ocrs-models https://github.com/kent-tokyo/ocrs-cjk | 既定重みの CC-BY-SA-4.0（HierText 由来）、CJK 対応状況 |
 | 公開データセット | `ndl-lab/pdmocrdataset-part1` / `part2` | https://github.com/ndl-lab/pdmocrdataset-part1 https://github.com/ndl-lab/pdmocrdataset-part2 | 日本語 OCR 評価データ（パブリック・ドメイン・マーク [PDM]） |
 | PDF 仕様 | PDF Association Specification Index | https://pdfa.org/resource/pdf-specification-index/ | ISO 32000-1 / PDF 1.7（`3 Tr`、`ToUnicode`、`Identity-H/V`、`CropBox`/`Rotate`） |
+
+---
+
+## 9. PoC の実行方法と確認項目
+
+1. GitHub Actions の **OCR PoC** を手動起動するか、作業を取り込んだ `poc/**` ブランチへの push で起動する。
+2. `android-ocr (offline)` では新規 API 34 エミュレータの機内モードを有効にし、Wi-Fi とモバイルデータを無効にする。テスト前後に既定ネットワークがないことを確認する。`android-ocr (online)` では両方を有効にし、待機・認識テスト・テスト後の観測区間を記録する。
+3. Android と iOS のテストは日本語横書き PNG 3 種を端末内で描画する。フォントファミリーの指定、ウェイト、サイズを変える。日本語グリフは OS のフォールバックに依存する。各画像について四隅・信頼度を検査し、Unicode スカラー単位の Raw CER と NFKC・空白除去 CER を出力する。暫定合格基準は各画像の正規化 CER 25% 以下。
+4. `android-ocr-offline` と `android-ocr-online` の artifact から pcap、送信フレーム TSV、DNS クエリ名・TLS SNI・宛先 IP・送信バイトの集計を確認する。送信バイトは、観測したゲスト IP を送信元とするフレーム長の合計。OS や Google Play 開発者サービスの通信、制御パケット、再送を含み、プロセス別の帰属や TLS 内の内容は判別できない。観測窓外の遅延送信、暗号化 DNS や SNI の秘匿も考慮する。D-011 の採用判断では、Google の入力・出力の取り扱いの明記と照合し、必要に応じてテスト端末上の UID 別通信や長時間観測で絞り込む。
+5. `android-ocr-size-and-manifest` のサマリー・artifact で、同一ソースの ARM 32-bit、ARM 64-bit、x86_64 リリース APK の容量差と、APK に格納されたマージ済みマニフェストの差を見る。マージログで `INTERNET` を含む権限、サービス、プロバイダ、DataTransport 等の追加元を確認する。ソース上の `INTERNET` 宣言は従来どおり debug・profile にある。release の最終状態は計測結果を参照する。
+6. `ios-ocr` は iOS 16 以上のシミュレータで Vision の日本語 `ja-JP`・revision 3 を検証する。iOS 15 の端末またはランタイムがある場合は同じ統合テストを `--dart-define=OCR_POC=true --dart-define=OCR_EXPECT_UNAVAILABLE=true` で起動し、操作が非表示で理由が表示されることと、チャネルの `unavailable` を確認する。
+
+Android の ML Kit は `PDFNOAPP_OCR_POC=1` のビルドでのみ組み込む。`com.google.mlkit:text-recognition-japanese:16.0.1`（バンドル版）を使用し、Google の公称目安は文字体系・ABI あたり約 4 MB 増。実測値は CI で確認する。iOS は OS 同梱の Vision を使用する。OCR の操作と理由表示は PoC 用の検証画面で扱う。四隅は画像左上原点のピクセル座標で、EXIF 回転補正前の画像を基準とする。書字方向は現段階では `unknown` を返す。縦書き・ルビ・段組み、実機の精度・速度・通信は後続評価とする。
+
+ML Kit の SDK・モデルには [ML Kit 利用規約](https://developers.google.com/ml-kit/terms) と Google API 利用規約が適用される。製品採用時は配布条件と推移的依存の表示義務を確認し、サードパーティ一覧に SDK・モデルの規約を明示する。`tool/gen_third_party_licenses.py` の対象は Rust、PDFium と既存フォントで、Gradle の依存関係は収集対象外。PoC では生成一覧を変更しない。Google は入力と認識結果を端末内で処理し、サーバーに送信しないと説明している。一方で、利用状況・性能指標などは送信されるため、採用時にプライバシーポリシーと Google Play データ セーフティに反映する。[バンドル版の仕様](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)、[Android データ開示](https://developers.google.com/ml-kit/android-data-disclosure)。

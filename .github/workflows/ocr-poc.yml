@@ -1,0 +1,145 @@
+name: OCR PoC
+on:
+  workflow_dispatch:
+  push:
+    branches: ['poc/**']
+
+permissions:
+  contents: read
+
+jobs:
+  android-ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [offline, online]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: flutter pub get
+        working-directory: app
+      - name: Enable KVM and install tshark
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+          mkdir -p "$RUNNER_TEMP/ocr"
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            -tcpdump ${{ runner.temp }}/ocr/emulator.pcap
+          script: bash lab/p08-ocr/android-test.sh ${{ matrix.network }} "$RUNNER_TEMP/ocr"
+      - name: Report CER
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/ocr"
+          mkdir -p "$out"
+          python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report emulator traffic
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/ocr"
+          mkdir -p "$out"
+          echo '## Android traffic (${{ matrix.network }})' >> "$GITHUB_STEP_SUMMARY"
+          python3 lab/p08-ocr/report.py traffic "$out" | tee "$out/traffic.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-ocr-${{ matrix.network }}
+          path: ${{ runner.temp }}/ocr/
+          retention-days: 7
+
+  android-size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: flutter pub get
+        working-directory: app
+      - name: Test the OCR adapter with a fake backend
+        working-directory: app
+        run: flutter test test/ocr_adapter_test.dart
+      - name: Compare release APKs and merged manifests
+        run: bash lab/p08-ocr/android-size.sh "$RUNNER_TEMP/ocr-size"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-ocr-size-and-manifest
+          path: ${{ runner.temp }}/ocr-size/
+          retention-days: 7
+
+  ios-ocr:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: flutter pub get
+        working-directory: app
+      - name: Boot iOS 16+ simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(device["udid"]
+                     for runtime, items in devices.items()
+                     if ".iOS-" in runtime and int(runtime.split(".iOS-")[1].split("-")[0]) >= 16
+                     for device in items if device["name"].startswith("iPhone")))
+          ')
+          echo "OCR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+      - name: Recognize Japanese with Vision
+        working-directory: app
+        run: |
+          mkdir -p "$RUNNER_TEMP/ocr"
+          set -o pipefail
+          perl -e 'alarm shift; exec @ARGV' 1200 flutter test integration_test/ocr_poc_test.dart \
+            -d "$OCR_UDID" --dart-define=OCR_POC=true --reporter expanded 2>&1 | tee "$RUNNER_TEMP/ocr/test.log"
+      - name: Report CER
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/ocr"
+          mkdir -p "$out"
+          python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-ocr
+          path: ${{ runner.temp }}/ocr/
+          retention-days: 7

@@ -3,6 +3,7 @@ import Darwin
 import Flutter
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -20,7 +21,74 @@ import UniformTypeIdentifiers
     let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppFileAccess")
     if let registrar = registrar {
       fileAccess = FileAccessChannel(messenger: registrar.messenger())
+      registerOcr(messenger: registrar.messenger())
     }
+  }
+}
+
+private func registerOcr(messenger: FlutterBinaryMessenger) {
+  let channel = FlutterMethodChannel(name: "pdfnoapp/ocr", binaryMessenger: messenger)
+  let queue = DispatchQueue(label: "pdfnoapp.ocr", qos: .userInitiated)
+  channel.setMethodCallHandler { call, result in
+    guard call.method == "isAvailable" || call.method == "recognize" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard #available(iOS 16, *) else {
+      if call.method == "isAvailable" {
+        result(false)
+      } else {
+        result(FlutterError(
+          code: "unavailable", message: "日本語 OCR を使うには iOS 16 以降が必要です。", details: nil))
+      }
+      return
+    }
+    if call.method == "isAvailable" {
+      result(true)
+      return
+    }
+    guard let args = call.arguments as? [String: Any],
+      let path = args["imagePath"] as? String, !path.isEmpty
+    else {
+      result(FlutterError(code: "invalid_image", message: "画像のファイルパスが必要です。", details: nil))
+      return
+    }
+    queue.async {
+      let response: Any
+      do {
+        response = ["blocks": try recognizeJapanese(path: path)]
+      } catch {
+        response = FlutterError(
+          code: "ocr_failed", message: "画像を読み込めないか、日本語 OCR に失敗しました。", details: nil)
+      }
+      DispatchQueue.main.async { result(response) }
+    }
+  }
+}
+
+@available(iOS 16, *)
+private func recognizeJapanese(path: String) throws -> [[String: Any]] {
+  // Keep the stored pixel orientation, matching the Android adapter.
+  guard let image = UIImage(contentsOfFile: path)?.cgImage else {
+    throw CocoaError(.fileReadCorruptFile)
+  }
+  let request = VNRecognizeTextRequest()
+  request.revision = VNRecognizeTextRequestRevision3
+  request.recognitionLevel = .accurate
+  request.recognitionLanguages = ["ja-JP"]
+  try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
+  return (request.results ?? []).compactMap { observation in
+    guard let candidate = observation.topCandidates(1).first else { return nil }
+    let corners = [observation.topLeft, observation.topRight,
+                   observation.bottomRight, observation.bottomLeft].map { point in
+      [Double(point.x) * Double(image.width), (1 - Double(point.y)) * Double(image.height)]
+    }
+    return [
+      "text": candidate.string,
+      "corners": corners,
+      "confidence": Double(candidate.confidence),
+      "direction": "unknown",
+    ]
   }
 }
 

@@ -4,10 +4,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val ocrPoc = providers.environmentVariable("PDFNOAPP_OCR_POC").orNull == "1"
+
 android {
     namespace = "jp.pdfnoapp.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    sourceSets.named("main") {
+        java.srcDir(if (ocrPoc) "src/ocrPoc/kotlin" else "src/ocrDisabled/kotlin")
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -50,6 +55,9 @@ flutter {
 }
 
 dependencies {
+    if (ocrPoc) {
+        implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    }
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.3.0")
     androidTestImplementation("androidx.test:rules:1.2.0")

@@ -8,14 +8,17 @@ import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import pdfnoapp.ocr.registerOcr
 
 class MainActivity : FlutterActivity() {
     private var fileAccess: FileAccessChannel? = null
+    private var ocr: MethodChannel? = null
     private var readerSystemUi: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         fileAccess = FileAccessChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        ocr = registerOcr(flutterEngine.dartExecutor.binaryMessenger)
         readerSystemUi = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "jp.pdfnoapp.app/reader_system_ui",
@@ -48,6 +51,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         fileAccess?.dispose()
         fileAccess = null
+        ocr?.setMethodCallHandler(null)
+        ocr = null
         readerSystemUi?.setMethodCallHandler(null)
         readerSystemUi = null
         super.cleanUpFlutterEngine(flutterEngine)
