@@ -21,16 +21,18 @@ pub fn adjust_margins(
     left_pt: f64,
     right_pt: f64,
 ) -> Result<(), EditError> {
-    for delta in [top_pt, bottom_pt, left_pt, right_pt] {
+    let deltas = [top_pt, bottom_pt, left_pt, right_pt];
+    for delta in deltas {
         if !delta.is_finite() || delta.abs() > MAX_MARGIN_ADJUST_PT {
             return Err(EditError::InvalidSize);
         }
     }
 
     let page_ids = editor.select_page_ids(pages)?;
-    if page_ids.is_empty() {
+    if page_ids.is_empty() || deltas.iter().all(|&delta| delta == 0.0) {
         return Ok(());
     }
+    let trims = deltas.iter().any(|&delta| delta < 0.0);
 
     editor.try_update_document(|document| {
         let mut updates = Vec::with_capacity(page_ids.len());
@@ -70,7 +72,9 @@ pub fn adjust_margins(
                 page.set("MediaBox", numbers(new_media)?);
             }
             page.set("CropBox", numbers(new_crop)?);
-            clamp_secondary_boxes(document, &mut page, new_crop)?;
+            if trims {
+                clamp_secondary_boxes(document, &mut page, new_crop)?;
+            }
 
             updates.push((page_id, Object::Dictionary(page)));
         }

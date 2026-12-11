@@ -67,6 +67,18 @@ fn apply_matrix(m: [f64; 6], (x, y): (f64, f64)) -> (f64, f64) {
     (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 }
 
+fn concatenate(outer: [f64; 6], [a, b, c, d, e, f]: [f64; 6]) -> [f64; 6] {
+    let [g, h, i, j, k, l] = outer;
+    [
+        g * a + i * b,
+        h * a + j * b,
+        g * c + i * d,
+        h * c + j * d,
+        g * e + i * f + k,
+        h * e + j * f + l,
+    ]
+}
+
 fn assert_approx(actual: f64, expected: f64, tol: f64) {
     assert!(
         (actual - expected).abs() <= tol,
@@ -159,14 +171,19 @@ fn extract_sheet_placements(
 }
 
 fn form_content_for_name(doc: &Document, page_id: ObjectId, name: &str) -> TestResult<String> {
+    let form_id = sheet_xobjects(doc, page_id)?
+        .get(name.as_bytes())?
+        .as_reference()?;
+    decode_stream(doc, form_id)
+}
+
+fn sheet_xobjects(doc: &Document, page_id: ObjectId) -> TestResult<&Dictionary> {
     let page = doc.get_dictionary(page_id)?;
-    let xobjects = page
+    Ok(page
         .get_deref(b"Resources", doc)?
         .as_dict()?
         .get_deref(b"XObject", doc)?
-        .as_dict()?;
-    let form_id = xobjects.get(name.as_bytes())?.as_reference()?;
-    decode_stream(doc, form_id)
+        .as_dict()?)
 }
 
 #[test]
@@ -721,6 +738,59 @@ fn adjust_margins_expand_trim_rotated_user_unit_and_secondary_boxes() -> TestRes
 }
 
 #[test]
+fn margins_preserve_secondary_boxes_until_trimming() -> TestResult {
+    let mut doc = build_numbered_pdf(1, 400.0, 600.0);
+    let pid = page_ids(&doc)[0];
+    let bleed = doc.add_object(Object::Array(vec![
+        40.into(),
+        60.into(),
+        300.into(),
+        500.into(),
+    ]));
+    let page = doc.get_dictionary_mut(pid)?;
+    page.set(
+        "CropBox",
+        vec![20.into(), 20.into(), 380.into(), 580.into()],
+    );
+    page.set("TrimBox", vec![0.into(), 0.into(), 400.into(), 600.into()]);
+    page.set("BleedBox", bleed);
+    page.set("ArtBox", vec![10.into(), 10.into(), 50.into(), 100.into()]);
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    let before = editor.document().objects.clone();
+    let original = editor.document().get_dictionary(pid)?.clone();
+
+    adjust_margins(&mut editor, &[0], 0.0, -0.0, 0.0, 0.0)?;
+    assert_eq!(editor.document().objects, before);
+
+    adjust_margins(&mut editor, &[0], 5.0, 5.0, 5.0, 5.0)?;
+    let doc = editor.document();
+    let page = doc.get_dictionary(pid)?;
+    assert_eq!(
+        read_rect(doc, page, b"CropBox")?,
+        [15.0, 15.0, 385.0, 585.0]
+    );
+    for key in [b"MediaBox".as_slice(), b"TrimBox", b"BleedBox", b"ArtBox"] {
+        assert_eq!(page.get(key)?, original.get(key)?);
+    }
+
+    adjust_margins(&mut editor, &[0], -15.0, -15.0, -15.0, -15.0)?;
+    let doc = editor.document();
+    let page = doc.get_dictionary(pid)?;
+    assert_eq!(
+        read_rect(doc, page, b"CropBox")?,
+        [30.0, 30.0, 370.0, 570.0]
+    );
+    assert_eq!(
+        read_rect(doc, page, b"TrimBox")?,
+        [30.0, 30.0, 370.0, 570.0]
+    );
+    assert_eq!(read_rect(doc, page, b"ArtBox")?, [30.0, 30.0, 50.0, 100.0]);
+    assert_eq!(page.get(b"BleedBox")?, original.get(b"BleedBox")?);
+    assert_eq!(page.get(b"MediaBox")?, original.get(b"MediaBox")?);
+    Ok(())
+}
+
+#[test]
 fn inherited_resources_and_multi_stream_contents_preserved_and_shared() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut doc = Document::with_version("1.7");
@@ -1202,5 +1272,184 @@ fn invalid_inputs_and_atomic_immutability_on_failure() -> TestResult {
     )
     .is_err());
 
+    Ok(())
+}
+
+#[test]
+fn nup_annotation_corners_land_in_cell_and_share_appearance() -> TestResult {
+    let mut raw = build_numbered_pdf(4, 500.0, 700.0);
+    let appearance = raw.add_object(Stream::new(
+        dictionary! {
+            "Subtype" => "Form",
+            "BBox" => vec![10.into(), 20.into(), 50.into(), 80.into()],
+            "Matrix" => vec![0.into(), 1.into(), (-1).into(), 0.into(), 90.into(), 7.into()],
+            "Resources" => Dictionary::new(),
+        },
+        b"10 20 40 60 re f".to_vec(),
+    ));
+    let group =
+        raw.add_object(dictionary! { "S" => "Transparency", "I" => true, "CS" => "DeviceRGB" });
+    for (idx, pid) in page_ids(&raw).into_iter().enumerate() {
+        let x = 60 + 20 * idx as i64;
+        let normal = if idx % 2 == 0 {
+            Object::Reference(appearance)
+        } else {
+            dictionary! { "On" => appearance }.into()
+        };
+        let annot = raw.add_object(dictionary! {
+            "Subtype" => "Stamp",
+            "Rect" => vec![x.into(), 90.into(), (x + 80).into(), 130.into()],
+            "AS" => "On",
+            "AP" => dictionary! { "N" => normal },
+        });
+        let page = raw.get_dictionary_mut(pid)?;
+        page.set(
+            "CropBox",
+            vec![40.into(), 60.into(), 440.into(), 660.into()],
+        );
+        page.set("Rotate", 90);
+        page.set("UserUnit", 2);
+        page.set("Group", group);
+        page.set("Annots", vec![Object::Reference(annot)]);
+    }
+
+    let editor = LopdfEditor::from_bytes(&to_bytes(&mut raw)?)?;
+    for (per_sheet, cols, rows) in [(PagesPerSheet::Two, 1, 2), (PagesPerSheet::Four, 2, 2)] {
+        let selected: Vec<_> = (0..per_sheet.count()).collect();
+        let margin = 20.0;
+        let gap = 12.0;
+        let result = n_up(
+            &editor,
+            &selected,
+            per_sheet,
+            SheetSize::Letter,
+            SheetOrientation::Portrait,
+            PageOrder::LeftToRightTopToBottom,
+            margin,
+            gap,
+            false,
+        )?;
+        assert_eq!(result.flattened_annotations, selected.len());
+        let doc = result.editor.document();
+        let sheet_id = page_ids(doc)[0];
+        let xobjects = sheet_xobjects(doc, sheet_id)?;
+        let appearance_id = xobjects.get(b"A0")?.as_reference()?;
+        let cell_w = (612.0 - 2.0 * margin - (cols - 1) as f64 * gap) / cols as f64;
+        let cell_h = (792.0 - 2.0 * margin - (rows - 1) as f64 * gap) / rows as f64;
+        let sheet = doc.get_dictionary(sheet_id)?;
+        let stream = decode_stream(doc, sheet.get(b"Contents")?.as_reference()?)?;
+        let mut stack = Vec::new();
+        let mut ctm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let mut slot = 0;
+        for op in Content::decode(stream.as_bytes())?.operations {
+            match op.operator.as_str() {
+                "q" => stack.push(ctm),
+                "Q" => ctm = stack.pop().ok_or("unbalanced Q")?,
+                "cm" => {
+                    let mut matrix = [0.0; 6];
+                    assert_eq!(op.operands.len(), matrix.len());
+                    for (coefficient, operand) in matrix.iter_mut().zip(&op.operands) {
+                        *coefficient = operand_f64(operand)?;
+                    }
+                    ctm = concatenate(ctm, matrix);
+                }
+                "Do" => {
+                    let name = op.operands[0].as_name()?;
+                    let form = xobjects.get_deref(name, doc)?.as_stream()?;
+                    if name.starts_with(b"P") {
+                        let group = form.dict.get_deref(b"Group", doc)?.as_dict()?;
+                        assert_eq!(group.get(b"S")?.as_name()?, b"Transparency");
+                        assert_eq!(group.get(b"I")?, &Object::Boolean(true));
+                        assert_eq!(group.get(b"CS")?.as_name()?, b"DeviceRGB");
+                        continue;
+                    }
+                    assert_eq!(name, format!("A{slot}").as_bytes());
+                    assert_eq!(xobjects.get(name)?.as_reference()?, appearance_id);
+                    let left = margin + (slot % cols) as f64 * (cell_w + gap);
+                    let bottom = margin + (rows - 1 - slot / cols) as f64 * (cell_h + gap);
+                    let [l, b, r, t] = read_rect(doc, &form.dict, b"BBox")?;
+                    let transform = concatenate(ctm, read_matrix(doc, &form.dict, b"Matrix")?);
+                    let scale = (cell_w / 1200.0).min(cell_h / 800.0);
+                    let placed_x = left + (cell_w - 1200.0 * scale) / 2.0;
+                    let placed_y = bottom + (cell_h - 800.0 * scale) / 2.0;
+                    // The appearance matrix rotates the corners into the annotation Rect.
+                    let rect_x = 60.0 + 20.0 * slot as f64;
+                    for ((x, y), (src_x, src_y)) in
+                        [(l, b), (r, b), (l, t), (r, t)].into_iter().zip([
+                            (rect_x + 80.0, 90.0),
+                            (rect_x + 80.0, 130.0),
+                            (rect_x, 90.0),
+                            (rect_x, 130.0),
+                        ])
+                    {
+                        let (px, py) = apply_matrix(transform, (x, y));
+                        assert!((left..=left + cell_w).contains(&px));
+                        assert!((bottom..=bottom + cell_h).contains(&py));
+                        // Sheet operands are rounded when serialized to PDF.
+                        assert_approx(px, placed_x + 2.0 * (src_y - 60.0) * scale, 1e-3);
+                        assert_approx(py, placed_y + 2.0 * (440.0 - src_x) * scale, 1e-3);
+                    }
+                    slot += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(stack.is_empty());
+        assert_eq!(slot, selected.len());
+
+        // Keep just one annotation on a source copy and compare total output objects.
+        let mut baseline = raw.clone();
+        for pid in page_ids(&baseline).into_iter().skip(1) {
+            baseline.get_dictionary_mut(pid)?.remove(b"Annots");
+        }
+        let baseline = LopdfEditor::from_bytes(&to_bytes(&mut baseline)?)?;
+        let baseline = n_up(
+            &baseline,
+            &selected,
+            per_sheet,
+            SheetSize::Letter,
+            SheetOrientation::Portrait,
+            PageOrder::LeftToRightTopToBottom,
+            margin,
+            gap,
+            false,
+        )?;
+        assert_eq!(doc.objects.len(), baseline.editor.document().objects.len());
+    }
+
+    // A copied source page and multiple annotations can share one appearance
+    // across both sides of a booklet.
+    let pids = page_ids(&raw);
+    let first_page = raw.get_dictionary(pids[0])?;
+    let first_annot = first_page.get(b"Annots")?.as_array()?[0].as_reference()?;
+    let mut second_annot = raw.get_dictionary(first_annot)?.clone();
+    second_annot.set("Rect", vec![100.into(), 140.into(), 180.into(), 180.into()]);
+    let second_annot = raw.add_object(second_annot);
+    let first_page = raw.get_dictionary_mut(pids[0])?;
+    first_page.set(
+        "Annots",
+        vec![
+            Object::Reference(first_annot),
+            Object::Reference(second_annot),
+        ],
+    );
+    let copy = first_page.clone();
+    *raw.get_dictionary_mut(pids[1])? = copy;
+    let editor = LopdfEditor::from_bytes(&to_bytes(&mut raw)?)?;
+    let result = booklet(
+        &editor,
+        &[0, 1, 2, 3],
+        SheetSize::Letter,
+        BookletBinding::Left,
+    )?;
+    assert_eq!(result.flattened_annotations, 6);
+    let output = result.editor.document();
+    let sheets = page_ids(output);
+    let front = sheet_xobjects(output, sheets[0])?;
+    let back = sheet_xobjects(output, sheets[1])?;
+    for name in [b"A0", b"A1", b"A2"] {
+        assert_eq!(front.get(name)?, front.get(b"A0")?);
+        assert_eq!(back.get(name)?, front.get(b"A0")?);
+    }
     Ok(())
 }

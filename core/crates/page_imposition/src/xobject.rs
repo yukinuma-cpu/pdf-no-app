@@ -28,6 +28,7 @@ pub(crate) struct ImpositionBuilder {
     root: ObjectId,
     pages: Vec<ObjectId>,
     ids: HashMap<ObjectId, ObjectId>,
+    appearance_ids: HashMap<ObjectId, ObjectId>,
     pending: Vec<(ObjectId, ObjectId)>,
     pub(crate) excluded_annotations: usize,
     pub(crate) flattened_annotations: usize,
@@ -48,6 +49,7 @@ impl ImpositionBuilder {
             root,
             pages: Vec::new(),
             ids: HashMap::new(),
+            appearance_ids: HashMap::new(),
             pending: Vec::new(),
             excluded_annotations: 0,
             flattened_annotations: 0,
@@ -259,6 +261,18 @@ impl ImpositionBuilder {
             "Resources" => resources_obj,
         };
 
+        if let Some(group) = optional(source, page, b"Group")? {
+            group.as_dict().map_err(invalid)?;
+            let mut group = page.get(b"Group").map_err(invalid)?.clone();
+            remap_references(
+                &mut self.document,
+                &mut group,
+                &mut self.ids,
+                &mut self.pending,
+            )?;
+            dict.set("Group", group);
+        }
+
         let streams = collect_content_streams(source, page)?;
         match streams.as_slice() {
             [] => Ok(Stream::new(dict, Vec::new())),
@@ -374,7 +388,7 @@ impl ImpositionBuilder {
             return Ok(None);
         }
 
-        let Some(ap_stream) = resolve_normal_appearance(source, annot)? else {
+        let Some((appearance_id, ap_stream)) = resolve_normal_appearance(source, annot)? else {
             return Ok(None);
         };
         if let Some(subtype) = optional(source, &ap_stream.dict, b"Subtype")? {
@@ -411,6 +425,10 @@ impl ImpositionBuilder {
             return Ok(None);
         }
 
+        if let Some(xobj_id) = appearance_id.and_then(|id| self.appearance_ids.get(&id).copied()) {
+            return Ok(Some(FlattenedAnnotation { xobj_id, matrix }));
+        }
+
         let mut dict = ap_stream.dict.clone();
         for key in [
             b"P".as_slice(),
@@ -444,6 +462,9 @@ impl ImpositionBuilder {
             &mut self.document,
             Object::Stream(Stream::new(dict, ap_stream.content.clone())),
         )?;
+        if let Some(id) = appearance_id {
+            self.appearance_ids.insert(id, xobj_id);
+        }
 
         Ok(Some(FlattenedAnnotation { xobj_id, matrix }))
     }
@@ -486,18 +507,19 @@ fn collect_content_streams<'a>(
 fn resolve_normal_appearance<'a>(
     source: &'a Document,
     annot: &'a Dictionary,
-) -> Result<Option<&'a Stream>, EditError> {
+) -> Result<Option<(Option<ObjectId>, &'a Stream)>, EditError> {
     let Some(ap_obj) = optional(source, annot, b"AP")? else {
         return Ok(None);
     };
     let Ok(ap_dict) = ap_obj.as_dict() else {
         return Ok(None);
     };
-    let Some(normal) = optional(source, ap_dict, b"N")? else {
+    let Ok(normal) = ap_dict.get(b"N") else {
         return Ok(None);
     };
+    let (id, normal) = source.dereference(normal).map_err(invalid)?;
     match normal {
-        Object::Stream(stream) => Ok(Some(stream)),
+        Object::Stream(stream) => Ok(Some((id, stream))),
         Object::Dictionary(states) => {
             let Some(as_obj) = optional(source, annot, b"AS")? else {
                 return Ok(None);
@@ -505,10 +527,11 @@ fn resolve_normal_appearance<'a>(
             let Ok(state_name) = as_obj.as_name() else {
                 return Ok(None);
             };
-            let Some(state_obj) = optional(source, states, state_name)? else {
+            let Ok(state_obj) = states.get(state_name) else {
                 return Ok(None);
             };
-            Ok(state_obj.as_stream().ok())
+            let (id, state_obj) = source.dereference(state_obj).map_err(invalid)?;
+            Ok(state_obj.as_stream().ok().map(|stream| (id, stream)))
         }
         _ => Ok(None),
     }

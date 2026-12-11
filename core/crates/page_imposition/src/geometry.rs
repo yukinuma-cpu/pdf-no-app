@@ -267,6 +267,9 @@ pub(crate) fn clamp_secondary_boxes(
     for key in [b"TrimBox".as_slice(), b"BleedBox", b"ArtBox"] {
         if let Some(rect) = read_box(document, page, key)? {
             let clamped = clamp_box(rect, bounds);
+            if clamped == rect {
+                continue;
+            }
             if checked_box(clamped).is_ok() {
                 page.set(key.to_vec(), numbers(clamped)?);
             } else {
