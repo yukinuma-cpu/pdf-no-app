@@ -446,7 +446,7 @@ impl Write for CountingSink {
     }
 }
 
-fn serialized_stream_len(stream: &Stream) -> io::Result<usize> {
+pub(crate) fn serialized_stream_len(stream: &Stream) -> io::Result<usize> {
     let mut sink = CountingSink { written: 0 };
     // Avoid cloning stream.content by measuring dict separately if needed;
     // Writer::write_object only borrows &Object, so we measure dict + content directly.

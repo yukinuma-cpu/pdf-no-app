@@ -241,7 +241,10 @@ pub(crate) fn verify_output_against_snapshot(
     Ok(())
 }
 
-fn collect_page_ids_in_order(document: &Document, is_output: bool) -> Result<Vec<ObjectId>, Error> {
+pub(crate) fn collect_page_ids_in_order(
+    document: &Document,
+    is_output: bool,
+) -> Result<Vec<ObjectId>, Error> {
     let catalog = document
         .catalog()
         .map_err(|err| map_struct_err(err.to_string(), is_output))?;

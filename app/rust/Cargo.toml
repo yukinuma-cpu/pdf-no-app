@@ -15,6 +15,7 @@ flutter_rust_bridge = "=2.13.0"
 forms = { version = "0.0.1", path = "../../core/crates/forms" }
 image_pdf = { version = "0.1.0", path = "../../core/crates/image_pdf" }
 page_overlays = { version = "0.0.1", path = "../../core/crates/page_overlays" }
+pdf_optimize = { version = "0.0.1", path = "../../core/crates/pdf_optimize" }
 pdfapp_core = { version = "0.0.1", path = "../../core/crates/pdfapp_core" }
 
 [dev-dependencies]
