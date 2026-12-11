@@ -8,6 +8,7 @@ import 'api/core_api.dart';
 import 'api/editor_api.dart';
 import 'api/forms_api.dart';
 import 'api/history_api.dart';
+import 'api/password_api.dart';
 
 import 'dart:async';
 import 'dart:convert';
