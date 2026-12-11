@@ -384,6 +384,7 @@ class _AnnotationsPageState<T extends Object>
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('付箋の内容'),
+        scrollable: true,
         content: TextField(
           autofocus: true,
           maxLines: 3,
@@ -621,31 +622,40 @@ class _AnnotationsPageState<T extends Object>
     final id = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(title: Text(noteId == null ? '注釈一覧' : '付箋の内容')),
-          if (annotations.isEmpty) const ListTile(title: Text('注釈はありません')),
-          for (final annotation in annotations)
-            ListTile(
-              title: Text(_subtypeLabel(annotation)),
-              subtitle: Text(
-                [
-                  annotation.contents ?? annotation.text ?? '内容なし',
-                  '作成者: ${annotation.author ?? '不明'}',
-                  if (annotation.subtype == AnnotationSubtype.unsupported)
-                    'この種類は編集できません',
-                ].join('\n'),
-              ),
-              trailing: annotation.subtype == AnnotationSubtype.unsupported
-                  ? null
-                  : IconButton(
-                      tooltip: '削除',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => Navigator.pop(context, annotation.id),
-                    ),
-            ),
-        ],
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(noteId == null ? '注釈一覧' : '付箋の内容')),
+              if (annotations.isEmpty) const ListTile(title: Text('注釈はありません')),
+              for (final annotation in annotations)
+                ListTile(
+                  title: Text(_subtypeLabel(annotation)),
+                  subtitle: Text(
+                    [
+                      annotation.contents ?? annotation.text ?? '内容なし',
+                      '作成者: ${annotation.author ?? '不明'}',
+                      if (annotation.subtype == AnnotationSubtype.unsupported)
+                        'この種類は編集できません',
+                    ].join('\n'),
+                  ),
+                  trailing: annotation.subtype == AnnotationSubtype.unsupported
+                      ? null
+                      : IconButton(
+                          tooltip: '削除',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () =>
+                              Navigator.pop(context, annotation.id),
+                        ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
     if (!mounted || id == null) {
@@ -714,18 +724,23 @@ class _AnnotationsPageState<T extends Object>
   Future<void> _selectSignature() => _run(() async {
     final store = widget.signatureStore ?? SignatureStore.local;
     final library = await store.load();
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     if (library.loadFailed) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('保存済みの署名を読み込めませんでした')));
     }
     final signature = await chooseSignature(context, store, library);
-    if (signature == null || !mounted) return;
+    if (signature == null || !mounted) {
+      return;
+    }
     if (!library.explanationSeen) {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('手書き署名について'),
+          scrollable: true,
           content: const Text('これは見た目の署名で、電子証明書による署名（改ざん検知）ではありません'),
           actions: [
             FilledButton(
@@ -735,10 +750,14 @@ class _AnnotationsPageState<T extends Object>
           ],
         ),
       );
-      if (accepted != true || !mounted) return;
+      if (accepted != true || !mounted) {
+        return;
+      }
       await store.markExplanationSeen();
     }
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _tool = _Tool.signature;
       _signature = SignaturePlacement(signature);
@@ -751,7 +770,9 @@ class _AnnotationsPageState<T extends Object>
       _signature!.toAnnotation(_signatureRect.value!, _geometry, _page),
       simplifyInk: true,
     );
-    if (mounted) _selectTool(_Tool.signature);
+    if (mounted) {
+      _selectTool(_Tool.signature);
+    }
   });
 
   Offset _signaturePoint(Offset position, Rect page) =>
@@ -760,7 +781,9 @@ class _AnnotationsPageState<T extends Object>
 
   void _startSignatureDrag(PointerDownEvent event, Rect page) {
     final rect = _signatureRect.value;
-    if (rect == null) return;
+    if (rect == null) {
+      return;
+    }
     final point = _signaturePoint(event.localPosition, page);
     final radius = math.min(
       rect.shortestSide * 0.4,
@@ -799,7 +822,9 @@ class _AnnotationsPageState<T extends Object>
       final inside = page.contains(_transform.toScene(event.localPosition));
       _pressStart = inside || _tool == _Tool.note ? event.localPosition : null;
       _dragged = false;
-      if (_tool == _Tool.signature) _startSignatureDrag(event, page);
+      if (_tool == _Tool.signature) {
+        _startSignatureDrag(event, page);
+      }
       if (inside &&
           _drawTool &&
           (event.kind == PointerDeviceKind.stylus ||
@@ -1064,7 +1089,9 @@ class _AnnotationsPageState<T extends Object>
             }
             _pressStart = null;
             final drag = _signatureDrag;
-            if (drag != null) _signatureRect.value = drag.rect;
+            if (drag != null) {
+              _signatureRect.value = drag.rect;
+            }
             _signatureDrag = null;
             _cancelDrag();
           }
@@ -1148,7 +1175,11 @@ class _AnnotationsPageState<T extends Object>
             autofocus: true,
             child: Scaffold(
               appBar: AppBar(
-                title: Text(widget.title),
+                title: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 actions: [
                   if (widget.canOverwrite)
                     IconButton(
@@ -1470,7 +1501,9 @@ class _AnnotationOverlay extends CustomPainter {
     }
     drawHighlight(current.highlight?.quads ?? const [], .45);
     final placement = signatureRect.value;
-    if (placement != null) signature?.paint(canvas, placement, scale, zoom);
+    if (placement != null) {
+      signature?.paint(canvas, placement, scale, zoom);
+    }
   }
 
   @override

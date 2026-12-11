@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'page_history.dart';
@@ -229,8 +231,10 @@ Future<CropChoice?> askPageCrop(
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
         title: const Text('トリミング'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        scrollable: true,
         content: SizedBox(
-          width: 460,
+          width: math.min(460.0, MediaQuery.sizeOf(context).width - 80),
           height: MediaQuery.sizeOf(context).height * 0.48,
           child: Center(
             child: AspectRatio(

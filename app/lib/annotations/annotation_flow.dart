@@ -47,6 +47,7 @@ Future<AnnotationEditResult?> editAnnotations(
         barrierDismissible: false,
         builder: (context) => AlertDialog(
           title: const Text('前回の保存が中断されました'),
+          scrollable: true,
           content: const Text(
             '元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。',
           ),
@@ -86,6 +87,7 @@ Future<AnnotationEditResult?> editAnnotations(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('電子署名付きの PDF です'),
+          scrollable: true,
           content: const Text('署名を無効にしないため、この PDF には注釈を追加できません。'),
           actions: [
             TextButton(
