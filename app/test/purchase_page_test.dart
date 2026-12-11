@@ -82,10 +82,22 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('広告を削除'), findsWidgets);
-    expect(find.text('購入を復元'), findsWidgets);
+    expect(find.text('広告を削除（¥250）'), findsOneWidget);
+    // The page is a lazily built list: on a 320×480 screen with 130 % text the
+    // support section starts below the fold, so scroll to it first.
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('購入を復元').last,
+      200,
+      scrollable: scrollable,
+    );
+    await tester.scrollUntilVisible(
+      find.text('機能は増えません。開発の応援としてのお支払いです。'),
+      200,
+      scrollable: scrollable,
+    );
     expect(find.text('応援する（チップ）'), findsOneWidget);
     expect(find.text('機能は増えません。開発の応援としてのお支払いです。'), findsOneWidget);
-    expect(find.text('広告を削除（¥250）'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     controller.dispose();
