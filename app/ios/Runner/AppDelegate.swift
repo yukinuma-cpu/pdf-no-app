@@ -107,6 +107,16 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         self.handles.removeValue(forKey: try self.string("handleId", in: arguments))?.close()
         return nil
       }
+    case "excludeFromBackup":
+      runIO(result) {
+        let path = try self.string("path", in: arguments)
+        guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
+        var url = try Self.appFile(URL(fileURLWithPath: path))
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        return nil
+      }
     case "persistedDocumentKeys":
       runIO(result) {
         self.defaults.dictionaryRepresentation().compactMap { key, value in

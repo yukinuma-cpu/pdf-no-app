@@ -7,13 +7,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
 import '../src/rust/api/annotation_api.dart';
+import '../signature/signature_pad.dart';
+import '../signature/signature_placement.dart';
+import '../signature/signature_store.dart';
 import 'annotation_errors.dart';
 import 'annotation_geometry.dart';
 import 'annotation_text.dart';
 
 abstract interface class AnnotationStore {
   Future<List<AnnotationDto>> listPage(int page);
-  Future<String> add(AnnotationDto annotation);
+  Future<String> add(AnnotationDto annotation, {bool simplifyInk = false});
   Future<void> delete(int page, String id);
   Future<bool> undo();
   Future<bool> redo();
@@ -39,7 +42,7 @@ const _shortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
 };
 
-enum _Tool { note, ink, freeText, highlight }
+enum _Tool { note, ink, freeText, highlight, signature }
 
 enum _AnnotationColor {
   red('赤', Colors.red, ColorDto(r: 1, g: 0, b: 0)),
@@ -71,6 +74,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     this.refreshPreview,
     this.textSource,
     this.transformationController,
+    this.signatureStore,
   });
 
   final String title;
@@ -78,6 +82,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final List<PageGeometry> pages;
   final Widget Function(int page) preview;
   final AnnotationStore store;
+  final SignatureStore? signatureStore;
   final bool canOverwrite;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
@@ -120,6 +125,9 @@ class _AnnotationsPageState<T extends Object>
   int? _drawingStylus;
   Offset? _pressStart;
   bool _dragged = false;
+  SignaturePlacement? _signature;
+  final _signatureRect = ValueNotifier<Rect?>(null);
+  ({Offset start, Rect rect, int? handle})? _signatureDrag;
 
   TransformationController get _transform =>
       widget.transformationController ?? _defaultTransform;
@@ -140,6 +148,7 @@ class _AnnotationsPageState<T extends Object>
   @override
   void dispose() {
     _draft.dispose();
+    _signatureRect.dispose();
     _drawing.dispose();
     _defaultTransform.dispose();
     super.dispose();
@@ -323,6 +332,8 @@ class _AnnotationsPageState<T extends Object>
       _page = page;
       _notes = {};
       _tool = null;
+      _signature = null;
+      _signatureRect.value = null;
       _characters = null;
       _textLoadFailed = false;
       _textRequest++;
@@ -344,8 +355,11 @@ class _AnnotationsPageState<T extends Object>
     display,
   );
 
-  Future<void> _add(AnnotationDto annotation) async {
-    final id = await widget.store.add(annotation);
+  Future<void> _add(
+    AnnotationDto annotation, {
+    bool simplifyInk = false,
+  }) async {
+    final id = await widget.store.add(annotation, simplifyInk: simplifyInk);
     if (!mounted) {
       return;
     }
@@ -677,6 +691,7 @@ class _AnnotationsPageState<T extends Object>
 
   void _cancelGesture() {
     _pointers.clear();
+    _signatureDrag = null;
     _pressStart = null;
     _drawingStylus = null;
     _cancelDrag();
@@ -691,7 +706,82 @@ class _AnnotationsPageState<T extends Object>
     _cancelGesture();
     setState(() {
       _tool = _tool == tool ? null : tool;
+      _signature = null;
+      _signatureRect.value = null;
     });
+  }
+
+  Future<void> _selectSignature() => _run(() async {
+    final store = widget.signatureStore ?? SignatureStore.local;
+    final library = await store.load();
+    if (!mounted) return;
+    if (library.loadFailed) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('保存済みの署名を読み込めませんでした')));
+    }
+    final signature = await chooseSignature(context, store, library);
+    if (signature == null || !mounted) return;
+    if (!library.explanationSeen) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('手書き署名について'),
+          content: const Text('これは見た目の署名で、電子証明書による署名（改ざん検知）ではありません'),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('確認'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+      await store.markExplanationSeen();
+    }
+    if (!mounted) return;
+    setState(() {
+      _tool = _Tool.signature;
+      _signature = SignaturePlacement(signature);
+      _signatureRect.value = null;
+    });
+  });
+
+  Future<void> _confirmSignature() => _run(() async {
+    await _add(
+      _signature!.toAnnotation(_signatureRect.value!, _geometry, _page),
+      simplifyInk: true,
+    );
+    if (mounted) _selectTool(_Tool.signature);
+  });
+
+  Offset _signaturePoint(Offset position, Rect page) =>
+      (_transform.toScene(position) - page.topLeft) *
+      (_geometry.displaySize.width / page.width);
+
+  void _startSignatureDrag(PointerDownEvent event, Rect page) {
+    final rect = _signatureRect.value;
+    if (rect == null) return;
+    final point = _signaturePoint(event.localPosition, page);
+    final radius = math.min(
+      rect.shortestSide * 0.4,
+      16 *
+          _geometry.displaySize.width /
+          page.width /
+          _transform.value.getMaxScaleOnAxis(),
+    );
+    int? handle;
+    var nearest = radius;
+    for (final (index, corner) in SignaturePlacement.corners(rect).indexed) {
+      final distance = (corner - point).distance;
+      if (distance < nearest) {
+        nearest = distance;
+        handle = index;
+      }
+    }
+    if (handle != null || rect.contains(point)) {
+      _signatureDrag = (start: point, rect: rect, handle: handle);
+      _drawing.value = true;
+    }
   }
 
   PointDto _viewportPoint(Offset position, Rect page) =>
@@ -709,6 +799,7 @@ class _AnnotationsPageState<T extends Object>
       final inside = page.contains(_transform.toScene(event.localPosition));
       _pressStart = inside || _tool == _Tool.note ? event.localPosition : null;
       _dragged = false;
+      if (_tool == _Tool.signature) _startSignatureDrag(event, page);
       if (inside &&
           _drawTool &&
           (event.kind == PointerDeviceKind.stylus ||
@@ -726,6 +817,7 @@ class _AnnotationsPageState<T extends Object>
       _pressStart = null;
       _dragged = true;
       _drawingStylus = null;
+      _signatureDrag = null;
       _cancelDrag();
     }
   }
@@ -825,7 +917,17 @@ class _AnnotationsPageState<T extends Object>
     if (start != null && (position - start).distance > kTouchSlop) {
       _dragged = true;
     }
-    if (!_drawTool) {
+    if (_tool == _Tool.signature) {
+      final drag = _signatureDrag;
+      final placement = _signature;
+      if (drag != null && placement != null) {
+        final delta = _signaturePoint(position, page) - drag.start;
+        final handle = drag.handle;
+        _signatureRect.value = handle == null
+            ? placement.move(drag.rect, delta, _geometry.displaySize)
+            : placement.resize(drag.rect, handle, delta, _geometry.displaySize);
+      }
+    } else if (!_drawTool) {
       if (_tool != _Tool.note || _dragged) {
         final anchor = !wasDragged && _tool == _Tool.note ? start! : previous;
         _transformView(anchor, position, 1, page, viewport);
@@ -854,6 +956,12 @@ class _AnnotationsPageState<T extends Object>
     }
     if (_drawingStylus == event.pointer) {
       _drawingStylus = null;
+    }
+    if (_signatureDrag != null) {
+      _signatureDrag = null;
+      _pressStart = null;
+      _drawing.value = false;
+      return;
     }
     final start = _pressStart;
     _pressStart = null;
@@ -885,7 +993,14 @@ class _AnnotationsPageState<T extends Object>
           }
         }
       }
-      if (_tool == _Tool.note && page.contains(_transform.toScene(start))) {
+      if (_tool == _Tool.signature) {
+        _signatureRect.value = _signature!.initiallyAt(
+          _signaturePoint(event.localPosition, page),
+          _geometry.displaySize,
+        );
+        setState(() {});
+      } else if (_tool == _Tool.note &&
+          page.contains(_transform.toScene(start))) {
         _addNote(point);
       } else if (_tool == _Tool.freeText) {
         _addFreeText(
@@ -948,6 +1063,9 @@ class _AnnotationsPageState<T extends Object>
               _drawingStylus = null;
             }
             _pressStart = null;
+            final drag = _signatureDrag;
+            if (drag != null) _signatureRect.value = drag.rect;
+            _signatureDrag = null;
             _cancelDrag();
           }
         },
@@ -970,6 +1088,8 @@ class _AnnotationsPageState<T extends Object>
                         ],
                         zoom: matrix.getMaxScaleOnAxis(),
                         draft: _draft,
+                        signature: _signature,
+                        signatureRect: _signatureRect,
                         color: _color.preview,
                       ),
                       child: preview,
@@ -1122,6 +1242,12 @@ class _AnnotationsPageState<T extends Object>
                               : null,
                           icon: const Icon(Icons.highlight),
                         ),
+                        IconButton(
+                          tooltip: '署名',
+                          isSelected: _tool == _Tool.signature,
+                          onPressed: idle ? _selectSignature : null,
+                          icon: const Icon(Icons.gesture),
+                        ),
                         if (_tool == _Tool.ink)
                           DropdownButton<_AnnotationColor>(
                             value: _color,
@@ -1140,6 +1266,29 @@ class _AnnotationsPageState<T extends Object>
                           ),
                       ],
                     ),
+                    if (_tool == _Tool.signature)
+                      Column(
+                        children: [
+                          const Text('タップで配置、ドラッグで移動、角で拡大・縮小'),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              TextButton(
+                                onPressed: idle
+                                    ? () => _selectTool(_Tool.signature)
+                                    : null,
+                                child: const Text('配置をキャンセル'),
+                              ),
+                              FilledButton(
+                                onPressed: idle && _signatureRect.value != null
+                                    ? _confirmSignature
+                                    : null,
+                                child: const Text('署名を確定'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     if (_characters?.isEmpty ?? false)
                       const Text('このページには選択できる文字がありません'),
                     if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
@@ -1157,7 +1306,8 @@ class _AnnotationsPageState<T extends Object>
 
 String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
   AnnotationSubtype.text => '付箋',
-  AnnotationSubtype.ink => '手書き',
+  AnnotationSubtype.ink =>
+    annotation.contents == signatureContents ? '署名' : '手書き',
   AnnotationSubtype.highlight => 'ハイライト',
   AnnotationSubtype.underline => '下線',
   AnnotationSubtype.strikeOut => '取り消し線',
@@ -1194,13 +1344,17 @@ class _AnnotationOverlay extends CustomPainter {
     required this.zoom,
     required this.draft,
     required this.color,
-  }) : super(repaint: draft);
+    required this.signature,
+    required this.signatureRect,
+  }) : super(repaint: Listenable.merge([draft, signatureRect]));
 
   final PageGeometry geometry;
   final List<AnnotationDto> annotations;
   final double zoom;
   final ValueNotifier<_AnnotationDraft> draft;
   final Color color;
+  final SignaturePlacement? signature;
+  final ValueNotifier<Rect?> signatureRect;
 
   @override
   void paint(Canvas canvas, Size display) {
@@ -1315,6 +1469,8 @@ class _AnnotationOverlay extends CustomPainter {
       );
     }
     drawHighlight(current.highlight?.quads ?? const [], .45);
+    final placement = signatureRect.value;
+    if (placement != null) signature?.paint(canvas, placement, scale, zoom);
   }
 
   @override

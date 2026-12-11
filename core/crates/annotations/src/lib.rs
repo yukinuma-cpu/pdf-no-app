@@ -14,6 +14,7 @@ pub mod encoding;
 mod history;
 mod model;
 mod read;
+mod signature;
 mod write;
 
 /// Shared CFF font support for PDF text appearances.
@@ -176,10 +177,19 @@ impl AnnotationDocument {
     ///
     /// Returns the assigned `/NM` identifier.
     pub fn add(&mut self, annotation: &Annotation) -> Result<String, AnnotationError> {
+        self.add_with_ink_simplification(annotation, false)
+    }
+
+    /// Add an annotation, optionally simplifying Ink centerlines before writing.
+    pub fn add_with_ink_simplification(
+        &mut self,
+        annotation: &Annotation,
+        simplify_ink: bool,
+    ) -> Result<String, AnnotationError> {
         self.ensure_writable()?;
         let font = self.text_font.as_deref();
         let (id, change) = Edit::run(&mut self.document, |doc, edit| {
-            write::add_annotation_impl(doc, edit, annotation, font)
+            write::add_annotation_impl(doc, edit, annotation, font, simplify_ink)
         })?;
         self.history.record(change);
         Ok(id)

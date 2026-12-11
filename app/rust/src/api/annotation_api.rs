@@ -83,6 +83,12 @@ impl AnnotationSession {
         self.with_doc(|doc| doc.add(&core_ann))
     }
 
+    /// Add an annotation with Ink centerline simplification enabled.
+    pub fn add_simplified_ink(&self, annotation: AnnotationDto) -> Result<String, String> {
+        let core_ann = Annotation::try_from(annotation).map_err(annotation_error)?;
+        self.with_doc(|doc| doc.add_with_ink_simplification(&core_ann, true))
+    }
+
     /// Update an existing annotation on its page (matched by `id`).
     pub fn update(&self, annotation: AnnotationDto) -> Result<(), String> {
         let core_ann = Annotation::try_from(annotation).map_err(annotation_error)?;

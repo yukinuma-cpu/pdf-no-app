@@ -2203,3 +2203,102 @@ fn undo_after_save_changes_only_memory_until_next_save() -> TestResult {
     assert_eq!(doc.list()[0].id, id);
     Ok(())
 }
+
+#[test]
+fn signature_ink_has_portable_appearance_and_undo_redo() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let annotation = Annotation {
+        id: String::new(),
+        page: 0,
+        rect: Rect::new(20.0, 20.0, 110.0, 40.0),
+        color: Some(RgbColor::new(0.125, 0.25, 0.5)),
+        opacity: 1.0,
+        author: Some(String::new()),
+        modified: None,
+        contents: Some("手書き署名".to_owned()),
+        kind: AnnotationKind::Ink {
+            strokes: vec![(0..=4999)
+                .map(|i| {
+                    Point::new(
+                        20.0 + (i as f32 / 4999.0) * 90.0,
+                        20.0 + (i as f32 / 4999.0) * 20.0,
+                    )
+                })
+                .collect()],
+            border_width: 12.0,
+        },
+    };
+    doc.add(&annotation)?;
+    let ordinary_ink = doc.list_page(0)?.remove(0);
+    assert!(
+        matches!(ordinary_ink.kind, AnnotationKind::Ink { strokes, .. } if strokes[0].len() == 5000)
+    );
+    assert!(doc.undo()?);
+
+    let id = doc.add_with_ink_simplification(&annotation, true)?;
+    let other_id = doc.add_with_ink_simplification(&annotation, true)?;
+    assert_ne!(id, other_id);
+    assert!(doc.undo()?);
+    assert!(doc.undo()?);
+    assert!(doc.list_page(0)?.is_empty());
+    assert!(doc.redo()?);
+
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("signature.pdf");
+    doc.save(&target)?;
+    let raw = Document::load(&target)?;
+    let annot = find_annot_dict_by_nm(&raw, &id).ok_or("missing signature")?;
+    assert_eq!(annot.get(b"Subtype")?.as_name()?, b"Ink");
+    assert_eq!(annot.get(b"T")?.as_str()?, b"");
+    let strokes = annot.get(b"InkList")?.as_array()?;
+    assert_eq!(strokes.len(), 1);
+    assert_eq!(strokes[0].as_array()?.len(), 4);
+    let stream = raw
+        .get_object(assert_has_valid_ap_n(&raw, &id)?)?
+        .as_stream()?;
+    let content = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    let decoded = lopdf::content::Content::decode(&content)?;
+    let operator = |name: &str| {
+        decoded
+            .operations
+            .iter()
+            .find(|op| op.operator == name)
+            .map(|op| op.operands.as_slice())
+    };
+    assert_eq!(operator("J"), Some([1.into()].as_slice()));
+    assert_eq!(operator("j"), Some([1.into()].as_slice()));
+    assert_eq!(
+        operator("w").ok_or("missing line width")?[0].as_float()?,
+        12.0
+    );
+    assert_eq!(
+        operator("RG"),
+        Some([0.125_f32.into(), 0.25_f32.into(), 0.5_f32.into()].as_slice())
+    );
+    assert!(operator("S").is_some());
+    let matrix = stream.dict.get(b"Matrix")?.as_array()?;
+    let values = |items: &[Object]| {
+        items
+            .iter()
+            .map(Object::as_float)
+            .collect::<Result<Vec<_>, _>>()
+    };
+    assert_eq!(values(matrix)?, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    let rect = values(annot.get(b"Rect")?.as_array()?)?;
+    let bbox = values(stream.dict.get(b"BBox")?.as_array()?)?;
+    assert_eq!(bbox, [0.0, 0.0, rect[2] - rect[0], rect[3] - rect[1]]);
+    for (op, expected) in [("m", [6.0, 6.0]), ("l", [96.0, 26.0])] {
+        let point = values(operator(op).ok_or("missing stroke endpoint")?)?;
+        assert_eq!(point, expected);
+        assert!(point[0] - bbox[0] >= 6.0 && bbox[2] - point[0] >= 6.0);
+        assert!(point[1] - bbox[1] >= 6.0 && bbox[3] - point[1] >= 6.0);
+    }
+
+    assert_eq!(
+        list_page_annotations(&raw, 0)?[0].contents.as_deref(),
+        Some("手書き署名"),
+    );
+    Ok(())
+}

@@ -128,7 +128,7 @@ pub fn add_annotation(
     annotation: &Annotation,
 ) -> Result<String, AnnotationError> {
     Edit::run(document, |doc, edit| {
-        add_annotation_impl(doc, edit, annotation, None)
+        add_annotation_impl(doc, edit, annotation, None, false)
     })
     .map(|(id, _)| id)
 }
@@ -138,6 +138,7 @@ pub(crate) fn add_annotation_impl(
     edit: &mut Edit,
     annotation: &Annotation,
     text_font: Option<&[u8]>,
+    simplify_ink: bool,
 ) -> Result<String, AnnotationError> {
     annotation.validate()?;
     let pages = collect_pages(document);
@@ -161,6 +162,12 @@ pub(crate) fn add_annotation_impl(
     let mut resolved = annotation.clone();
     resolved.id = id.clone();
     resolved.rect = effective_annotation_rect(&resolved)?;
+
+    if let (true, AnnotationKind::Ink { strokes, .. }) = (simplify_ink, &mut resolved.kind) {
+        for stroke in strokes {
+            crate::signature::simplify(stroke);
+        }
+    }
 
     let ap_id = generate_normal_appearance(document, &resolved, text_font)?;
     let annot_dict = build_annotation_dict(&resolved, page_id, ap_id, None);

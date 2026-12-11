@@ -302,8 +302,10 @@ class _SessionStore implements AnnotationStore {
       session.listPage(page: page);
 
   @override
-  Future<String> add(AnnotationDto annotation) =>
-      session.add(annotation: annotation);
+  Future<String> add(AnnotationDto annotation, {bool simplifyInk = false}) =>
+      simplifyInk
+      ? session.addSimplifiedInk(annotation: annotation)
+      : session.add(annotation: annotation);
 
   @override
   Future<void> delete(int page, String id) =>
