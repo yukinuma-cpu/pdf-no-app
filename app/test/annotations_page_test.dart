@@ -76,6 +76,13 @@ class _Store implements AnnotationStore {
   }
 
   @override
+  Future<void> update(AnnotationDto annotation) async {
+    _undoStack.add(Map<String, AnnotationDto>.of(rows));
+    _redoStack.clear();
+    rows[annotation.id] = annotation;
+  }
+
+  @override
   Future<void> delete(int page, String id) async {
     _undoStack.add(Map<String, AnnotationDto>.of(rows));
     _redoStack.clear();
@@ -768,6 +775,112 @@ void main() {
     expect(highlight.opacity, .5);
     expect(highlight.rect, const RectDto(x1: 20, y1: 138, x2: 40, y2: 162));
     expect(highlight.quadPoints.single.points.first.y, 162);
+  });
+
+  testWidgets('creates underline and strikeout with markup history', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+        (text: 'い', rect: RectDto(x1: 40, y1: 140, x2: 60, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('下線'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('ピンク、太さ（追加幅） 4 pt、不透明度 50%'));
+    await tester.pumpAndSettle();
+    var start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .30, .30) - start);
+    await tester.pump();
+
+    final underline = store.rows.values.single;
+    expect(underline.subtype, AnnotationSubtype.underline);
+    expect(underline.color?.g, closeTo(105 / 255, .0001));
+    expect(underline.opacity, .5);
+    expect(underline.contents, 'あい');
+    expect(underline.quadPoints.single.points, hasLength(4));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('下線'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('annotation-color-added')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('青').last);
+    await tester.pumpAndSettle();
+    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows['added']?.color?.g, closeTo(105 / 255, .0001));
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(_button('削除'));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows.keys, ['added']);
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows, isEmpty);
+
+    await tester.tap(_button('取り消し線'));
+    await tester.pumpAndSettle();
+    start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .30, .30) - start);
+    await tester.pump();
+    final strikeOut = store.rows.values.single;
+    expect(strikeOut.subtype, AnnotationSubtype.strikeOut);
+    expect(strikeOut.quadPoints.single.points, hasLength(4));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('取り消し線'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows.values.single.subtype, AnnotationSubtype.strikeOut);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('selects markup tools on a 320 dp screen', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _open(
+      tester,
+      _Store(),
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    for (final tool in ['下線', '取り消し線']) {
+      final button = _button(tool);
+      expect(tester.widget<IconButton>(button).onPressed, isNotNull);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(button).isSelected, isTrue);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('maps the pen gesture to a PDF ink stroke', (tester) async {

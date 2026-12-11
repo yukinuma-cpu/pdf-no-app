@@ -20,6 +20,7 @@ import 'pen_presets.dart';
 abstract interface class AnnotationStore {
   Future<List<AnnotationDto>> listPage(int page);
   Future<String> add(AnnotationDto annotation, {bool simplifyInk = false});
+  Future<void> update(AnnotationDto annotation);
   Future<void> delete(int page, String id);
   Future<bool> undo();
   Future<bool> redo();
@@ -45,7 +46,7 @@ const _shortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
 };
 
-enum _Tool { note, ink, freeText, highlight, signature }
+enum _Tool { note, ink, freeText, highlight, underline, strikeOut, signature }
 
 enum _AnnotationColor {
   red('赤', ColorDto(r: 1, g: 0, b: 0)),
@@ -117,7 +118,9 @@ class _AnnotationsPageState<T extends Object>
 
   PresetTool? get _presetTool => switch (_tool) {
     _Tool.ink => PresetTool.ink,
-    _Tool.highlight => PresetTool.highlight,
+    _Tool.highlight ||
+    _Tool.underline ||
+    _Tool.strikeOut => PresetTool.highlight,
     _ => null,
   };
   // 編集・undo・redo のいずれかが 1 回でも発生したら未保存とみなし、保存成功時にクリアする
@@ -155,7 +158,18 @@ class _AnnotationsPageState<T extends Object>
       widget.transformationController ?? _defaultTransform;
 
   bool get _drawTool =>
-      _tool == _Tool.ink || _tool == _Tool.freeText || _tool == _Tool.highlight;
+      _tool == _Tool.ink ||
+      _tool == _Tool.freeText ||
+      _tool == _Tool.highlight ||
+      _tool == _Tool.underline ||
+      _tool == _Tool.strikeOut;
+
+  AnnotationSubtype? get _markupSubtype => switch (_tool) {
+    _Tool.highlight => AnnotationSubtype.highlight,
+    _Tool.underline => AnnotationSubtype.underline,
+    _Tool.strikeOut => AnnotationSubtype.strikeOut,
+    _ => null,
+  };
 
   PageGeometry get _geometry => widget.pages[_page];
 
@@ -451,6 +465,78 @@ class _AnnotationsPageState<T extends Object>
     await _syncHistory();
   }
 
+  Future<void> _changeAnnotationColor(AnnotationDto annotation) async {
+    final color = await showDialog<PenColor>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('注釈の色'),
+        children: [
+          for (final option in PenColor.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, option),
+              child: Row(
+                children: [
+                  Icon(Icons.circle, color: Color(option.argb)),
+                  const SizedBox(width: 12),
+                  Text(option.label),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || color == null) {
+      return;
+    }
+    final selected = Color(color.argb);
+    final updated = AnnotationDto(
+      id: annotation.id,
+      page: annotation.page,
+      rect: annotation.rect,
+      color: ColorDto(r: selected.r, g: selected.g, b: selected.b),
+      opacity: annotation.opacity,
+      author: annotation.author,
+      contents: annotation.contents,
+      subtype: annotation.subtype,
+      quadPoints: annotation.quadPoints,
+      strokes: annotation.strokes,
+      borderWidth: annotation.borderWidth,
+      text: annotation.text,
+      fontSize: annotation.fontSize,
+      textColor: annotation.textColor,
+      borderColor: annotation.borderColor,
+      icon: annotation.icon,
+      unsupportedSubtype: annotation.unsupportedSubtype,
+    );
+    try {
+      await widget.store.update(updated);
+      if (!mounted) {
+        return;
+      }
+      final refresh = widget.refreshPreview;
+      setState(() {
+        _dirty = true;
+        _pageSyncRequest++;
+        if (refresh == null) {
+          _added[updated.id] = updated;
+        }
+      });
+      await _syncHistory();
+      if (refresh != null) {
+        await refresh();
+        if (mounted) {
+          setState(() => _added.remove(updated.id));
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+      }
+    }
+  }
+
   Future<void> _addNote(PointDto point) => _run(() async {
     var contents = '';
     final input = await showDialog<String>(
@@ -598,14 +684,25 @@ class _AnnotationsPageState<T extends Object>
     _draft.value = _tool == _Tool.freeText
         ? _AnnotationDraft(box: pdfRectBetween(start, point))
         : _AnnotationDraft(
-            highlight: selectHighlight(
-              _characters!,
-              start,
-              point,
-              extraWidth: _highlightPreset.width.toDouble(),
-            ),
+            markup: _selection(start, point),
+            markupSubtype: _markupSubtype,
           );
     _drawing.value = true;
+  }
+
+  HighlightSelection? _selection(PointDto start, PointDto end) {
+    final characters = _characters;
+    if (characters == null) {
+      return null;
+    }
+    return selectHighlight(
+      characters,
+      start,
+      end,
+      extraWidth: _tool == _Tool.highlight
+          ? _highlightPreset.width.toDouble()
+          : 0,
+    );
   }
 
   void _cancelDrag() {
@@ -625,14 +722,9 @@ class _AnnotationsPageState<T extends Object>
       if (rect.x2 > rect.x1 && rect.y2 > rect.y1) {
         _addFreeText(rect);
       }
-    } else if (_tool == _Tool.highlight) {
+    } else if (_markupSubtype case final subtype?) {
       final preset = _highlightPreset;
-      final selection = selectHighlight(
-        _characters!,
-        start,
-        end,
-        extraWidth: preset.width.toDouble(),
-      );
+      final selection = _selection(start, end);
       if (selection != null) {
         _run(
           () => _add(
@@ -643,7 +735,7 @@ class _AnnotationsPageState<T extends Object>
               color: preset.pdfColor,
               opacity: preset.opacity,
               contents: selection.contents,
-              subtype: AnnotationSubtype.highlight,
+              subtype: subtype,
               quadPoints: selection.quads,
               strokes: const [],
               borderWidth: 0,
@@ -728,12 +820,34 @@ class _AnnotationsPageState<T extends Object>
                   ),
                   trailing: annotation.subtype == AnnotationSubtype.unsupported
                       ? null
-                      : IconButton(
-                          key: ValueKey('annotation-delete-${annotation.id}'),
-                          tooltip: '削除',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () =>
-                              Navigator.pop(context, annotation.id),
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (annotation.subtype ==
+                                    AnnotationSubtype.highlight ||
+                                annotation.subtype ==
+                                    AnnotationSubtype.underline ||
+                                annotation.subtype ==
+                                    AnnotationSubtype.strikeOut)
+                              IconButton(
+                                key: ValueKey(
+                                  'annotation-color-${annotation.id}',
+                                ),
+                                tooltip: '色を変更',
+                                icon: const Icon(Icons.palette_outlined),
+                                onPressed: () =>
+                                    _changeAnnotationColor(annotation),
+                              ),
+                            IconButton(
+                              key: ValueKey(
+                                'annotation-delete-${annotation.id}',
+                              ),
+                              tooltip: '削除',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () =>
+                                  Navigator.pop(context, annotation.id),
+                            ),
+                          ],
                         ),
                 ),
             ],
@@ -1365,6 +1479,28 @@ class _AnnotationsPageState<T extends Object>
                           icon: const Icon(Icons.highlight),
                         ),
                         IconButton(
+                          tooltip: '下線',
+                          isSelected: _tool == _Tool.underline,
+                          onPressed:
+                              idle &&
+                                  !_loadingPresets &&
+                                  (_characters?.isNotEmpty ?? false)
+                              ? () => _selectTool(_Tool.underline)
+                              : null,
+                          icon: const Icon(Icons.format_underlined),
+                        ),
+                        IconButton(
+                          tooltip: '取り消し線',
+                          isSelected: _tool == _Tool.strikeOut,
+                          onPressed:
+                              idle &&
+                                  !_loadingPresets &&
+                                  (_characters?.isNotEmpty ?? false)
+                              ? () => _selectTool(_Tool.strikeOut)
+                              : null,
+                          icon: const Icon(Icons.strikethrough_s),
+                        ),
+                        IconButton(
                           tooltip: '署名',
                           isSelected: _tool == _Tool.signature,
                           onPressed: idle ? _selectSignature : null,
@@ -1429,11 +1565,17 @@ String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
 };
 
 class _AnnotationDraft {
-  const _AnnotationDraft({this.stroke = const [], this.box, this.highlight});
+  const _AnnotationDraft({
+    this.stroke = const [],
+    this.box,
+    this.markup,
+    this.markupSubtype,
+  });
 
   final List<PointDto> stroke;
   final RectDto? box;
-  final HighlightSelection? highlight;
+  final HighlightSelection? markup;
+  final AnnotationSubtype? markupSubtype;
 }
 
 Rect _noteBounds(
@@ -1515,6 +1657,51 @@ class _AnnotationOverlay extends CustomPainter {
       }
     }
 
+    void drawMarkup(
+      AnnotationSubtype subtype,
+      List<QuadDto> quads,
+      Color color,
+    ) {
+      if (subtype == AnnotationSubtype.highlight) {
+        drawHighlight(quads, color);
+        return;
+      }
+      if (subtype != AnnotationSubtype.underline &&
+          subtype != AnnotationSubtype.strikeOut) {
+        return;
+      }
+      final paint = Paint()
+        ..color = color
+        ..strokeCap = StrokeCap.round;
+      for (final quad in quads) {
+        if (quad.points.length != 4) {
+          continue;
+        }
+        final topLeft = toLocal(quad.points[0]);
+        final topRight = toLocal(quad.points[1]);
+        final bottomLeft = toLocal(quad.points[2]);
+        final bottomRight = toLocal(quad.points[3]);
+        final height =
+            ((topLeft - bottomLeft).distance +
+                (topRight - bottomRight).distance) /
+            2;
+        paint.strokeWidth = math.max(0.8, height * 0.08).toDouble();
+        if (subtype == AnnotationSubtype.underline) {
+          canvas.drawLine(
+            Offset.lerp(bottomLeft, topLeft, 0.06)!,
+            Offset.lerp(bottomRight, topRight, 0.06)!,
+            paint,
+          );
+        } else {
+          canvas.drawLine(
+            Offset.lerp(bottomLeft, topLeft, 0.45)!,
+            Offset.lerp(bottomRight, topRight, 0.45)!,
+            paint,
+          );
+        }
+      }
+    }
+
     for (final annotation in annotations) {
       if (annotation.subtype == AnnotationSubtype.text) {
         final rect = _noteBounds(annotation.rect, geometry, display, zoom);
@@ -1560,9 +1747,12 @@ class _AnnotationOverlay extends CustomPainter {
         painter.paint(canvas, Offset.zero);
         canvas.restore();
         painter.dispose();
-      } else if (annotation.subtype == AnnotationSubtype.highlight) {
+      } else if (annotation.subtype == AnnotationSubtype.highlight ||
+          annotation.subtype == AnnotationSubtype.underline ||
+          annotation.subtype == AnnotationSubtype.strikeOut) {
         final color = annotation.color ?? const ColorDto(r: 1, g: 1, b: 0);
-        drawHighlight(
+        drawMarkup(
+          annotation.subtype,
           annotation.quadPoints,
           Color.from(
             alpha: annotation.opacity,
@@ -1601,10 +1791,14 @@ class _AnnotationOverlay extends CustomPainter {
         Paint()..color = Colors.blue.withValues(alpha: .18),
       );
     }
-    drawHighlight(
-      current.highlight?.quads ?? const [],
-      highlightPreset.previewColor,
-    );
+    final markupSubtype = current.markupSubtype;
+    if (markupSubtype != null) {
+      drawMarkup(
+        markupSubtype,
+        current.markup?.quads ?? const [],
+        highlightPreset.previewColor,
+      );
+    }
     final placement = signatureRect.value;
     if (placement != null) {
       signature?.paint(canvas, placement, scale, zoom);

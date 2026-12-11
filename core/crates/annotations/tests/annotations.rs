@@ -355,6 +355,17 @@ fn round_trip_all_supported_annotation_kinds() -> TestResult {
     assert_eq!(reloaded.list_page(0)?.len(), 6);
     assert_eq!(reloaded.list_page(1)?.len(), 4);
 
+    let raw = reloaded.document();
+    for (id, subtype) in [
+        ("rt-underline", b"Underline".as_slice()),
+        ("rt-strikeout", b"StrikeOut".as_slice()),
+    ] {
+        let dict = find_annot_dict_by_nm(raw, id).ok_or("markup annotation missing")?;
+        assert_eq!(dict.get(b"Subtype")?.as_name()?, subtype);
+        assert_eq!(dict.get_deref(b"QuadPoints", raw)?.as_array()?.len(), 8);
+        assert_has_valid_ap_n(raw, id)?;
+    }
+
     // Verify /AP /N exists for every annotation and check Highlight Multiply & FreeText CID font.
     let raw = reloaded.document();
     for annot in &expected {
