@@ -57,7 +57,13 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(title: const Text('ホームをカスタマイズ')),
+        appBar: AppBar(
+          title: const Text(
+            'ホームをカスタマイズ',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
