@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ads/ad_gateway.dart';
+import '../ads/ads_controller.dart';
 import '../app_services.dart';
 import '../conversion/blank_pdf_dialog.dart';
 import '../conversion/image_pdf_page.dart';
@@ -87,6 +89,10 @@ class _PdfNoAppState extends State<PdfNoApp> {
     );
   }
 }
+
+enum HomeAdPosition { belowAppBar, bottom }
+
+const homeAdPosition = HomeAdPosition.belowAppBar;
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -396,6 +402,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ),
   );
 
+  Future<void> _showAdPrivacyOptions(AdsController ads) async {
+    try {
+      await ads.showPrivacyOptions();
+    } catch (error, stack) {
+      debugPrint('ad privacy options failed: $error\n$stack');
+      if (mounted) _notice('広告のプライバシー設定を開けませんでした。');
+    }
+  }
+
   void _showLicenses() => showLicensePage(
     context: context,
     applicationName: 'PDFのアプリ',
@@ -580,48 +595,206 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ],
       ),
-      bottomNavigationBar: const HomeAdSlot(),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: FutureBuilder<HomeLayout>(
-              future: _layout,
-              builder: (context, snapshot) => ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (count > 0)
-                    OutlinedButton.icon(
-                      onPressed: _opening ? null : _showWorkspace,
-                      icon: const Icon(Icons.tab),
-                      label: Text(
-                        _canResume
-                            ? '続きから（$count タブ）'
-                            : 'ワークスペースに戻る（$count タブ）',
-                      ),
+      bottomNavigationBar: homeAdPosition == HomeAdPosition.bottom
+          ? SafeArea(
+              top: false,
+              child: HomeAdSlot(controller: widget.services.ads),
+            )
+          : null,
+      body: Column(
+        children: [
+          if (homeAdPosition == HomeAdPosition.belowAppBar)
+            SafeArea(
+              top: false,
+              bottom: false,
+              child: HomeAdSlot(controller: widget.services.ads),
+            ),
+          Expanded(
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: FutureBuilder<HomeLayout>(
+                    future: _layout,
+                    builder: (context, snapshot) => ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (count > 0)
+                          OutlinedButton.icon(
+                            onPressed: _opening ? null : _showWorkspace,
+                            icon: const Icon(Icons.tab),
+                            label: Text(
+                              _canResume
+                                  ? '続きから（$count タブ）'
+                                  : 'ワークスペースに戻る（$count タブ）',
+                            ),
+                          ),
+                        for (final item
+                            in (snapshot.data ?? HomeLayout.defaults).items
+                                .where(homeItemLabels.containsKey))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _item(item),
+                          ),
+                        if (widget.services.ads case final ads?)
+                          ValueListenableBuilder<bool>(
+                            valueListenable: ads.privacyOptionsRequired,
+                            builder: (context, required, _) =>
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: ads.purchases.adsRemoved,
+                                  builder: (context, removed, _) =>
+                                      required && !removed
+                                      ? TextButton.icon(
+                                          onPressed: () => unawaited(
+                                            _showAdPrivacyOptions(ads),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.privacy_tip_outlined,
+                                          ),
+                                          label: const Text('広告のプライバシー設定'),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                          ),
+                      ],
                     ),
-                  for (final item
-                      in (snapshot.data ?? HomeLayout.defaults).items.where(
-                        homeItemLabels.containsKey,
-                      ))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _item(item),
-                    ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// R1 のホーム専用広告枠。実装時もホーム項目の並べ替えから独立させる。
+/// ホーム専用。カスタマイズ対象のホーム項目とは独立して配置する。
 class HomeAdSlot extends StatelessWidget {
-  const HomeAdSlot({super.key});
+  const HomeAdSlot({super.key, required this.controller});
+
+  final AdsController? controller;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final ads = controller;
+    if (ads == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: ads.purchases.adsRemoved,
+      builder: (context, removed, _) {
+        if (removed) return const SizedBox.shrink();
+        return _HomeAdSlotGate(controller: ads);
+      },
+    );
+  }
+}
+
+class _HomeAdSlotGate extends StatefulWidget {
+  const _HomeAdSlotGate({required this.controller});
+
+  final AdsController controller;
+
+  @override
+  State<_HomeAdSlotGate> createState() => _HomeAdSlotGateState();
+}
+
+class _HomeAdSlotGateState extends State<_HomeAdSlotGate> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_prepare());
+  }
+
+  Future<void> _prepare() async {
+    try {
+      await widget.controller.prepare();
+    } catch (error, stack) {
+      debugPrint('ad consent or initialization failed: $error\n$stack');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.controller.adsReady,
+    builder: (context, ready, _) {
+      if (!ready) return const SizedBox.shrink();
+      return LayoutBuilder(
+        builder: (context, constraints) => _HomeAdBanner(
+          key: ValueKey(constraints.maxWidth),
+          controller: widget.controller,
+          width: constraints.maxWidth.truncate(),
+        ),
+      );
+    },
+  );
+}
+
+class _HomeAdBanner extends StatefulWidget {
+  const _HomeAdBanner({
+    super.key,
+    required this.controller,
+    required this.width,
+  });
+
+  final AdsController controller;
+  final int width;
+
+  @override
+  State<_HomeAdBanner> createState() => _HomeAdBannerState();
+}
+
+class _HomeAdBannerState extends State<_HomeAdBanner> {
+  LoadedAdBanner? _banner;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final banner = await widget.controller.loadAdaptiveBanner(widget.width);
+      if (!mounted ||
+          widget.controller.purchases.adsRemoved.value ||
+          !widget.controller.adsReady.value) {
+        banner?.dispose();
+        return;
+      }
+      if (banner != null) setState(() => _banner = banner);
+    } catch (error, stack) {
+      debugPrint('banner request failed: $error\n$stack');
+    }
+  }
+
+  @override
+  void dispose() {
+    _banner?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final banner = _banner;
+    if (banner == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Divider(height: 1),
+          const SizedBox(height: 8),
+          Center(
+            child: SizedBox(
+              width: banner.width.toDouble(),
+              height: banner.height.toDouble(),
+              child: banner.widget,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
 }

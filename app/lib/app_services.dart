@@ -1,3 +1,4 @@
+import 'ads/ads_controller.dart';
 import 'bookmarks/bookmark_repository.dart';
 import 'bookmarks/rust_bookmark_repository.dart';
 import 'documents/document_opener.dart';
@@ -17,6 +18,7 @@ class AppServices {
     BookmarkRepository? bookmarks,
     this.workspaceStore,
     this.purchases,
+    this.ads,
     DateTime Function()? clock,
     DocumentOpener? opener,
     this.pdfSharer = const PrintingPdfSharer(),
@@ -34,6 +36,7 @@ class AppServices {
   final SettingsStore settings;
   final JsonWorkspaceStore? workspaceStore;
   final PurchaseController? purchases;
+  final AdsController? ads;
   final DateTime Function() clock;
   final DocumentOpener opener;
   final PdfSharer pdfSharer;
