@@ -129,6 +129,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _opening = false;
   bool _homeReady = false;
   bool _workspaceTransitioning = false;
+  // True from the moment a workspace route is requested until it closes, so
+  // concurrent callers (incoming files, restore, a second open) cannot push a
+  // second WorkspacePage with the same GlobalKey.
+  bool _workspaceRouteOpen = false;
   bool _drainingIncoming = false;
   final _incomingQueue = <IncomingDocument>[];
   final _workspacePageKey = GlobalKey<WorkspacePageState>();
@@ -537,9 +541,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _showWorkspace({bool waitForClose = true}) async {
+    if (_workspaceRouteOpen) return;
+    _workspaceRouteOpen = true;
     setState(() => _canResume = false);
     _workspaceTransitioning = true;
-    await _documents.recordRestored(_workspace);
+    try {
+      await _documents.recordRestored(_workspace);
+    } catch (_) {
+      _workspaceRouteOpen = false;
+      rethrow;
+    }
     if (!mounted) return;
     final route = Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -555,6 +566,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       ),
     );
+    unawaited(route.whenComplete(() => _workspaceRouteOpen = false));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _workspaceTransitioning = false;
