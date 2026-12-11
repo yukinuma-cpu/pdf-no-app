@@ -1,0 +1,19 @@
+[package]
+name = "page_imposition"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "N-up page imposition, saddle-stitch booklets, and page margin adjustments"
+
+[lints]
+workspace = true
+
+[dependencies]
+engine_lopdf = { version = "0.0.1", path = "../engine_lopdf" }
+lopdf = { version = "=0.48.0", default-features = false }
+pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,4 +1,4 @@
-"""Check the PDFs produced by the compat_samples and compat_forms examples."""
+"""Check the PDFs produced by compat_samples, compat_forms, and compat_overlays."""
 
 import argparse
 import json
@@ -481,6 +481,320 @@ def check_forms(directory, manifest, manifest_name):
     return "\n".join(rows) + "\n", failed
 
 
+def display_page_size(entry):
+    left, bottom, right, top = entry["crop_box"]
+    pdf_w, pdf_h = right - left, top - bottom
+    rotation = entry["rotation"] % 360
+    if rotation in (0, 180):
+        return pdf_w, pdf_h
+    if rotation in (90, 270):
+        return pdf_h, pdf_w
+    raise ValueError(f"unsupported fixture rotation {entry['rotation']}")
+
+
+def display_box_to_raster(box, disp_h):
+    dx1, dy1, dx2, dy2 = box
+    return (dx1, disp_h - dy2, dx2, disp_h - dy1)
+
+
+def inspect_overlay_box(pixels, reference, width, x1, y1, x2, y2, fg_rgb=None):
+    ix1, iy1, ix2, iy2 = math.ceil(x1), math.ceil(y1), math.floor(x2), math.floor(y2)
+    changed = 0
+    max_alpha = None
+    for y in range(iy1, iy2):
+        for x in range(ix1, ix2):
+            offset = (y * width + x) * 3
+            if any(abs(pixels[i] - reference[i]) >= 16 for i in range(offset, offset + 3)):
+                changed += 1
+                if fg_rgb is not None:
+                    best_denom = 0
+                    best_alpha = None
+                    for c in range(3):
+                        denom = fg_rgb[c] - reference[offset + c]
+                        if abs(denom) > abs(best_denom):
+                            best_denom = denom
+                            best_alpha = (pixels[offset + c] - reference[offset + c]) / denom
+                    if abs(best_denom) >= 64 and best_alpha is not None:
+                        if max_alpha is None or best_alpha > max_alpha:
+                            max_alpha = best_alpha
+    return changed, max_alpha
+
+
+def overlay_raster_check(overlaid, baseline, entry, errors):
+    width, height, pixels = ppm(overlaid)
+    other_width, other_height, reference = ppm(baseline)
+    disp_w, disp_h = display_page_size(entry)
+    if (width, height) != (other_width, other_height) or (width, height) != (disp_w, disp_h):
+        raise ValueError(
+            f"rendered page size {(width, height)} differs from expected {(disp_w, disp_h)}"
+        )
+
+    opacity = entry.get("opacity")
+    fg_rgb = None
+    if opacity is not None:
+        fg_rgb = [round(c * 255.0) for c in entry["color_rgb"]]
+
+    boxes = entry.get("display_boxes", [])
+    if not boxes:
+        raise ValueError("overlay entry has no display_boxes")
+
+    draw_ok = True
+    alpha_ok = True if opacity is not None else None
+    for idx, box in enumerate(boxes):
+        x1, y1, x2, y2 = display_box_to_raster(box, disp_h)
+        if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+            raise ValueError(f"display box {box} lies outside rendered page {(width, height)}")
+        changed, max_alpha = inspect_overlay_box(pixels, reference, width, x1, y1, x2, y2, fg_rgb)
+        if changed < 12:
+            draw_ok = False
+            errors.append(f"box[{idx}] {box}: only {changed} changed pixels")
+        if opacity is not None:
+            low = max(0.05, opacity - 0.20)
+            high = min(0.85, opacity + 0.25)
+            if max_alpha is None or not (low <= max_alpha <= high):
+                alpha_ok = False
+                errors.append(
+                    f"box[{idx}] {box}: estimated max alpha {max_alpha} outside "
+                    f"semi-transparent range [{low:.2f}, {high:.2f}] for opacity {opacity}"
+                )
+    return draw_ok, alpha_ok
+
+
+def overlay_text_pattern(expected):
+    parts = expected.split()
+    body = r"\s*".join(re.escape(part) for part in parts)
+    if parts and parts[0][0].isdigit():
+        body = r"(?<!\d)" + body
+    if parts and parts[-1][-1].isdigit():
+        body = body + r"(?!\d)"
+    return re.compile(body)
+
+
+def verify_overlay_text(text, entry, errors):
+    ok = True
+    normalized = re.sub(r"\s+", " ", text)
+    for expected in entry.get("expected_texts", []):
+        if not overlay_text_pattern(expected).search(normalized):
+            ok = False
+            errors.append(
+                f"expected text {expected!r} not found in extracted text {normalized!r}"
+            )
+    for forbidden in entry.get("forbidden_texts", []):
+        if overlay_text_pattern(forbidden).search(normalized):
+            ok = False
+            errors.append(f"unexpected text {forbidden!r} found in extracted text")
+    watermark = entry.get("watermark_text")
+    if watermark:
+        min_occ = entry.get("min_occurrences", 1)
+        for ch in dict.fromkeys(c for c in watermark if not c.isspace()):
+            count = text.count(ch)
+            if count < min_occ:
+                ok = False
+                errors.append(
+                    f"watermark character {ch!r} appeared {count} times (expected >= {min_occ})"
+                )
+    return ok
+
+
+def check_qpdf_clean(source):
+    completed = subprocess.run(
+        ("qpdf", "--check", source),
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    combined = "\n".join(part for part in (completed.stdout, completed.stderr) if part).strip()
+    if completed.returncode != 0:
+        raise ValueError(f"qpdf --check exited {completed.returncode}: {combined}")
+    if "WARNING:" in combined:
+        raise ValueError(f"qpdf --check reported warnings: {combined}")
+
+
+def check_overlays(directory, manifest, manifest_name):
+    overlays = manifest.get("overlays", [])
+    if not overlays:
+        raise ValueError("overlays manifest contains no entries")
+
+    source = directory / manifest["pdf"]
+    baseline = directory / manifest["baseline"]
+    details = []
+
+    poppler_open = False
+    try:
+        run("pdfinfo", source)
+        poppler_open = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"Poppler / pdfinfo: {exc}")
+
+    structure_ok = False
+    try:
+        check_qpdf_clean(source)
+        structure_ok = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"qpdf --check: {exc}")
+
+    mupdf_open = False
+    mupdf_pages = {}
+    try:
+        mupdf_data = read_result("mutool", "run", HERE / "mupdf_check.js", "--overlays", source)
+        mupdf_pages = {item["page"]: item for item in mupdf_data.get("pages", [])}
+        mupdf_open = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"MuPDF / inspect: {exc}")
+
+    try:
+        js_results = read_result(
+            "node", HERE / "pdfjs_check.mjs", "--overlays", directory, manifest_name
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        js_results = {}
+        details.append(f"pdf.js: {exc}")
+
+    rows = [
+        "# PDF overlay compatibility",
+        "",
+        "| Viewer | Sample | Opens | Structure | Text | Draws | Semi-transparent |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    columns = ("open", "structure", "text", "draw", "alpha")
+    outcomes = {True: "PASS", False: "FAIL", None: "—"}
+    failed = not structure_ok
+    render_cache = {}
+    pdftotext_cache = {}
+
+    def rendered_pair(viewer, scratch, page):
+        key = (viewer, page)
+        if key not in render_cache:
+            overlaid_ppm = scratch / f"{viewer}-overlay-p{page}.ppm"
+            base_ppm = scratch / f"{viewer}-base-p{page}.ppm"
+            try:
+                render(viewer, source, page, overlaid_ppm)
+                render(viewer, baseline, page, base_ppm)
+                render_cache[key] = (overlaid_ppm, base_ppm, None)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                render_cache[key] = (None, None, str(exc))
+        return render_cache[key]
+
+    def poppler_text(page):
+        if page not in pdftotext_cache:
+            try:
+                text = run("pdftotext", "-enc", "UTF-8", "-f", str(page), "-l", str(page), source, "-")
+                pdftotext_cache[page] = (text, None)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                pdftotext_cache[page] = (None, str(exc))
+        return pdftotext_cache[page]
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch_path = Path(scratch)
+        for entry in overlays:
+            sample = entry["sample"]
+            page = entry["page"]
+            opacity = entry.get("opacity")
+            for viewer in ("Poppler", "MuPDF", "pdf.js"):
+                errors = []
+                if viewer == "Poppler":
+                    result = {
+                        "open": poppler_open,
+                        "structure": structure_ok,
+                        "text": False,
+                        "draw": False,
+                    }
+                    if opacity is not None:
+                        result["alpha"] = False
+
+                    extracted, text_err = poppler_text(page)
+                    if text_err:
+                        errors.append(f"pdftotext: {text_err}")
+                    else:
+                        result["text"] = verify_overlay_text(extracted, entry, errors)
+
+                    overlaid_ppm, base_ppm, render_err = rendered_pair(viewer, scratch_path, page)
+                    if render_err:
+                        errors.append(render_err)
+                    else:
+                        try:
+                            draw_ok, alpha_ok = overlay_raster_check(
+                                overlaid_ppm, base_ppm, entry, errors
+                            )
+                            result["draw"] = draw_ok
+                            if alpha_ok is not None:
+                                result["alpha"] = alpha_ok
+                        except (OSError, ValueError) as exc:
+                            errors.append(str(exc))
+                elif viewer == "MuPDF":
+                    result = {
+                        "open": mupdf_open,
+                        "text": False,
+                        "draw": False,
+                    }
+                    if opacity is not None:
+                        result["alpha"] = False
+
+                    gs_ok = True
+                    if mupdf_open:
+                        page_info = mupdf_pages.get(page)
+                        if page_info is None:
+                            errors.append(f"page {page} missing from MuPDF output")
+                            gs_ok = False
+                        else:
+                            text_ok = verify_overlay_text(page_info.get("text", ""), entry, errors)
+                            if not page_info.get("has_embedded_tounicode"):
+                                text_ok = False
+                                errors.append("missing embedded Type0 font with ToUnicode on page")
+                            result["text"] = text_ok
+                            if opacity is not None:
+                                states = page_info.get("ext_gstates", [])
+                                gs_ok = any(
+                                    isinstance(gs.get("ca"), (int, float))
+                                    and isinstance(gs.get("CA"), (int, float))
+                                    and abs(gs["ca"] - opacity) < 0.01
+                                    and abs(gs["CA"] - opacity) < 0.01
+                                    for gs in states
+                                )
+                                if not gs_ok:
+                                    errors.append(
+                                        f"missing ExtGState with ca/CA={opacity}: {states!r}"
+                                    )
+                    else:
+                        gs_ok = False
+
+                    overlaid_ppm, base_ppm, render_err = rendered_pair(viewer, scratch_path, page)
+                    if render_err:
+                        errors.append(render_err)
+                    else:
+                        try:
+                            draw_ok, alpha_ok = overlay_raster_check(
+                                overlaid_ppm, base_ppm, entry, errors
+                            )
+                            result["draw"] = draw_ok
+                            if alpha_ok is not None:
+                                result["alpha"] = alpha_ok and gs_ok
+                        except (OSError, ValueError) as exc:
+                            errors.append(str(exc))
+                else:
+                    fallback = {
+                        "open": False,
+                        "text": False,
+                        "draw": False,
+                    }
+                    if opacity is not None:
+                        fallback["alpha"] = False
+                    result = js_results.get(sample, fallback)
+                    if "error" in result:
+                        errors.append(result["error"])
+
+                details.extend(f"{viewer} / {sample}: {error}" for error in errors)
+                failed |= bool(errors) or any(result.get(column) is False for column in columns)
+                statuses = " | ".join(outcomes[result.get(column)] for column in columns)
+                rows.append(f"| {viewer} | {sample} | {statuses} |")
+
+    if details:
+        rows.extend(["", "## Diagnostics", "", "~~~text", *details, "~~~"])
+    return "\n".join(rows) + "\n", failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path)
@@ -493,6 +807,8 @@ def main():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if isinstance(manifest, dict) and "fields" in manifest:
         report, failed = check_forms(args.samples, manifest, args.manifest)
+    elif isinstance(manifest, dict) and "overlays" in manifest:
+        report, failed = check_overlays(args.samples, manifest, args.manifest)
     else:
         report, failed = check_annotations(args.samples, manifest)
 

@@ -22,6 +22,36 @@ final class RunnerTests: XCTestCase {
 }
 
 #if DEBUG
+final class ImageConversionTests: XCTestCase {
+  func testGifConvertsToJpegAndJpegBytesArePreserved() throws {
+    let gif = try XCTUnwrap(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs="))
+    let jpeg = try FileAccessChannel.normalizeImage(gif)
+    XCTAssertTrue(jpeg.starts(with: [0xff, 0xd8]))
+    XCTAssertEqual(try FileAccessChannel.normalizeImage(jpeg), jpeg)
+  }
+
+  func testInvalidImageIsRejected() {
+    XCTAssertThrowsError(try FileAccessChannel.normalizeImage(Data([0, 1, 2])))
+  }
+}
+
+final class LocalFileAccessTests: XCTestCase {
+  func testDeletedContainerFileReportsNotFound() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: directory) }
+    let pdf = directory.appendingPathComponent("original file.pdf")
+    try Data("PDF fixture".utf8).write(to: pdf)
+    XCTAssertNoThrow(try FileAccessChannel.checkLocalFile(FileAccessChannel.appFile(pdf)))
+
+    try files.removeItem(at: pdf)
+    XCTAssertThrowsError(try FileAccessChannel.checkLocalFile(FileAccessChannel.appFile(pdf))) {
+      XCTAssertEqual(($0 as? FileAccessChannel.AccessError)?.code, "not_found")
+    }
+  }
+}
+
 final class WriteBackRecoveryTests: XCTestCase {
   private let beforeBytes = Data("original".utf8)
   private let candidateBytes = Data("candidate".utf8)

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Flutter
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -65,6 +66,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private var handles: [String: Access] = [:]
   private var pickerResult: FlutterResult?
   private var exporting = false
+  private var pickingImages = false
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/file_access", binaryMessenger: messenger)
@@ -87,11 +89,13 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     switch call.method {
     case "pickPdfs":
       pick(multiple: arguments["multiple"] as? Bool ?? true, result: result)
+    case "pickImages":
+      pick(multiple: true, type: .image, result: result)
     case "exportPdf":
       do {
         let path = try string("sourcePath", in: arguments)
         guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-        let source = try appFile(URL(fileURLWithPath: path))
+        let source = try Self.appFile(URL(fileURLWithPath: path))
         try checkFile(source)
         presentPicker(UIDocumentPickerViewController(forExporting: [source], asCopy: true),
                       exporting: true, result: result)
@@ -188,13 +192,14 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return FlutterError(code: code, message: failure.localizedDescription, details: nil)
   }
 
-  private func pick(multiple: Bool, result: @escaping FlutterResult) {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: false)
+  private func pick(multiple: Bool, type: UTType = .pdf, result: @escaping FlutterResult) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: false)
     picker.allowsMultipleSelection = multiple
-    presentPicker(picker, exporting: false, result: result)
+    presentPicker(picker, exporting: false, images: type == .image, result: result)
   }
 
   private func presentPicker(_ picker: UIDocumentPickerViewController, exporting: Bool,
+                             images: Bool = false,
                              result: @escaping FlutterResult) {
     guard pickerResult == nil,
       let window = UIApplication.shared.connectedScenes
@@ -211,6 +216,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     picker.presentationController?.delegate = self
     pickerResult = result
     self.exporting = exporting
+    self.pickingImages = images
     presenter.present(picker, animated: true)
   }
 
@@ -226,6 +232,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     let result = pickerResult
     pickerResult = nil
     exporting = false
+    pickingImages = false
     result?(FlutterError(code: "cancelled", message: "No PDF selected", details: nil))
   }
 
@@ -241,8 +248,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
       return
     }
+    let images = pickingImages
+    pickingImages = false
     runIO(result) {
       guard !urls.isEmpty else { throw AccessError("cancelled", "No PDF selected") }
+      if images { return try Self.readImages(urls) }
       let selected = try urls.map { url -> (String, Data, [String: Any]) in
         guard url.startAccessingSecurityScopedResource() else {
           throw Self.permissionLost()
@@ -265,6 +275,62 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     }
   }
 
+  private static func readImages(_ urls: [URL]) throws -> [[String: Any]] {
+    guard urls.count <= 50 else { throw AccessError("image_limit", "画像は50枚まで選択できます。") }
+    var inputRemaining = 64 * 1024 * 1024
+    var outputRemaining = inputRemaining
+    return try urls.map { url in
+      try autoreleasepool {
+        guard url.startAccessingSecurityScopedResource() else { throw permissionLost() }
+        defer { url.stopAccessingSecurityScopedResource() }
+        var coordinationError: NSError?
+        var readResult: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+          readResult = Result {
+            let handle = try FileHandle(forReadingFrom: readable)
+            defer { try? handle.close() }
+            var data = Data()
+            while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+              inputRemaining -= chunk.count
+              guard inputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+              data.append(chunk)
+            }
+            return data
+          }
+        }
+        if let coordinationError = coordinationError { throw coordinationError }
+        guard let readResult = readResult else { throw AccessError("io_error", "画像を読み込めませんでした。") }
+        let bytes = try normalizeImage(readResult.get())
+        outputRemaining -= bytes.count
+        guard outputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+        return ["displayName": url.lastPathComponent, "bytes": FlutterStandardTypedData(bytes: bytes)]
+      }
+    }
+  }
+
+  static func normalizeImage(_ data: Data) throws -> Data {
+    if data.starts(with: [0xff, 0xd8]) || data.starts(with: [0x89, 80, 78, 71, 13, 10, 26, 10]) {
+      return data
+    }
+    let invalid = AccessError("image_decode", "画像を読み込めませんでした。")
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+          let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
+          width > 0, height > 0 else { throw invalid }
+    guard width <= 12_582_912 / height else { throw AccessError("image_limit", "画像が大きすぎます。") }
+    guard let image = UIImage(data: data) else { throw invalid }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: image.size, format: format).jpegData(withCompressionQuality: 0.92) { context in
+      let rect = CGRect(origin: .zero, size: image.size)
+      context.cgContext.setFillColor(UIColor.white.cgColor)
+      context.cgContext.fill(rect)
+      image.draw(in: rect)
+    }
+  }
+
   private static func permissionLost() -> AccessError {
     AccessError("permission_lost", "PDF access expired. Select the PDF again.")
   }
@@ -281,7 +347,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
   }
 
-  private func canonicalAppPath(_ url: URL) throws -> URL {
+  private static func canonicalAppPath(_ url: URL) throws -> URL {
     if let path = realpath(url.path, nil) {
       defer { free(path) }
       return URL(fileURLWithPath: String(cString: path))
@@ -300,11 +366,29 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return try canonicalAppPath(parent).appendingPathComponent(url.lastPathComponent)
   }
 
-  private func appFile(_ url: URL) throws -> URL {
+  static func appFile(_ url: URL) throws -> URL {
     let outsideContainer = AccessError("permission_lost", "Path must be in the app container")
     guard url.isFileURL, (url.host ?? "").isEmpty else { throw outsideContainer }
-    let canonical = try canonicalAppPath(url.standardizedFileURL)
     let home = try canonicalAppPath(URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL)
+    let standardized = url.standardizedFileURL
+    let canonical: URL
+    do {
+      canonical = try canonicalAppPath(standardized)
+    } catch let failure as NSError
+      where failure.domain == NSPOSIXErrorDomain &&
+        (failure.code == Int(EACCES) || failure.code == Int(EPERM)) {
+      // Retry the missing leaf lookup through its canonical container parent.
+      // lstat checks the leaf itself so a symlink cannot be mistaken for absence.
+      if let parent = try? canonicalAppPath(standardized.deletingLastPathComponent()),
+        parent.path == home.path || parent.path.hasPrefix(home.path + "/") {
+        let leaf = parent.appendingPathComponent(standardized.lastPathComponent)
+        var metadata = stat()
+        if lstat(leaf.path, &metadata) != 0 && errno == ENOENT {
+          throw AccessError("not_found", "PDF does not exist")
+        }
+      }
+      throw failure
+    }
     guard canonical.path.hasPrefix(home.path + "/") else {
       throw outsideContainer
     }
@@ -313,7 +397,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func acquire(_ key: String) throws -> Access {
     if key.hasPrefix("file:"), let url = URL(string: key) {
-      return Access(url: try appFile(url), scoped: false)
+      return Access(url: try Self.appFile(url), scoped: false)
     }
     let storedKey = try storageKey(key)
     guard let data = defaults.data(forKey: storedKey) else { throw Self.permissionLost() }
@@ -343,7 +427,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         }
         if let error = readError ?? coordinationError { throw error }
       } else {
-        try checkFile(access.url)
+        try Self.checkLocalFile(access.url)
       }
       return access
     } catch {
@@ -354,6 +438,23 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func checkFile(_ url: URL) throws {
     guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+      throw AccessError("not_found", "PDF does not exist")
+    }
+    try FileHandle(forReadingFrom: url).close()
+  }
+
+  static func checkLocalFile(_ url: URL) throws {
+    // appFile has already checked the container boundary. Use the filesystem's
+    // errno here so missing files and denied access remain distinguishable.
+    var metadata = stat()
+    guard stat(url.path, &metadata) == 0 else {
+      let error = errno
+      if error == ENOENT {
+        throw AccessError("not_found", "PDF does not exist")
+      }
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(error), userInfo: nil)
+    }
+    guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
       throw AccessError("not_found", "PDF does not exist")
     }
     try FileHandle(forReadingFrom: url).close()
@@ -421,9 +522,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
     try requireResolved(key)
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-    let source = try appFile(URL(fileURLWithPath: sourcePath))
+    let source = try Self.appFile(URL(fileURLWithPath: sourcePath))
     try checkFile(source)
-    let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
+    let base = try expectedOriginal.map { try Self.appFile(URL(fileURLWithPath: $0)) }
     let expected = try base.map { try Self.fingerprint($0) }
     let candidate = try Self.fingerprint(source)
     let access = try acquire(key)
