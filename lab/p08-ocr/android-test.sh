@@ -126,74 +126,19 @@ instrument() {
     ! grep -qE 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/$log-instrument.log"
 }
 
-observe_trigger() {
-  local status=0 log="$out/trigger-logcat.txt"
-  save_module_logcat before-trigger
-  adb logcat -c
-  adb shell log -p i -t PdfNoAppOcr PHASE apkInstall START
-  install_apks "$apk_dir"
-  adb shell log -p i -t PdfNoAppOcr PHASE apkInstall END
-  adb shell log -p i -t PdfNoAppOcr PHASE launchAndObserve START
-  instrument "$variant" keep-logcat || status=$?
-  adb shell log -p i -t PdfNoAppOcr PHASE launchAndObserve END
-  adb logcat -d -v epoch -s 'PdfNoAppOcr:I' 'ChimeraConfigurator:V' \
-    'Finsky:V' 'DynamiteModule:V' > "$log"
-
-  {
-    echo "### Japanese OCR delivery trigger ($variant)"
-    echo
-    echo "Instrumentation exit status: $status"
-    echo
-    echo '```text'
-    awk '/PdfNoAppOcr: PHASE /' "$log"
-    echo '```'
-    echo
-    awk '
-      /PdfNoAppOcr: PHASE apkInstall START/ { start = $1 }
-      /PdfNoAppOcr: PHASE launchAndObserve START/ { launch = $1 }
-      /PdfNoAppOcr: PHASE getClient START/ { client = $1 }
-      /PdfNoAppOcr: PHASE areModulesAvailable START/ { check = $1 }
-      /PdfNoAppOcr: PHASE launchAndObserve END/ { end = $1 }
-      start && !end && !event && /ChimeraConfigurator:|Finsky:/ {
-        if ($0 ~ /urgentFeatures:.*mlkit[.]ocr[.]japanese([:,[:space:]]|$)/) {
-          event = $1
-          event_line = $0
-        }
-      }
-      END {
-        if (!start || !launch || !end) {
-          print "Observation phase markers missing."
-          exit 1
-        }
-        if (!event) {
-          print "No Japanese OCR urgentFeatures marker observed."
-          exit
-        }
-        printf "First Japanese OCR urgentFeatures marker at %s s (AVD epoch).\n\n", event
-        printf "- APK install start: %+.3f s\n", event - start
-        printf "- App launch start: %+.3f s\n", event - launch
-        if (client) printf "- getClient start: %+.3f s\n", event - client
-        if (check) printf "- areModulesAvailable phase start: %+.3f s\n", event - check
-        printf "\n```text\n%s\n```\n", event_line
-      }
-    ' "$log"
-  } | tee "$out/model-summary.md"
-  return "$status"
-}
-
 japanese_delivery_events() {
   awk '/ChimeraConfigurator|Finsky/ && /mlkit[.]ocr[.]japanese/ &&
        /urgentFeatures|moduleDelivery/' "$@"
 }
 
 observe_availability_only() {
-  local result=OCR_POC_AVAILABILITY_ONLY_NO_DOWNLOAD
-  instrument availability-only
-  grep -q 'OCR_POC_AVAILABILITY_ONLY_STATE ' "$out/availability-only.log"
+  local result=OCR_POC_AVAILABILITY_ONLY_NO_DOWNLOAD status=0
+  instrument availability-only keep-logcat || status=$?
   japanese_delivery_events "$out/availability-only-logcat.txt" > "$out/availability-only-delivery.txt"
   if grep -q 'OCR_POC_AVAILABILITY_ONLY_STATE ready' "$out/availability-only.log" ||
-      [[ -s "$out/availability-only-delivery.txt" ]]; then
+      grep -qE 'urgentFeatures:.*mlkit[.]ocr[.]japanese([^[:alnum:]_.]|$)' "$out/availability-only-logcat.txt"; then
     result=OCR_POC_AVAILABILITY_ONLY_DOWNLOADED
+    status=1
   fi
   {
     echo "### Availability only (3 minutes online)"
@@ -214,6 +159,8 @@ observe_availability_only() {
     fi
     echo
   } | tee -a "$out/model-summary.md"
+  grep -q 'OCR_POC_AVAILABILITY_ONLY_STATE notDownloaded' "$out/availability-only.log" || status=1
+  return "$status"
 }
 
 report_offline_model_timeline() {
@@ -221,7 +168,7 @@ report_offline_model_timeline() {
     echo '### Offline OCR request and model readiness (AVD logcat timestamps)'
     echo
     if grep -q 'OCR_POC_MODEL_DEFERRED_READY' "$out/model-install.log"; then
-      echo 'OCR_POC_MODEL_DEFERRED_READY — ready at the first model-install availability check.'
+      echo 'OCR_POC_MODEL_DEFERRED_READY — ready at the first explicit model check after reconnecting.'
     elif grep -q 'OCR_POC_MODEL_READY' "$out/model-install.log"; then
       echo 'Model reached ready during model-install.'
     else
@@ -289,14 +236,12 @@ fi
 
 configure_network online
 wait_for_gms_settled
-if [[ "$variant" == trigger-* ]]; then
-  observe_trigger
-  exit 0
-fi
 if [[ "$variant" == baseline ]]; then
   install_apks "$apk_dir"
 else
   if [[ "$variant" == mlkit && "$mode" == online ]]; then
+    save_module_logcat before-availability-only
+    adb logcat -c
     install_apks "$availability_apk_dir"
     observe_availability_only
   fi

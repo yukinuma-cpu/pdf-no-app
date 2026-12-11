@@ -14,7 +14,6 @@ const _enabled = bool.fromEnvironment('OCR_POC');
 const _expectUnavailable = bool.fromEnvironment('OCR_EXPECT_UNAVAILABLE');
 const _installModel = bool.fromEnvironment('OCR_INSTALL_MODEL');
 const _availabilityOnly = bool.fromEnvironment('OCR_AVAILABILITY_ONLY');
-const _triggerVariant = String.fromEnvironment('OCR_TRIGGER_VARIANT');
 const _allowDeferredModel = bool.fromEnvironment('OCR_ALLOW_DEFERRED_MODEL');
 const _baseline = bool.fromEnvironment('OCR_BASELINE');
 const _longText = bool.fromEnvironment('OCR_LONG_TEXT');
@@ -270,40 +269,21 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const adapter = PlatformOcrAdapter();
 
-  if (_triggerVariant.isNotEmpty) {
-    testWidgets('Android OCR download trigger: $_triggerVariant', (
-      tester,
-    ) async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      switch (_triggerVariant) {
-        case 'trigger-none':
-          break;
-        case 'trigger-client-only':
-        case 'trigger-available-check':
-          const channel = MethodChannel('pdfnoapp/ocr');
-          await channel.invokeMethod<void>(_triggerVariant);
-        default:
-          fail('Unknown OCR trigger variant: $_triggerVariant');
-      }
-      await Future<void>.delayed(const Duration(minutes: 3));
-    }, timeout: const Timeout(Duration(minutes: 5)));
-    return;
-  }
-
   if (_availabilityOnly) {
     testWidgets(
       'Android OCR availability without a download request',
       (tester) async {
+        await tester.pumpWidget(const SizedBox.shrink());
         for (var sample = 0; sample <= 18; sample++) {
           if (sample > 0) {
             await Future<void>.delayed(const Duration(seconds: 10));
           }
           final status = await adapter.availability();
-          expect(status.state, anyOf(OcrState.notDownloaded, OcrState.ready));
-          expect(status.reason, isNull);
           debugPrintSynchronously(
             'OCR_POC_AVAILABILITY_ONLY_STATE ${status.state.name}',
           );
+          expect(status.state, OcrState.notDownloaded);
+          expect(status.reason, isNull);
         }
       },
       skip: !_enabled,
@@ -383,6 +363,17 @@ void main() {
         return;
       }
       expect(initial.reason, isNull);
+      if (_allowDeferredModel) {
+        // The offline phase already requested the model. Confirm it through
+        // ensureModel, because availability reads only app-local state.
+        final statuses = await adapter.ensureModel().toList();
+        expect(statuses.last.state, OcrState.ready);
+        if (statuses.first.state == OcrState.ready) {
+          debugPrintSynchronously('OCR_POC_MODEL_DEFERRED_READY');
+        }
+        debugPrintSynchronously('OCR_POC_MODEL_READY');
+        return;
+      }
       await tester.tap(find.text('ダウンロード'));
       await tester.pump();
       final setup = tester.state<_OcrModelSetupState>(

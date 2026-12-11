@@ -17,6 +17,7 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.Ins
 import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.ProgressInfo
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -24,6 +25,7 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
 internal fun registerOcr(context: Context, messenger: BinaryMessenger): () -> Unit {
@@ -34,27 +36,34 @@ internal fun registerOcr(context: Context, messenger: BinaryMessenger): () -> Un
     val channel = MethodChannel(messenger, "pdfnoapp/ocr")
     channel.setMethodCallHandler { call, result ->
         when (call.method) {
-            "availability" -> model.availability(result::success)
-            "trigger-client-only" -> model.probeTrigger(false, result)
-            "trigger-available-check" -> model.probeTrigger(true, result)
+            "availability" -> result.success(model.availability())
             "recognize" -> {
                 val path = call.argument<String>("imagePath")
                 if (path.isNullOrBlank()) {
                     result.error("invalid_image", "画像のファイルパスが必要です。", null)
                 } else {
-                    model.availability { state ->
-                        if (state["state"] != "ready") {
-                            result.error("unavailable", "OCR を利用できません。", state)
-                        } else if (!worker.isShutdown) {
-                            worker.execute {
-                                try {
-                                    result.success(recognize(path))
-                                } catch (_: InterruptedException) {
-                                    Thread.currentThread().interrupt()
-                                    result.error("ocr_failed", "日本語 OCR が中断されました。", null)
-                                } catch (_: Exception) {
-                                    result.error("ocr_failed", "画像を読み込めないか、日本語 OCR に失敗しました。", null)
-                                }
+                    worker.execute {
+                        val current = model.availability()
+                        if (current["state"] != "ready") {
+                            result.error("unavailable", "OCR を利用できません。", current)
+                            return@execute
+                        }
+                        try {
+                            result.success(recognize(path))
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            result.error("ocr_failed", "日本語 OCR が中断されました。", null)
+                        } catch (error: Exception) {
+                            val cause = if (error is ExecutionException) error.cause else error
+                            if (cause is MlKitException && isModelFailure(cause.errorCode)) {
+                                model.invalidate()
+                                result.error(
+                                    "model_download_required",
+                                    "文字認識データを再ダウンロードしてください。",
+                                    state("notDownloaded", errorCode = cause.errorCode),
+                                )
+                            } else {
+                                result.error("ocr_failed", "画像を読み込めないか、日本語 OCR に失敗しました。", null)
                             }
                         }
                     }
@@ -96,8 +105,10 @@ private fun logInstallFailure(
 }
 
 private class OcrModel(private val context: Context) : EventChannel.StreamHandler {
+    private val preferences = context.getSharedPreferences("ocr_model", Context.MODE_PRIVATE)
     private val client by lazy { ModuleInstall.getClient(context) }
     private val main = Handler(Looper.getMainLooper())
+    @Volatile
     private var active: Install? = null
     private var cancelling = false
 
@@ -107,102 +118,19 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
     private fun online() =
         context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
 
-    fun probeTrigger(checkAvailability: Boolean, result: MethodChannel.Result) {
-        Log.i("PdfNoAppOcr", "PHASE getClient START")
-        val recognizer = try {
-            newRecognizer()
-        } catch (error: Exception) {
-            result.error("trigger_probe_failed", "getClient failed", logInstallFailure("getClient", error))
-            return
-        } finally {
-            Log.i("PdfNoAppOcr", "PHASE getClient END")
-        }
-
-        fun finish(error: Exception?, status: String) {
-            Log.i("PdfNoAppOcr", "PHASE close START")
-            try {
-                recognizer.close()
-            } catch (closeError: Exception) {
-                result.error("trigger_probe_failed", "close failed", logInstallFailure("close", closeError))
-                return
-            } finally {
-                Log.i("PdfNoAppOcr", "PHASE close END")
-            }
-            if (error == null) {
-                result.success(null)
-            } else {
-                result.error("trigger_probe_failed", status, logInstallFailure(status, error))
-            }
-        }
-
-        if (!checkAvailability) {
-            finish(null, "client-only")
-            return
-        }
-
-        Log.i("PdfNoAppOcr", "PHASE moduleInstallClient START")
-        val moduleClient = try {
-            client
-        } catch (error: Exception) {
-            finish(error, "ModuleInstall.getClient")
-            return
-        } finally {
-            Log.i("PdfNoAppOcr", "PHASE moduleInstallClient END")
-        }
-
-        Log.i("PdfNoAppOcr", "PHASE areModulesAvailable START")
-        val availability = try {
-            moduleClient.areModulesAvailable(recognizer)
-        } catch (error: Exception) {
-            Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END failed")
-            finish(error, "areModulesAvailable")
-            return
-        }
-        availability.addOnCompleteListener { task ->
-            if (task.isSuccessful) {
-                Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END available=${task.result.areModulesAvailable()}")
-                finish(null, "areModulesAvailable")
-            } else {
-                Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END failed")
-                finish(task.exception ?: IllegalStateException("Availability check did not complete"), "areModulesAvailable")
-            }
+    fun availability(): Map<String, Any?> {
+        if (!hasPlayServices()) return state("unavailable", "noPlayServices")
+        // A model installed by another app is shown as notDownloaded until
+        // the user taps Download and this app confirms that the model is ready.
+        return active?.latest ?: when {
+            preferences.getBoolean("ready", false) -> state("ready")
+            online() -> state("notDownloaded")
+            else -> state("notDownloaded", "offline")
         }
     }
 
-    fun availability(reply: (Map<String, Any?>) -> Unit) {
-        val running = active
-        if (running != null) {
-            reply(running.latest)
-        } else {
-            checkModules(reply)
-        }
-    }
-
-    private fun checkModules(reply: (Map<String, Any?>) -> Unit) {
-        if (!hasPlayServices()) {
-            reply(state("unavailable", "noPlayServices"))
-            return
-        }
-        val recognizer = newRecognizer()
-        val availability = try {
-            client.areModulesAvailable(recognizer)
-        } catch (error: Exception) {
-            val code = logInstallFailure("areModulesAvailable", error)
-            recognizer.close()
-            reply(failure(code))
-            return
-        }
-        availability.addOnCompleteListener { task ->
-            recognizer.close()
-            reply(
-                when {
-                    !task.isSuccessful -> failure(logInstallFailure("areModulesAvailable", task.exception))
-                    task.result.areModulesAvailable() -> state("ready")
-                    online() -> state("notDownloaded")
-                    else -> state("notDownloaded", "offline")
-                },
-            )
-        }
+    fun invalidate() {
+        preferences.edit().remove("ready").apply()
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -211,18 +139,16 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             events.endOfStream()
             return
         }
+        val current = availability()
+        if (current["state"] != "notDownloaded") {
+            events.success(current)
+            events.endOfStream()
+            return
+        }
         val install = Install(events)
         active = install
         main.postDelayed(install.timeout, 300_000L)
-        checkModules { current ->
-            if (active === install) {
-                if (current["state"] == "notDownloaded" && online()) {
-                    install.start()
-                } else {
-                    install.finish(current)
-                }
-            }
-        }
+        install.check()
     }
 
     override fun onCancel(arguments: Any?) {
@@ -234,6 +160,7 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
         else state("notDownloaded", "offline", errorCode)
 
     private inner class Install(private val events: EventChannel.EventSink) {
+        @Volatile
         var latest = state("downloading")
             private set
         private var recognizer: TextRecognizer? = null
@@ -284,9 +211,32 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             }
         }
 
-        fun start() {
-            val api = newRecognizer()
-            recognizer = api
+        fun check() {
+            // getClient can enqueue delivery even offline. This runs only for an
+            // explicit request, so Play services can complete it after reconnecting.
+            val check = try {
+                val api = newRecognizer()
+                recognizer = api
+                client.areModulesAvailable(api)
+            } catch (error: Exception) {
+                finish(failure(logInstallFailure("areModulesAvailable", error)))
+                return
+            }
+            check.addOnCompleteListener { task ->
+                if (active === this) {
+                    when {
+                        !task.isSuccessful ->
+                            finish(failure(logInstallFailure("areModulesAvailable", task.exception)))
+                        task.result.areModulesAvailable() -> finish(state("ready"))
+                        online() -> start()
+                        else -> finish(state("notDownloaded", "offline"))
+                    }
+                }
+            }
+        }
+
+        private fun start() {
+            val api = checkNotNull(recognizer)
             events.success(latest)
             val installation = try {
                 client.installModules(
@@ -308,12 +258,13 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
         }
 
         fun finish(value: Map<String, Any?>) {
+            if (value["state"] == "ready") {
+                preferences.edit().putBoolean("ready", true).apply()
+            }
             active = null
             main.removeCallbacks(timeout)
-            recognizer?.let {
-                client.unregisterListener(listener)
-                it.close()
-            }
+            if (request != null) client.unregisterListener(listener)
+            recognizer?.close()
             events.success(value)
             events.endOfStream()
         }
@@ -322,8 +273,13 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             active = null
             main.removeCallbacks(timeout)
             val api = recognizer ?: return
+            val installation = request
+            if (installation == null) {
+                api.close()
+                return
+            }
             cancelling = true
-            request?.addOnCompleteListener { task ->
+            installation.addOnCompleteListener { task ->
                 client.unregisterListener(listener)
                 // Release only a requested, pending module. Google Play services
                 // may finish installing it before the release is processed.
@@ -339,6 +295,16 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             }
         }
     }
+}
+
+private fun isModelFailure(code: Int) = when (code) {
+    MlKitException.UNAVAILABLE,
+    MlKitException.NOT_FOUND,
+    MlKitException.INTERNAL,
+    MlKitException.DATA_LOSS,
+    MlKitException.MODEL_HASH_MISMATCH,
+    MlKitException.MODEL_INCOMPATIBLE_WITH_TFLITE -> true
+    else -> false
 }
 
 private fun recognize(path: String): Map<String, Any> {

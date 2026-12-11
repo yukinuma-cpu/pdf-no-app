@@ -82,14 +82,6 @@ jobs:
             --dart-define=OCR_AVAILABILITY_ONLY=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/availability-only/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/availability-only/app-debug-androidTest.apk"
-          for variant in trigger-none trigger-client-only trigger-available-check; do
-            mkdir -p "$RUNNER_TEMP/apks/$variant"
-            PDFNOAPP_OCR_POC=1 flutter build apk --debug \
-              --target integration_test/ocr_poc_test.dart \
-              --dart-define=OCR_TRIGGER_VARIANT="$variant"
-            cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/$variant/app-debug.apk"
-            cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/$variant/app-debug-androidTest.apk"
-          done
           PDFNOAPP_OCR_POC=1 flutter build apk --debug \
             --target integration_test/ocr_poc_test.dart \
             --dart-define=OCR_POC=true \
@@ -130,15 +122,6 @@ jobs:
           - variant: baseline
             network: online
             image: google_apis_playstore
-          - variant: trigger-none
-            network: online
-            image: google_apis_playstore
-          - variant: trigger-client-only
-            network: online
-            image: google_apis_playstore
-          - variant: trigger-available-check
-            network: online
-            image: google_apis_playstore
           - variant: install
             network: online
             image: default
@@ -155,7 +138,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           mkdir -p "$RUNNER_TEMP/ocr"
       - name: Install tshark
-        if: ${{ !startsWith(matrix.variant, 'trigger-') }}
         run: |
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
@@ -166,7 +148,7 @@ jobs:
           target: ${{ matrix.image }}
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-            ${{ !startsWith(matrix.variant, 'trigger-') && format('-tcpdump {0}/ocr/emulator.pcap', runner.temp) || '' }}
+            -tcpdump ${{ runner.temp }}/ocr/emulator.pcap
           script: >-
             bash lab/p08-ocr/android-test.sh
             "${{ matrix.network }}"
@@ -175,7 +157,7 @@ jobs:
             "$RUNNER_TEMP/ocr"
             "$RUNNER_TEMP/apks/install"
       - name: Ensure emulator stopped and pcap flushed
-        if: always() && !startsWith(matrix.variant, 'trigger-')
+        if: always()
         run: |
           set -euo pipefail
           if pgrep -f 'qemu-system' >/dev/null 2>&1; then
@@ -193,7 +175,7 @@ jobs:
           echo "emulator.pcap size: ${size} bytes"
           test "$size" -ge 24
       - name: Report Android OCR model observations
-        if: always() && (matrix.variant == 'mlkit' || startsWith(matrix.variant, 'trigger-'))
+        if: always() && matrix.variant == 'mlkit'
         run: |
           summary="$RUNNER_TEMP/ocr/model-summary.md"
           if [[ -s "$summary" ]]; then
@@ -208,7 +190,7 @@ jobs:
           echo "## Android CER (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Report emulator traffic and verify pcap coverage
-        if: always() && matrix.image == 'google_apis_playstore' && !startsWith(matrix.variant, 'trigger-')
+        if: always() && matrix.image == 'google_apis_playstore'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ocr"

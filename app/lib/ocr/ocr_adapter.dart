@@ -1,8 +1,9 @@
-import 'dart:ui';
-
 import 'package:flutter/services.dart';
 
 const iosJapaneseOcrUnavailable = '日本語 OCR を使うには iOS 16 以降が必要です。';
+
+/// PlatformException code returned when OCR needs a new model download.
+const ocrModelDownloadRequired = 'model_download_required';
 
 enum OcrWritingDirection { horizontal, vertical, unknown }
 
@@ -83,10 +84,13 @@ abstract interface class OcrAdapter {
 
   Future<OcrAvailability> availability();
 
+  /// Starts Android model setup in response to the user's Download action.
   /// Cancelling the subscription requests best-effort cancellation on Android.
   Stream<OcrAvailability> ensureModel();
 
   /// Reads an app-local image path. The caller keeps the file until completion.
+  /// A [PlatformException] with [ocrModelDownloadRequired] prompts the user
+  /// to download the model again.
   Future<OcrResult> recognize(String imagePath);
 }
 
@@ -126,8 +130,7 @@ class PlatformOcrAdapter implements OcrAdapter {
     _requestInProgress = true;
     try {
       final current = await availability();
-      if (current.state != OcrState.notDownloaded ||
-          current.reason == OcrUnavailableReason.offline) {
+      if (current.state != OcrState.notDownloaded) {
         yield current;
         return;
       }
