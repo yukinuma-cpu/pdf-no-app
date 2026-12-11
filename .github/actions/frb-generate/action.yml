@@ -4,11 +4,15 @@ inputs:
   generate-licenses:
     description: Generate the license assets bundled with the app.
     default: 'false'
+  use-cache:
+    description: Restore the cached code generator. Set 'false' to verify a clean environment.
+    default: 'true'
 runs:
   using: composite
   steps:
     - name: Cache FRB code generator and cargo-expand
       id: cache
+      if: inputs.use-cache == 'true'
       uses: actions/cache@v4
       with:
         path: |
