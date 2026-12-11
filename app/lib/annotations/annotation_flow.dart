@@ -313,6 +313,10 @@ class _SessionStore implements AnnotationStore {
       : session.add(annotation: annotation);
 
   @override
+  Future<void> update(AnnotationDto annotation) =>
+      session.update(annotation: annotation);
+
+  @override
   Future<void> delete(int page, String id) =>
       session.delete(page: page, id: id);
 
