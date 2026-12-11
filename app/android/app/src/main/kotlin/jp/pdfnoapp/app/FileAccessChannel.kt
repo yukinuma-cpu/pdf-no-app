@@ -6,10 +6,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.os.Build
+import android.os.CancellationSignal
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.StatFs
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -32,6 +34,10 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 internal class FileAccessChannel(
     private val activity: Activity,
@@ -40,11 +46,16 @@ internal class FileAccessChannel(
     companion object {
         const val PICK_REQUEST = 0x5041
         const val EXPORT_REQUEST = 0x5042
+        const val MAX_INCOMING_DOCUMENTS = 20
+        private const val INCOMING_PROVIDER_TIMEOUT_SECONDS = 300L
+        private const val SHARED_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
         private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
         // Serialize access even across activity/engine recreation.
         private val io = Executors.newSingleThreadExecutor()
+        private val incomingTimeouts: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor()
 
         private fun imageTooLarge() = AccessError("image_limit", "画像が大きすぎます。")
 
@@ -96,17 +107,75 @@ internal class FileAccessChannel(
     private val resolver = context.contentResolver
     private val main = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(messenger, "pdfnoapp/file_access")
+    private val incomingChannel = MethodChannel(messenger, "pdfnoapp/incoming")
+    private val pendingIncoming = mutableListOf<Map<String, Any?>>()
+    private var incomingListening = false
     private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
     private var pendingPicker: MethodChannel.Result? = null
     private var pickingImages = false
     private var exportSource: File? = null
 
     init {
+        io.execute(::cleanupSharedCache)
         channel.setMethodCallHandler(::handle)
+        incomingChannel.setMethodCallHandler { call, result ->
+            if (call.method != "takePending") {
+                result.notImplemented()
+            } else {
+                incomingListening = true
+                val pending = pendingIncoming.toList()
+                pendingIncoming.clear()
+                result.success(pending)
+            }
+        }
+    }
+
+    fun receiveIncomingUris(uris: List<Uri>, intentFlags: Int, limitExceeded: Boolean) {
+        io.execute {
+            val items = mutableListOf<Map<String, Any?>>()
+            for (uri in uris.take(MAX_INCOMING_DOCUMENTS)) {
+                val item = try {
+                    incomingDocument(uri, intentFlags)
+                } catch (error: Exception) {
+                    mapOf("errorCode" to when (error) {
+                        is AccessError -> error.code
+                        is SecurityException -> "permission_lost"
+                        is FileNotFoundException -> "not_found"
+                        else -> "shared_copy_failed"
+                    })
+                }
+                items.add(item)
+            }
+            if (limitExceeded || uris.size > MAX_INCOMING_DOCUMENTS) {
+                items.add(mapOf("errorCode" to "limit_exceeded"))
+            }
+            main.post { publishIncoming(items) }
+        }
+    }
+
+    fun rejectIncoming(errorCode: String) {
+        main.post { publishIncoming(listOf(mapOf("errorCode" to errorCode))) }
+    }
+
+    private fun publishIncoming(items: List<Map<String, Any?>>) {
+        if (incomingListening) {
+            incomingChannel.invokeMethod("incoming", items)
+        } else {
+            pendingIncoming.addAll(items)
+        }
+    }
+
+    private fun cleanupSharedCache() {
+        val directory = File(context.cacheDir, "shared-in")
+        val cutoff = System.currentTimeMillis() - SHARED_CACHE_MAX_AGE_MS
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) file.delete()
+        }
     }
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        incomingChannel.setMethodCallHandler(null)
         pendingPicker?.error("cancelled", "Picker closed", null)
         pendingPicker = null
         io.execute {
@@ -289,6 +358,177 @@ internal class FileAccessChannel(
         }
     }
 
+    private fun incomingDocument(uri: Uri, intentFlags: Int): Map<String, Any?> {
+        if (uri.scheme != "content") throw AccessError("permission_lost", "Invalid shared file")
+        val metadata = incomingMetadata(uri)
+        val name = metadata["displayName"] as? String ?: "共有されたPDF"
+        requirePdf(uri)
+        var persisted = resolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        }
+        if (!persisted &&
+            (intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
+        ) {
+            persisted = try {
+                resolver.takePersistableUriPermission(uri, READ or WRITE)
+                true
+            } catch (_: Exception) {
+                try {
+                    resolver.takePersistableUriPermission(uri, READ)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        if (!persisted) {
+            val copy = copyIncoming(uri, metadata["size"] as? Long)
+            return mapOf(
+                "documentKey" to Uri.fromFile(copy).toString(),
+                "displayName" to name,
+                "mimeType" to "application/pdf",
+                "readOnly" to true,
+            )
+        }
+        val readOnly = !runCatching { canWrite(uri) }.getOrDefault(false)
+        return mapOf(
+            "documentKey" to uri.toString(),
+            "displayName" to name,
+            "size" to metadata["size"],
+            "mimeType" to "application/pdf",
+            "readOnly" to readOnly,
+        )
+    }
+
+    private fun requirePdf(uri: Uri) {
+        val header = ByteArray(1024)
+        var count = 0
+        withIncomingInput(uri) { stream, _ ->
+            while (count < header.size) {
+                val read = stream.read(header, count, header.size - count)
+                if (read < 0) break
+                if (read > 0) count += read
+            }
+        }
+        val signature = "%PDF-".toByteArray(Charsets.US_ASCII)
+        val found = (0..count - signature.size).any { start ->
+            signature.indices.all { offset -> header[start + offset] == signature[offset] }
+        }
+        if (!found) throw AccessError("not_pdf", "Shared file is not a PDF")
+    }
+
+    private fun copyIncoming(uri: Uri, expectedSize: Long?): File {
+        val directory = File(context.cacheDir, "shared-in").apply { mkdirs() }
+        if (!directory.isDirectory) throw IOException("Could not create shared file cache")
+        val available = availableCacheBytes(directory)
+        if (available <= 0 || (expectedSize != null && expectedSize > available)) {
+            throw AccessError("insufficient_storage", "Not enough space to copy the shared PDF")
+        }
+        val target = File.createTempFile("shared-", ".pdf", directory)
+        try {
+            withIncomingInput(uri) { input, declaredLength ->
+                val size = expectedSize ?: declaredLength.takeIf { it >= 0 }
+                if (size != null && size > availableCacheBytes(directory)) {
+                    throw AccessError(
+                        "insufficient_storage",
+                        "Not enough space to copy the shared PDF",
+                    )
+                }
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (availableCacheBytes(directory) < count) {
+                            throw AccessError(
+                                "insufficient_storage",
+                                "Not enough space to copy the shared PDF",
+                            )
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+            if (!target.setReadable(true, false) || !target.setWritable(false, false)) {
+                throw IOException("Could not make shared PDF read-only")
+            }
+            return target
+        } catch (error: Exception) {
+            target.delete()
+            if (availableCacheBytes(directory) <= 0) {
+                throw AccessError("insufficient_storage", "Not enough space to copy the shared PDF")
+            }
+            throw error
+        }
+    }
+
+    private fun availableCacheBytes(directory: File): Long {
+        val statSpace = StatFs(directory.path).availableBytes
+        return minOf(statSpace, context.cacheDir.usableSpace)
+    }
+
+    private fun incomingMetadata(uri: Uri): Map<String, Any?> {
+        val signal = CancellationSignal()
+        val timedOut = AtomicBoolean(false)
+        val timeout = incomingTimeouts.schedule({
+            timedOut.set(true)
+            signal.cancel()
+        }, INCOMING_PROVIDER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        try {
+            var name = uri.lastPathSegment ?: "PDF"
+            var size: Long? = null
+            val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+            resolver.query(uri, columns, null, null, null, signal)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                        size = cursor.getLong(sizeIndex).takeIf { it >= 0 }
+                    }
+                }
+            }
+            if (timedOut.get()) throw providerTimeout()
+            return mapOf("displayName" to name, "size" to size)
+        } catch (error: Exception) {
+            if (timedOut.get()) throw providerTimeout()
+            throw error
+        } finally {
+            timeout.cancel(false)
+        }
+    }
+
+    private fun withIncomingInput(uri: Uri, action: (InputStream, Long) -> Unit) {
+        val signal = CancellationSignal()
+        val timedOut = AtomicBoolean(false)
+        val input = AtomicReference<InputStream?>()
+        val timeout = incomingTimeouts.schedule({
+            timedOut.set(true)
+            signal.cancel()
+            runCatching { input.get()?.close() }
+        }, INCOMING_PROVIDER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        try {
+            val descriptor = resolver.openAssetFileDescriptor(uri, "r", signal)
+                ?: throw IOException("Provider did not return an asset descriptor")
+            descriptor.use { asset ->
+                asset.createInputStream().use { stream ->
+                    input.set(stream)
+                    if (timedOut.get()) stream.close()
+                    action(stream, asset.length)
+                }
+            }
+            if (timedOut.get()) throw providerTimeout()
+        } catch (error: Exception) {
+            if (timedOut.get()) throw providerTimeout()
+            throw error
+        } finally {
+            timeout.cancel(false)
+        }
+    }
+
+    private fun providerTimeout() =
+        AccessError("provider_timeout", "The shared file provider timed out")
+
     private fun readImages(uris: Set<Uri>): List<Map<String, Any>> {
         if (uris.size > 50) throw AccessError("image_limit", "画像は50枚まで選択できます。")
         var inputRemaining = 64 * 1024 * 1024
@@ -369,7 +609,17 @@ internal class FileAccessChannel(
     }
 
     private fun forget(uri: Uri) {
-        if (uri.scheme == "file") return
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return
+            val file = File(path).canonicalFile
+            val sharedDirectory = File(context.cacheDir, "shared-in").canonicalFile
+            if (file.parentFile == sharedDirectory && file.exists()) {
+                if (!appFile(file).delete()) {
+                    throw IOException("Could not remove shared PDF cache file")
+                }
+            }
+            return
+        }
         requireResolved(uri)
         val grant = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
         val flags = (if (grant.isReadPermission) READ else 0) or
@@ -393,10 +643,15 @@ internal class FileAccessChannel(
         return file
     }
 
+    private fun isReadOnlySharedCache(file: File): Boolean {
+        val sharedDirectory = File(context.cacheDir, "shared-in").canonicalPath
+        return file.canonicalPath.startsWith(sharedDirectory + File.separator)
+    }
+
     private fun canWrite(uri: Uri): Boolean {
         if (uri.scheme == "file") {
             val file = localDocument(uri)
-            return file.canWrite() && file.parentFile?.canWrite() == true
+            return !isReadOnlySharedCache(file) && file.canWrite() && file.parentFile?.canWrite() == true
         }
         requireGrant(uri, write = true)
         return resolver.query(uri, arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
@@ -411,6 +666,12 @@ internal class FileAccessChannel(
     }
 
     private fun writeBack(uri: Uri, source: File, expectedOriginal: File?) {
+        if (uri.scheme == "file" && isReadOnlySharedCache(localDocument(uri))) {
+            throw AccessError("read_only", "Shared PDF copies cannot be overwritten")
+        }
+        if (uri.scheme != "file" && !runCatching { canWrite(uri) }.getOrDefault(false)) {
+            throw AccessError("read_only", "Shared PDF does not allow write access")
+        }
         if (!source.isFile) throw FileNotFoundException("Source file does not exist")
         val base = expectedOriginal?.inputStream()?.use(::fingerprint)
         val candidate = source.inputStream().use(::fingerprint)

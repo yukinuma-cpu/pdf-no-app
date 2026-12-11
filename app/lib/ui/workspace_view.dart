@@ -91,10 +91,10 @@ class WorkspacePage extends StatefulWidget {
   final OpenViewerPdf openPdf;
 
   @override
-  State<WorkspacePage> createState() => _WorkspacePageState();
+  State<WorkspacePage> createState() => WorkspacePageState();
 }
 
-class _WorkspacePageState extends State<WorkspacePage> {
+class WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
   final _readers = <String, _PdfReader>{};
   final _bindings = <String, _DocumentBinding>{};
@@ -172,6 +172,66 @@ class _WorkspacePageState extends State<WorkspacePage> {
       if (!existing.contains(view.id)) widget.documents.addShared(view);
     }
     _set(next);
+  }
+
+  Future<bool> openIncoming(
+    PickedDocument document, {
+    bool showNotice = true,
+  }) async {
+    if (!mounted) return false;
+    try {
+      final before = _w;
+      var next = await widget.documents.open(
+        before,
+        document,
+        widget.ids,
+        restore: false,
+      );
+      if (mounted && !identical(before, _w)) {
+        // The user changed the workspace (e.g. closed a tab) while the shared
+        // file was being opened. Re-apply only the new view to the current
+        // workspace instead of replacing it with one built from the old state.
+        final added = next.allViews
+            .where((view) => !before.allViews.any((old) => old.id == view.id))
+            .firstOrNull;
+        if (added != null) {
+          next = _w.openDocument(
+            added.documentKey,
+            () => added.id,
+            page: added.page,
+            zoom: added.savedZoom,
+          );
+        } else {
+          next = _w;
+        }
+      }
+      if (!mounted) {
+        final added = next.allViews.firstWhere(
+          (view) => !_w.allViews.any((existing) => existing.id == view.id),
+        );
+        await widget.documents.remove(
+          added,
+          last: !_w.openDocumentKeys.contains(added.documentKey),
+        )();
+        return false;
+      }
+      _set(next);
+      if (showNotice && document.readOnly) {
+        _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+      }
+      return true;
+    } on PlatformException catch (error) {
+      if (showNotice) {
+        _notice(
+          error.code == 'permission_lost' || error.code == 'not_found'
+              ? '共有されたファイルにアクセスできません。もう一度共有してください。'
+              : 'PDFを開けませんでした。',
+        );
+      }
+    } catch (_) {
+      if (showNotice) _notice('PDFを開けませんでした。');
+    }
+    return false;
   }
 
   Future<void> _close(String id) async {
