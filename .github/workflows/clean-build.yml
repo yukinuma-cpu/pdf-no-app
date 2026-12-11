@@ -1,0 +1,101 @@
+name: clean-build
+# キャッシュを一切使わない環境で、生成コード・ライセンス生成・ビルド・テストが通ることを確かめる（ADR-0011）。
+# 生成まわりの変更時と週 1 回、手動で実行する。通常の CI（flutter-app）はキャッシュを使う。
+on:
+  pull_request:
+    paths:
+      - ".github/actions/frb-generate/**"
+      - ".github/workflows/clean-build.yml"
+      - "tool/gen_third_party_licenses.py"
+      - "app/rust/Cargo.toml"
+      - "app/rust/Cargo.lock"
+      - "app/pubspec.yaml"
+      - "app/pubspec.lock"
+      - "app/flutter_rust_bridge.yaml"
+  schedule:
+    - cron: "0 18 * * 0" # 毎週月曜 03:00 JST。develop を検証する
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+      - name: Generated files must not be tracked
+        run: |
+          tracked=$(git ls-files lib/src/rust rust/src/frb_generated.rs assets/licenses/LICENSE.txt assets/licenses/NOTICE.txt assets/licenses/pdfium.txt assets/licenses/rust.txt)
+          if [ -n "$tracked" ]; then echo "::error::generated files are tracked:"; echo "$tracked"; exit 1; fi
+          test ! -e rust/src/frb_generated.rs
+          test ! -e lib/src/rust/frb_generated.dart
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          use-cache: 'false'
+      - name: Verify generated third-party license files
+        run: python3 ../tool/gen_third_party_licenses.py --check
+      - name: License assets are non-empty
+        run: for f in LICENSE NOTICE pdfium rust; do test -s assets/licenses/$f.txt || { echo "::error::assets/licenses/$f.txt missing or empty"; exit 1; }; done
+      - run: flutter analyze
+      - run: flutter test
+      - name: Rust tests (app bridge crate)
+        working-directory: app/rust
+        run: cargo test --locked
+      - run: flutter build apk --debug
+      - name: Android native unit tests (JUnit)
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          use-cache: 'false'
+      - run: flutter build ios --simulator --debug --no-codesign

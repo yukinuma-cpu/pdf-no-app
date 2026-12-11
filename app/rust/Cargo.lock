@@ -406,8 +406,13 @@ dependencies = [
 name = "engine_lopdf"
 version = "0.0.1"
 dependencies = [
+ "aes",
+ "cbc",
+ "getrandom",
  "lopdf",
  "pdfapp_core",
+ "sha2",
+ "stringprep",
 ]
 
 [[package]]

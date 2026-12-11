@@ -10,7 +10,7 @@
 
 使い方: python tool/gen_third_party_licenses.py [--check] [--offline]
 --offline: Cargo のキャッシュのみでメタデータを解決する。
---check: 生成結果がコミット済みファイルと一致しなければ終了コード 1（CI 用）。
+--check: 生成結果が既存の出力ファイルと一致しなければ終了コード 1（CI 用）。
 """
 import json
 import subprocess

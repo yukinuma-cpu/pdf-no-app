@@ -45,12 +45,26 @@ fn dictionaries(document: &Document) -> impl Iterator<Item = &Dictionary> {
 }
 
 pub(crate) fn digitally_signed(document: &Document) -> bool {
+    let permissions = document
+        .catalog()
+        .and_then(|catalog| catalog.get_deref(b"Perms", document))
+        .and_then(Object::as_dict);
+    if permissions.is_ok_and(|dict| {
+        dict.iter()
+            .any(|(_, entry)| matches!(resolve(document, entry), Ok(Object::Dictionary(_))))
+    }) {
+        return true;
+    }
     dictionaries(document).any(|dict| {
-        dict.has(b"ByteRange")
-            && matches!(
-                dict.get_deref(b"Type", document).and_then(Object::as_name),
+        matches!(
+            dict.get_deref(b"Type", document).and_then(Object::as_name),
+            Ok(b"Sig" | b"DocTimeStamp")
+        ) || dict.has(b"ByteRange")
+            || (dict.has(b"SubFilter") && dict.has(b"Contents"))
+            || (matches!(
+                dict.get_deref(b"FT", document).and_then(Object::as_name),
                 Ok(b"Sig")
-            )
+            ) && matches!(dict.get_deref(b"V", document), Ok(Object::Dictionary(_))))
     })
 }
 
