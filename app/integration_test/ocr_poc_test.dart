@@ -10,6 +10,7 @@ import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 
 const _enabled = bool.fromEnvironment('OCR_POC');
 const _expectUnavailable = bool.fromEnvironment('OCR_EXPECT_UNAVAILABLE');
+const _baseline = bool.fromEnvironment('OCR_BASELINE');
 const _width = 1200;
 const _height = 240;
 
@@ -111,7 +112,7 @@ void main() {
             .having((e) => e.message, 'message', iosJapaneseOcrUnavailable),
       ),
     );
-  }, skip: !_enabled || !_expectUnavailable);
+  }, skip: !_enabled || !_expectUnavailable || _baseline);
 
   for (final fixture in _fixtures) {
     testWidgets('Japanese OCR: ${fixture.id}', (tester) async {
@@ -126,12 +127,19 @@ void main() {
           weight: fixture.weight,
           size: fixture.size,
         );
+        final imageBytes = await image.length();
         final result = await adapter.recognize(image.path);
         final actual = result.blocks.map((block) => block.text).join('\n');
         final record = jsonEncode({
           'id': fixture.id,
           'expected': fixture.text,
           'actual': actual,
+          'imageBytes': imageBytes,
+          'imageWidth': _width,
+          'imageHeight': _height,
+          'rawRgbaBytes': _width * _height * 4,
+          'expectedUtf8Bytes': utf8.encode(fixture.text).length,
+          'actualUtf8Bytes': utf8.encode(actual).length,
         });
         // The CI reporter computes raw and NFKC-normalized CER from this record.
         // ignore: avoid_print
@@ -148,6 +156,47 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
-    }, skip: !_enabled || _expectUnavailable);
+    }, skip: !_enabled || _expectUnavailable || _baseline);
+
+    testWidgets('Japanese OCR baseline (ML Kit disabled): ${fixture.id}', (
+      tester,
+    ) async {
+      expect(await adapter.isAvailable(), isFalse);
+      final dir = await Directory.systemTemp.createTemp('ocr-poc-baseline-');
+      try {
+        final image = File('${dir.path}/sample.png');
+        await _writeImage(
+          image,
+          text: fixture.text,
+          family: fixture.family,
+          weight: fixture.weight,
+          size: fixture.size,
+        );
+        final imageBytes = await image.length();
+        await expectLater(
+          adapter.recognize(image.path),
+          throwsA(
+            isA<PlatformException>().having(
+              (e) => e.code,
+              'code',
+              'unavailable',
+            ),
+          ),
+        );
+        final record = jsonEncode({
+          'id': fixture.id,
+          'expected': fixture.text,
+          'imageBytes': imageBytes,
+          'imageWidth': _width,
+          'imageHeight': _height,
+          'rawRgbaBytes': _width * _height * 4,
+          'expectedUtf8Bytes': utf8.encode(fixture.text).length,
+        });
+        // ignore: avoid_print
+        print('OCR_POC_BASELINE_SAMPLE ${base64Encode(utf8.encode(record))}');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }, skip: !_enabled || !_baseline);
   }
 }

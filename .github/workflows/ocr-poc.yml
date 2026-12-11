@@ -8,13 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  android-ocr:
+  build-android-ocr-apks:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        network: [offline, online]
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -25,11 +21,76 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle*
+            app/android/**/gradle-wrapper.properties
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
       - run: flutter pub get
         working-directory: app
+      - name: Build baseline (ML Kit disabled) debug and androidTest APKs
+        working-directory: app
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apks/baseline"
+          PDFNOAPP_OCR_POC=0 flutter build apk --debug --config-only \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_BASELINE=true
+          (cd android && PDFNOAPP_OCR_POC=0 ./gradlew app:assembleAndroidTest)
+          PDFNOAPP_OCR_POC=0 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_BASELINE=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/baseline/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/baseline/app-debug-androidTest.apk"
+      - name: Build ML Kit enabled debug and androidTest APKs
+        working-directory: app
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apks/mlkit"
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug --config-only \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true
+          (cd android && PDFNOAPP_OCR_POC=1 ./gradlew app:assembleAndroidTest)
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/mlkit/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/mlkit/app-debug-androidTest.apk"
+          ls -lh "$RUNNER_TEMP/apks/baseline/" "$RUNNER_TEMP/apks/mlkit/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-ocr-apks
+          path: ${{ runner.temp }}/apks/
+          if-no-files-found: error
+          retention-days: 1
+
+  android-ocr:
+    needs: build-android-ocr-apks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: mlkit
+            network: offline
+          - variant: mlkit
+            network: online
+          - variant: baseline
+            network: online
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-ocr-apks
+          path: ${{ runner.temp }}/apks
       - name: Enable KVM and install tshark
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -46,25 +107,81 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
             -tcpdump ${{ runner.temp }}/ocr/emulator.pcap
-          script: bash lab/p08-ocr/android-test.sh ${{ matrix.network }} "$RUNNER_TEMP/ocr"
-      - name: Report CER
+          script: >-
+            bash lab/p08-ocr/android-test.sh
+            "${{ matrix.network }}"
+            "${{ matrix.variant }}"
+            "$RUNNER_TEMP/apks/${{ matrix.variant }}"
+            "$RUNNER_TEMP/ocr"
+      - name: Ensure emulator stopped and pcap flushed
         if: always()
         run: |
+          set -euo pipefail
+          if pgrep -f 'qemu-system' >/dev/null 2>&1; then
+            adb emu kill || true
+            for _ in $(seq 1 30); do
+              pgrep -f 'qemu-system' >/dev/null 2>&1 || break
+              sleep 1
+            done
+          fi
+          pcap="$RUNNER_TEMP/ocr/emulator.pcap"
+          test -f "$pcap"
+          size=$(stat -c%s "$pcap")
+          echo "emulator.pcap size: ${size} bytes"
+          test "$size" -ge 24
+      - name: Report CER
+        if: always() && matrix.variant == 'mlkit'
+        run: |
+          set -euo pipefail
           out="$RUNNER_TEMP/ocr"
           mkdir -p "$out"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Report emulator traffic
+      - name: Report emulator traffic and verify pcap coverage
         if: always()
         run: |
+          set -euo pipefail
           out="$RUNNER_TEMP/ocr"
           mkdir -p "$out"
-          echo '## Android traffic (${{ matrix.network }})' >> "$GITHUB_STEP_SUMMARY"
-          python3 lab/p08-ocr/report.py traffic "$out" | tee "$out/traffic.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Android traffic (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
+          python3 lab/p08-ocr/report.py traffic "$out" \
+            --mode "${{ matrix.network }}" \
+            --variant "${{ matrix.variant }}" \
+            | tee "$out/traffic.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-ocr-${{ matrix.network }}
+          name: android-ocr-${{ matrix.variant }}-${{ matrix.network }}
           path: ${{ runner.temp }}/ocr/
+          retention-days: 7
+
+  android-ocr-diff:
+    needs: android-ocr
+    if: always() && !cancelled() && needs.android-ocr.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-ocr-mlkit-online
+          path: ${{ runner.temp }}/mlkit-online
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-ocr-baseline-online
+          path: ${{ runner.temp }}/baseline-online
+      - name: Compare ML Kit online vs Baseline online traffic
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ocr-diff"
+          python3 lab/p08-ocr/report.py diff \
+            "$RUNNER_TEMP/mlkit-online" \
+            "$RUNNER_TEMP/baseline-online" \
+            | tee "$RUNNER_TEMP/ocr-diff/diff.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-ocr-diff
+          path: ${{ runner.temp }}/ocr-diff/
           retention-days: 7
 
   android-size:
@@ -80,9 +197,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle*
+            app/android/**/gradle-wrapper.properties
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
       - run: flutter pub get
         working-directory: app
       - name: Test the OCR adapter with a fake backend
@@ -134,6 +258,7 @@ jobs:
       - name: Report CER
         if: always()
         run: |
+          set -euo pipefail
           out="$RUNNER_TEMP/ocr"
           mkdir -p "$out"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
