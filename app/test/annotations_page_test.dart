@@ -829,10 +829,12 @@ void main() {
     await tester.tap(_button('注釈一覧'));
     await _showRoute(tester);
     expect(find.text('下線'), findsOneWidget);
+    // The annotation list keeps animating (as in the other list tests), so use
+    // fixed pumps instead of pumpAndSettle.
     await tester.tap(find.byKey(const ValueKey('annotation-color-added')));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     await tester.tap(find.text('青').last);
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
     await tester.binding.handlePopRoute();
     await _showRoute(tester);
@@ -1069,7 +1071,8 @@ void main() {
     expect(annotation.subtype, AnnotationSubtype.highlight);
     expect(annotation.contents, 'あい\nう');
     expect(annotation.color, const ColorDto(r: 1, g: 1, b: 0));
-    expect(annotation.opacity, 1);
+    // Highlighter default: yellow at 50% (owner instruction 2026-12-11).
+    expect(annotation.opacity, .5);
     expect(annotation.rect, const RectDto(x1: 20, y1: 100, x2: 65, y2: 160));
     expect(annotation.quadPoints.map((quad) => quad.points), const [
       [
