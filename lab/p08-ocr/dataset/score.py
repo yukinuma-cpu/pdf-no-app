@@ -16,6 +16,9 @@ import unicodedata
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = ROOT / "out" / "manifest.json"
 AMOUNT = re.compile(r"¥[0-9]+(?:,[0-9]+)*")
+BAG_METRICS = ("bag_recall", "bag_precision", "bag_f1", "order_gap")
+BAG_HEADER = " | ".join(BAG_METRICS)
+BAG_DIVIDER = " | ".join(["---:"] * len(BAG_METRICS))
 
 
 def edit_distance(left: str, right: str) -> int:
@@ -40,6 +43,20 @@ def cer(expected: str, actual: str) -> float:
     if not expected:
         return 0.0 if not actual else 1.0
     return edit_distance(expected, actual) / len(expected)
+
+
+def bag_metrics(expected: str, actual: str, normalized_cer: float) -> dict[str, float]:
+    expected = "".join(expected.split())
+    actual = "".join(actual.split())
+    common = sum((Counter(expected) & Counter(actual)).values())
+    total_chars = len(expected) + len(actual)
+    f1 = 2 * common / total_chars if total_chars else 1.0
+    return {
+        "bag_recall": common / len(expected) if expected else float(not actual),
+        "bag_precision": common / len(actual) if actual else float(not expected),
+        "bag_f1": f1,
+        "order_gap": max(0.0, normalized_cer - (1 - f1)),
+    }
 
 
 def parse_log(text: str) -> dict[str, dict[str, str]]:
@@ -193,11 +210,19 @@ def exact_matches(category: str, expected: str, actual: str, sample: dict) -> tu
 
 
 def print_sample_summary(entries: list[dict | None]) -> str:
-    rates = [entry["cer"] for entry in entries if entry is not None]
+    scored = [entry for entry in entries if entry is not None]
+    rates = [entry["cer"] for entry in scored]
     count = len(entries)
     average = format_percent(mean(rates) if rates else None)
     midpoint = format_percent(median(rates) if rates else None)
-    return f"{count} | {count - len(rates)} | {average} | {midpoint}"
+    return f"{count} | {count - len(rates)} | {average} | {midpoint} | {mean_bag_columns(scored)}"
+
+
+def mean_bag_columns(entries: list[dict]) -> str:
+    return " | ".join(
+        format_percent(mean(entry[key] for entry in entries) if entries else None)
+        for key in BAG_METRICS
+    )
 
 
 def main() -> int:
@@ -218,9 +243,10 @@ def main() -> int:
     order_scores: dict[str, list[tuple[float, float]]] = defaultdict(list)
     exact_scores: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
     sample_by_id = {str(sample["id"]): sample for sample in samples}
+    image_scores: list[tuple[str, str, str, dict]] = []
 
     def add_text_score(
-        era: str, category: str, expected: str, actual: str, sample: dict,
+        sample_id: str, era: str, category: str, expected: str, actual: str, sample: dict,
     ) -> None:
         normalized_expected, normalized_actual = normalized(expected), normalized(actual)
         norm_errors = edit_distance(normalized_expected, normalized_actual)
@@ -232,6 +258,8 @@ def main() -> int:
             "norm_chars": norm_chars,
             "cer": norm_errors / norm_chars if norm_chars else float(bool(normalized_actual)),
         }
+        score.update(bag_metrics(expected, actual, score["cer"]))
+        image_scores.append((sample_id, era, category, score))
         by_group[era, category].append(score)
         by_era[era].append(score)
         if category == "multicolumn" or sample.get("writing_direction") == "vertical-rtl":
@@ -252,15 +280,15 @@ def main() -> int:
         record = results[sample_id]
         exclusions = sample.get("excluded_lines", [])
         actual = exclude_lines(record["actual"], exclusions)
-        add_text_score(era_of(record), category, expected, actual, sample)
+        add_text_score(sample_id, era_of(record), category, expected, actual, sample)
 
     for sample_id, record in results.items():
         if sample_id not in sample_by_id and "expected" in record:
             category = record.get("category", record.get("scenario", "report-log"))
-            add_text_score(era_of(record), category, record["expected"], record["actual"], {})
+            add_text_score(sample_id, era_of(record), category, record["expected"], record["actual"], {})
 
-    print("| カテゴリ | era | 採点数 | 未提出数 | CER raw | CER NFKC・空白除去 |")
-    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    print(f"| カテゴリ | era | 採点数 | 未提出数 | CER raw | CER NFKC・空白除去 | {BAG_HEADER} |")
+    print(f"| --- | --- | ---: | ---: | ---: | ---: | {BAG_DIVIDER} |")
     for era, category in sorted(by_group, key=lambda group: (group[1], group[0])):
         group = by_group[era, category]
         entries = [entry for entry in group if entry is not None]
@@ -269,15 +297,18 @@ def main() -> int:
         norm_chars = sum(entry["norm_chars"] for entry in entries)
         raw_rate = sum(entry["raw_errors"] for entry in entries) / raw_chars if raw_chars else None
         norm_rate = sum(entry["norm_errors"] for entry in entries) / norm_chars if norm_chars else None
-        print(f"| {category} | {era} | {len(entries)} | {missing} | {format_percent(raw_rate)} | {format_percent(norm_rate)} |")
+        print(
+            f"| {category} | {era} | {len(entries)} | {missing} | {format_percent(raw_rate)} | "
+            f"{format_percent(norm_rate)} | {mean_bag_columns(entries)} |"
+        )
 
-    print("\n| era | サンプル数 | 未提出数 | 平均 CER | 中央値 CER |")
-    print("| --- | ---: | ---: | ---: | ---: |")
+    print(f"\n| era | サンプル数 | 未提出数 | 平均 CER | 中央値 CER | {BAG_HEADER} |")
+    print(f"| --- | ---: | ---: | ---: | ---: | {BAG_DIVIDER} |")
     for era, group in sorted(by_era.items()):
         print(f"| {era} | {print_sample_summary(group)} |")
 
-    print("\n| era | カテゴリ | サンプル数 | 未提出数 | 平均 CER | 中央値 CER |")
-    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    print(f"\n| era | カテゴリ | サンプル数 | 未提出数 | 平均 CER | 中央値 CER | {BAG_HEADER} |")
+    print(f"| --- | --- | ---: | ---: | ---: | ---: | {BAG_DIVIDER} |")
     for (era, category), group in sorted(by_group.items()):
         print(f"| {era} | {category} | {print_sample_summary(group)} |")
 
@@ -291,6 +322,13 @@ def main() -> int:
         total = sum(item[1] for item in scores)
         if total:
             print(f"[{era}] {labels[category]}完全一致率: {matches}/{total} = {matches / total:.1%}")
+    print("\nbag 指標は空白を除去した文字で算出。集計表の新指標は採点済み画像の単純平均。")
+    print("order_gap は正規化 CER と bag_f1 から算出する読み順の参考値。")
+    print(f"\n| 画像 ID | era | カテゴリ | CER NFKC・空白除去 | {BAG_HEADER} |")
+    print(f"| --- | --- | --- | ---: | {BAG_DIVIDER} |")
+    for sample_id, era, category, score in image_scores:
+        values = " | ".join(format_percent(score[key]) for key in BAG_METRICS)
+        print(f"| {sample_id} | {era} | {category} | {format_percent(score['cer'])} | {values} |")
     unknown = sorted(sample_id for sample_id in set(results) - sample_by_id.keys() if "expected" not in results[sample_id])
     if unknown:
         print("manifest にない ID（採点対象外）: " + ", ".join(unknown))
