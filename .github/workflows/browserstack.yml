@@ -36,7 +36,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
       - run: flutter build ios --config-only --release --no-codesign
       - name: Configure a standalone XCUITest runner
         working-directory: app/ios

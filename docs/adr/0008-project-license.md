@@ -16,3 +16,7 @@
 ## 影響・残課題
 - GitHub ではライセンスが Apache-2.0 と表示される見込み（未確認）。
 - R1 前: PDFium の Android/iOS 各アーカイブの licenses/ と `third_party/pdfium-licenses/`（Windows 版から取得）の一致確認、広告・課金 SDK 追加時のライセンス確認、ストア掲載情報へのライセンス記載。
+
+## 運用補足（ADR-0011）
+
+同梱一覧は CI とリリースビルドで生成し、`analyze-test` の `--check` は生成済みファイルと依存からの再計算結果を照合する。
