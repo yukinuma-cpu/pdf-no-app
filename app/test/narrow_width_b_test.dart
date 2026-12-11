@@ -387,7 +387,11 @@ void main() {
       final canvas = tester.getRect(
         find.byKey(const ValueKey('annotation-canvas')),
       );
-      await tester.tapAt(canvas.center);
+      // キャンバス中央のタップでは CI で付箋ダイアログが開かなかった（run 48774745985）。
+      // annotations_page_test の _addNote と同じ相対位置をタップする。
+      await tester.tapAt(
+        canvas.topLeft + Offset(canvas.width * .25, canvas.height * .30),
+      );
       await _pumpFrames(tester);
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.enterText(find.byType(TextField), '確認事項');
