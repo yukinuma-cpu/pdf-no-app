@@ -481,7 +481,12 @@ fn verify_page_count(path: &Path, count: usize) -> Result<(), String> {
 
 /// Strictly reparse a PDF and validate its page tree and internal references.
 pub fn validate(path: &Path) -> Result<usize, EditError> {
-    validation::validate(&load(&fs::read(path)?)?)
+    validate_bytes(&fs::read(path)?)
+}
+
+/// Apply the same strict checks to a PDF before it is published.
+pub fn validate_bytes(bytes: &[u8]) -> Result<usize, EditError> {
+    validation::validate(&load(bytes)?)
 }
 
 /// Detect signature dictionaries without opening the PDF for editing.

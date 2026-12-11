@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
+import '../conversion/image_pdf_page.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
 import '../history/history_page.dart';
@@ -237,6 +238,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     () => widget.services.fileAccess.pickPdfs(multiple: multiple),
     restore: restore,
   );
+
+  Future<void> _createImagePdf(ImagePickerApi picker) => _open(() async {
+    final result = await pickAndCreateImagePdf(context, picker);
+    return [?result];
+  }, restore: false);
 
   Future<void> _merge() => _open(() async {
     try {
@@ -512,6 +518,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: const Icon(Icons.merge_type),
             onPressed: _opening || _restoring ? null : _merge,
           ),
+          if (widget.services.fileAccess case final ImagePickerApi picker)
+            IconButton(
+              tooltip: '画像から PDF を作成',
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              onPressed: _opening || _restoring
+                  ? null
+                  : () => _createImagePdf(picker),
+            ),
           IconButton(
             tooltip: '履歴',
             onPressed: _restoring ? null : _showHistory,
