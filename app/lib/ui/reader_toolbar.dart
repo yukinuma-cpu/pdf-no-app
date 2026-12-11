@@ -8,10 +8,12 @@ import '../bookmarks/bookmark_repository.dart';
 import '../bookmarks/bookmarks_page.dart';
 import '../home/settings_store.dart';
 import '../print/pdf_printer.dart';
+import '../share/pdf_sharer.dart';
 import 'page_layout.dart';
 
 enum _ReaderMenuAction {
   print,
+  share,
   addBookmark,
   bookmarks,
   annotations,
@@ -62,6 +64,8 @@ class ReaderToolbar extends StatefulWidget {
     this.onBindingDirectionChanged,
     this.printDocument,
     this.printService = const PdfPrintService(),
+    this.shareDocument,
+    this.shareService = const PdfShareService(),
   });
 
   final ReaderActions reader;
@@ -74,14 +78,18 @@ class ReaderToolbar extends StatefulWidget {
   final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
+  final ShareDocumentSource? shareDocument;
+  final PdfShareService shareService;
 
   @override
   State<ReaderToolbar> createState() => _ReaderToolbarState();
 }
 
 class _ReaderToolbarState extends State<ReaderToolbar> {
+  final _menuButtonKey = GlobalKey();
   bool _searchOpen = false;
   bool _printing = false;
+  bool _sharing = false;
 
   ReaderActions get _reader => widget.reader;
 
@@ -141,7 +149,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
 
   Future<void> _print() async {
     final source = widget.printDocument;
-    if (source == null || _printing) {
+    if (source == null || _printing || _sharing) {
       return;
     }
     setState(() {
@@ -166,6 +174,82 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       if (mounted) {
         setState(() {
           _printing = false;
+        });
+      }
+    }
+  }
+
+  Rect? _shareOriginBounds() {
+    final renderObject = _menuButtonKey.currentContext?.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final origin = renderObject.localToGlobal(Offset.zero);
+      final rect = origin & renderObject.size;
+      if (!rect.isEmpty) {
+        return rect;
+      }
+    }
+    return null;
+  }
+
+  Future<bool> _confirmSharePasswordProtected() async {
+    if (!mounted) {
+      return false;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('パスワード付きPDFを共有しますか？'),
+        content: const Text(
+          'このPDFはパスワードで保護されています。'
+          '元のファイルのまま（暗号化された状態）で共有されるため、受け手も開く際にパスワードが必要です。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('共有する'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _share() async {
+    final source = widget.shareDocument;
+    if (source == null || _sharing || _printing) {
+      return;
+    }
+    final bounds = _shareOriginBounds();
+    setState(() {
+      _sharing = true;
+    });
+    try {
+      await widget.shareService.shareDocument(
+        source,
+        confirmPasswordProtected: _confirmSharePasswordProtected,
+        bounds: bounds,
+      );
+    } on PdfShareException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
+    } catch (error) {
+      debugPrint('PDFの共有: $error');
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('PDFを共有できませんでした。')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sharing = false;
         });
       }
     }
@@ -355,6 +439,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                         ),
                       ],
                       if (widget.printDocument != null ||
+                          widget.shareDocument != null ||
                           bookmarksInMenu ||
                           widget.onAnnotations != null ||
                           widget.onForms != null ||
@@ -362,12 +447,15 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                           (widget.onBindingDirectionChanged != null &&
                               widget.pageLayout != PageLayoutMode.single))
                         PopupMenuButton<_ReaderMenuAction>(
-                          enabled: !_printing,
+                          key: _menuButtonKey,
+                          enabled: !_printing && !_sharing,
                           tooltip: 'リーダーメニュー',
                           onSelected: (action) {
                             switch (action) {
                               case _ReaderMenuAction.print:
                                 unawaited(_print());
+                              case _ReaderMenuAction.share:
+                                unawaited(_share());
                               case _ReaderMenuAction.addBookmark:
                                 unawaited(_addBookmark());
                               case _ReaderMenuAction.bookmarks:
@@ -425,6 +513,18 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                               const PopupMenuItem(
                                 value: _ReaderMenuAction.print,
                                 child: Text('印刷'),
+                              ),
+                            if (widget.shareDocument != null)
+                              const PopupMenuItem(
+                                value: _ReaderMenuAction.share,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.ios_share, size: 20),
+                                    SizedBox(width: 8),
+                                    Text('共有'),
+                                  ],
+                                ),
                               ),
                             if (bookmarksInMenu) ...const [
                               PopupMenuItem(
