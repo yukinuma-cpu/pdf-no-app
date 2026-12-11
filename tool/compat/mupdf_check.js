@@ -9,28 +9,149 @@ function streamText(object) {
     return text;
 }
 
-var document = new PDFDocument(scriptArgs[0]);
-var annotations = document.findPage(Number(scriptArgs[1]) - 1).Annots;
-var result = [];
-for (var i = 0; i < annotations.length; ++i) {
-    var annotation = annotations[i];
-    var item = {
-        subtype: annotation.Subtype.asName(),
-        contents: annotation.Contents.asString()
-    };
-    if (item.subtype === "FreeText") {
-        var appearance = annotation.AP.N;
-        item.appearance = streamText(appearance);
-        // Resolve the font selected by the appearance, rather than the page font.
-        var fontName = /\/([^\s]+)\s+[\d.]+\s+Tf\b/.exec(item.appearance);
-        if (fontName) {
-            var font = appearance.Resources.Font[fontName[1]];
-            var embedded = font.DescendantFonts[0].FontDescriptor.FontFile3;
-            if (embedded && embedded.isStream()) {
+function inherited(dict, key) {
+    var cur = dict;
+    for (var depth = 0; depth < 64 && cur && cur.isDictionary(); ++depth) {
+        var val = cur[key];
+        if (val && !val.isNull()) {
+            return val;
+        }
+        cur = cur.Parent;
+    }
+    return null;
+}
+
+function fieldName(dict) {
+    var parts = [];
+    var cur = dict;
+    for (var depth = 0; depth < 64 && cur && cur.isDictionary(); ++depth) {
+        if (cur.T && cur.T.isString()) {
+            parts.unshift(cur.T.asString());
+        }
+        cur = cur.Parent;
+    }
+    return parts.join(".");
+}
+
+function decodeValue(val) {
+    if (!val || val.isNull()) {
+        return null;
+    }
+    if (val.isString()) {
+        return val.asString();
+    }
+    if (val.isName()) {
+        return val.asName();
+    }
+    if (val.isArray()) {
+        var out = [];
+        for (var i = 0; i < val.length; ++i) {
+            out.push(decodeValue(val[i]));
+        }
+        return out;
+    }
+    return null;
+}
+
+function extractEmbeddedCmap(appearance, item) {
+    if (!appearance || !appearance.isStream()) {
+        return;
+    }
+    item.appearance = streamText(appearance);
+    // Resolve the font selected by the appearance, rather than the page font.
+    var fontName = /\/([^\s]+)\s+[\d.]+\s+Tf\b/.exec(item.appearance);
+    if (fontName && appearance.Resources && appearance.Resources.isDictionary() &&
+        appearance.Resources.Font && appearance.Resources.Font.isDictionary()) {
+        var font = appearance.Resources.Font[fontName[1]];
+        if (font && font.isDictionary() && font.DescendantFonts && font.DescendantFonts.isArray() &&
+            font.DescendantFonts.length > 0) {
+            var desc = font.DescendantFonts[0];
+            var embedded = desc && desc.FontDescriptor ? desc.FontDescriptor.FontFile3 : null;
+            if (embedded && embedded.isStream() && font.ToUnicode && font.ToUnicode.isStream()) {
                 item.cmap = streamText(font.ToUnicode);
             }
         }
     }
-    result.push(item);
 }
-print("COMPAT_JSON " + JSON.stringify(result));
+
+if (scriptArgs[0] === "--forms") {
+    var doc = new PDFDocument(scriptArgs[1]);
+    var trailer = doc.getTrailer();
+    var root = trailer ? trailer.Root : null;
+    var acro = root && root.isDictionary() ? root.AcroForm : null;
+    var needAppearances = Boolean(
+        acro && acro.isDictionary() && acro.NeedAppearances &&
+        acro.NeedAppearances.isBoolean() && acro.NeedAppearances.asBoolean()
+    );
+    var widgets = [];
+    var pageCount = doc.countPages();
+    for (var p = 0; p < pageCount; ++p) {
+        var pageDict = doc.findPage(p);
+        var pageAnnots = pageDict ? pageDict.Annots : null;
+        if (!pageAnnots || !pageAnnots.isArray()) {
+            continue;
+        }
+        for (var j = 0; j < pageAnnots.length; ++j) {
+            var annot = pageAnnots[j];
+            if (!annot || !annot.isDictionary() || !annot.Subtype || !annot.Subtype.isName() ||
+                annot.Subtype.asName() !== "Widget") {
+                continue;
+            }
+            var rectObj = annot.Rect;
+            var rect = null;
+            if (rectObj && rectObj.isArray() && rectObj.length === 4) {
+                rect = [
+                    rectObj[0].asNumber(),
+                    rectObj[1].asNumber(),
+                    rectObj[2].asNumber(),
+                    rectObj[3].asNumber()
+                ];
+            }
+            var ftObj = inherited(annot, "FT");
+            var asState = annot.AS && annot.AS.isName() ? annot.AS.asName() : null;
+            var widgetItem = {
+                page: p + 1,
+                name: fieldName(annot),
+                field_type: ftObj && ftObj.isName() ? ftObj.asName() : null,
+                value: decodeValue(inherited(annot, "V")),
+                as_state: asState,
+                rect: rect,
+                has_ap: false
+            };
+            var ap = annot.AP;
+            if (ap && ap.isDictionary() && ap.N) {
+                if (ap.N.isStream()) {
+                    widgetItem.has_ap = true;
+                    extractEmbeddedCmap(ap.N, widgetItem);
+                } else if (ap.N.isDictionary() && asState) {
+                    // 状態名が "1" のような数字だと N[asState] は配列添字として扱われるため get() を使う。
+                    var stateStream = ap.N.get(asState);
+                    if (stateStream && stateStream.isStream()) {
+                        widgetItem.has_ap = true;
+                    }
+                }
+            }
+            widgets.push(widgetItem);
+        }
+    }
+    print("COMPAT_JSON " + JSON.stringify({
+        need_appearances: needAppearances,
+        widgets: widgets
+    }));
+} else {
+    var document = new PDFDocument(scriptArgs[0]);
+    var annotations = document.findPage(Number(scriptArgs[1]) - 1).Annots;
+    var result = [];
+    for (var i = 0; i < annotations.length; ++i) {
+        var annotation = annotations[i];
+        var item = {
+            subtype: annotation.Subtype.asName(),
+            contents: annotation.Contents.asString()
+        };
+        if (item.subtype === "FreeText") {
+            extractEmbeddedCmap(annotation.AP.N, item);
+        }
+        result.push(item);
+    }
+    print("COMPAT_JSON " + JSON.stringify(result));
+}
