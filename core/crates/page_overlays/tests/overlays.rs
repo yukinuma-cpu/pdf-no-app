@@ -114,7 +114,7 @@ fn extract_tj_strings(
         if op.operator == "Tj" {
             if let Some(Object::String(bytes, _)) = op.operands.first() {
                 let mut decoded = String::new();
-                for pair in bytes.chunks_exact(2) {
+                for pair in bytes.as_chunks::<2>().0 {
                     let cid = u16::from_be_bytes([pair[0], pair[1]]);
                     if let Some(ch) = cmap.get(&cid) {
                         decoded.push_str(ch);
