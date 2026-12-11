@@ -210,6 +210,9 @@ class WorkspaceDocuments {
         }
       } finally {
         await services.opener.release(view.documentKey);
+        if (last && Uri.tryParse(view.documentKey)?.scheme == 'file') {
+          await services.fileAccess.forget(view.documentKey);
+        }
       }
     };
   }

@@ -8,6 +8,16 @@ import UniformTypeIdentifiers
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var fileAccess: FileAccessChannel?
+  private var pendingIncomingURLBatches: [[URL]] = []
+
+  func receiveIncomingURLs(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
+    if let fileAccess = fileAccess {
+      fileAccess.receiveIncomingURLs(urls)
+    } else {
+      pendingIncomingURLBatches.append(urls)
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -20,7 +30,11 @@ import UniformTypeIdentifiers
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppFileAccess")
     if let registrar = registrar {
-      fileAccess = FileAccessChannel(messenger: registrar.messenger())
+      let channel = FileAccessChannel(messenger: registrar.messenger())
+      fileAccess = channel
+      let incoming = pendingIncomingURLBatches
+      pendingIncomingURLBatches.removeAll()
+      incoming.forEach(channel.receiveIncomingURLs)
     }
   }
 }
@@ -59,7 +73,12 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private static let io = DispatchQueue(label: "pdfnoapp.file_access")
+  private static let maxIncomingDocuments = 20
+  private static let sharedCacheMaxAge: TimeInterval = 7 * 24 * 60 * 60
   private let channel: FlutterMethodChannel
+  private let incomingChannel: FlutterMethodChannel
+  private var pendingIncoming: [[String: Any]] = []
+  private var incomingListening = false
   private let defaults = UserDefaults.standard
   private let files = FileManager.default
   private let prefix = "ios-bookmark:"
@@ -70,7 +89,18 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/file_access", binaryMessenger: messenger)
+    incomingChannel = FlutterMethodChannel(name: "pdfnoapp/incoming", binaryMessenger: messenger)
     super.init()
+    incomingChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self, call.method == "takePending" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.incomingListening = true
+      let pending = self.pendingIncoming
+      self.pendingIncoming.removeAll()
+      result(pending)
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {
         result(FlutterError(code: "io_error", message: "File access unavailable", details: nil))
@@ -78,10 +108,204 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
       self.handle(call, result: result)
     }
+    Self.io.async { self.cleanupSharedCache() }
   }
 
   deinit {
     handles.values.forEach { $0.close() }
+  }
+
+  func receiveIncomingURLs(_ urls: [URL]) {
+    Self.io.async {
+      var items = urls.prefix(Self.maxIncomingDocuments).map { url -> [String: Any] in
+        do {
+          return try self.incomingDocument(url)
+        } catch let error as AccessError {
+          return ["errorCode": error.code]
+        } catch {
+          return ["errorCode": "shared_copy_failed"]
+        }
+      }
+      if urls.count > Self.maxIncomingDocuments {
+        items.append(["errorCode": "limit_exceeded"])
+      }
+      DispatchQueue.main.async { self.publishIncoming(items) }
+    }
+  }
+
+  private func publishIncoming(_ items: [[String: Any]]) {
+    if incomingListening {
+      incomingChannel.invokeMethod("incoming", arguments: items)
+    } else {
+      pendingIncoming.append(contentsOf: items)
+    }
+  }
+
+  private func cleanupSharedCache() {
+    guard let directory = try? sharedCacheDirectory(),
+      let files = try? self.files.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey]
+      )
+    else { return }
+    let cutoff = Date().addingTimeInterval(-Self.sharedCacheMaxAge)
+    for file in files {
+      guard let values = try? file.resourceValues(
+        forKeys: [.contentModificationDateKey, .isRegularFileKey]
+      ), values.isRegularFile == true,
+        let modified = values.contentModificationDate, modified < cutoff
+      else { continue }
+      try? self.files.removeItem(at: file)
+    }
+  }
+
+  private func sharedCacheDirectory() throws -> URL {
+    let directory = try files.url(
+      for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+    ).appendingPathComponent("shared-in", isDirectory: true)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    return directory
+  }
+
+  private func incomingDocument(_ url: URL) throws -> [String: Any] {
+    guard url.isFileURL else { throw Self.permissionLost() }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    if scoped && !url.pathComponents.contains("Inbox") {
+      let needsDownload = try prepareIncomingFile(url)
+      try requirePdf(url)
+      if needsDownload {
+        let copy = try copyIncoming(url)
+        return [
+          "documentKey": copy.absoluteString,
+          "displayName": url.lastPathComponent,
+          "mimeType": "application/pdf",
+          "readOnly": true,
+        ]
+      }
+      do {
+        let id = UUID().uuidString
+        defaults.set(try bookmark(url), forKey: "bm:" + id)
+        let writable = (try? url.resourceValues(forKeys: [.isWritableKey]).isWritable) == true
+        var item: [String: Any] = [
+          "documentKey": prefix + id,
+          "displayName": url.lastPathComponent,
+          "mimeType": "application/pdf",
+          "readOnly": !writable,
+        ]
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+          item["size"] = size
+        }
+        return item
+      } catch {
+        let copy = try copyIncoming(url)
+        return [
+          "documentKey": copy.absoluteString,
+          "displayName": url.lastPathComponent,
+          "mimeType": "application/pdf",
+          "readOnly": true,
+        ]
+      }
+    }
+    guard let local = try? Self.appFile(url) else { throw Self.permissionLost() }
+    _ = try prepareIncomingFile(local)
+    try requirePdf(local)
+    let copy = try copyIncoming(local)
+    return [
+      "documentKey": copy.absoluteString,
+      "displayName": url.lastPathComponent,
+      "mimeType": "application/pdf",
+      "readOnly": true,
+    ]
+  }
+
+  private func requirePdf(_ url: URL) throws {
+    var coordinationError: NSError?
+    var readError: Error?
+    NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+      do {
+        guard try readable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+          throw AccessError("not_found", "Shared file is unavailable")
+        }
+        let handle = try FileHandle(forReadingFrom: readable)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 1024) ?? Data()
+        guard data.range(of: Data("%PDF-".utf8)) != nil else {
+          throw AccessError("not_pdf", "Shared file is not a PDF")
+        }
+      } catch {
+        readError = error
+      }
+    }
+    if let error = readError ?? coordinationError { throw error }
+  }
+
+  private func prepareIncomingFile(_ url: URL) throws -> Bool {
+    guard let values = try? url.resourceValues(
+      forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+    ) else { return false }
+    let needsDownload = values.isUbiquitousItem == true &&
+      values.ubiquitousItemDownloadingStatus != URLUbiquitousItemDownloadingStatus.current
+    if needsDownload { try files.startDownloadingUbiquitousItem(at: url) }
+    return needsDownload
+  }
+
+  private func copyIncoming(_ source: URL) throws -> URL {
+    let directory = try sharedCacheDirectory()
+    let destination = directory.appendingPathComponent(UUID().uuidString + ".pdf")
+    var coordinationError: NSError?
+    var copyResult: Result<Void, Error>?
+    NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+      copyResult = Result {
+        let attributes = try? self.files.attributesOfItem(atPath: readable.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value
+        try self.ensureCacheSpace(directory, needed: size)
+        guard self.files.createFile(atPath: destination.path, contents: nil) else {
+          throw AccessError("shared_copy_failed", "共有されたPDFをコピーできませんでした。")
+        }
+        do {
+          let input = try FileHandle(forReadingFrom: readable)
+          let output = try FileHandle(forWritingTo: destination)
+          defer {
+            try? input.close()
+            try? output.close()
+          }
+          while let data = try input.read(upToCount: 64 * 1024), !data.isEmpty {
+            try self.ensureCacheSpace(directory, needed: Int64(data.count))
+            try output.write(contentsOf: data)
+          }
+        } catch {
+          try? self.files.removeItem(at: destination)
+          throw error
+        }
+      }
+    }
+    if let coordinationError = coordinationError { throw coordinationError }
+    guard let copyResult = copyResult else {
+      throw AccessError("shared_copy_failed", "共有されたPDFをコピーできませんでした。")
+    }
+    do {
+      try copyResult.get()
+      try files.setAttributes([.posixPermissions: 0o400], ofItemAtPath: destination.path)
+      return destination
+    } catch {
+      try? files.removeItem(at: destination)
+      throw error
+    }
+  }
+
+  private func ensureCacheSpace(_ directory: URL, needed: Int64?) throws {
+    let volumeAvailable = try? directory.resourceValues(
+      forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+    ).volumeAvailableCapacityForImportantUsage
+    let fileSystem = try files.attributesOfFileSystem(forPath: directory.path)
+    let available = volumeAvailable ?? (fileSystem[.systemFreeSize] as? NSNumber)?.int64Value
+    if let available = available {
+      let fileTooLarge = needed.map { $0 > available } ?? false
+      if available <= 0 || fileTooLarge {
+        throw AccessError("insufficient_storage", "共有PDFを保存する空き容量がありません。")
+      }
+    }
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -137,6 +361,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           access.close()
           return true
         case "canWrite":
+          if self.isReadOnlySharedCache(key) { return false }
           guard let access = try? self.acquire(key) else { return false }
           defer { access.close() }
           return (try? access.url.resourceValues(forKeys: [.isWritableKey]).isWritable) == true
@@ -145,7 +370,15 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           try self.writeBack(key, sourcePath: path, expectedOriginal: arguments["expectedOriginal"] as? String)
         case "forget":
           try self.requireResolved(key)
-          if !key.hasPrefix("file:") {
+          if key.hasPrefix("file:"), let url = URL(string: key) {
+            let directory = try self.sharedCacheDirectory()
+            if url.standardizedFileURL.path.hasPrefix(directory.path + "/"),
+              self.files.fileExists(atPath: url.path)
+            {
+              let file = try Self.appFile(url)
+              try self.files.removeItem(at: file)
+            }
+          } else {
             self.defaults.removeObject(forKey: try self.storageKey(key))
           }
         case "recoverWriteBack":
@@ -405,6 +638,14 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return canonical
   }
 
+  private func isReadOnlySharedCache(_ key: String) -> Bool {
+    guard key.hasPrefix("file:"), let url = URL(string: key),
+      let cache = try? files.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        .appendingPathComponent("shared-in", isDirectory: true)
+    else { return false }
+    return url.standardizedFileURL.path.hasPrefix(cache.standardizedFileURL.path + "/")
+  }
+
   private func acquire(_ key: String) throws -> Access {
     if key.hasPrefix("file:"), let url = URL(string: key) {
       return Access(url: try Self.appFile(url), scoped: false)
@@ -530,6 +771,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
+    if isReadOnlySharedCache(key) {
+      throw AccessError("read_only", "Shared PDF copies cannot be overwritten")
+    }
     try requireResolved(key)
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
     let source = try Self.appFile(URL(fileURLWithPath: sourcePath))
@@ -539,6 +783,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     let candidate = try Self.fingerprint(source)
     let access = try acquire(key)
     defer { access.close() }
+    guard (try? access.url.resourceValues(forKeys: [.isWritableKey]).isWritable) == true else {
+      throw AccessError("read_only", "Shared PDF does not allow write access")
+    }
     if !access.scoped {
       try save(access.url, key: key, source: source, expected: expected, candidate: candidate,
                coordinated: false)
