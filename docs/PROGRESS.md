@@ -2,7 +2,7 @@
 
 > 新しいセッションはここから読む。完了済み作業を繰り返さない。共有メモリ（重要事項のみ）は Notion「PDFアプリ開発構想」、正本はこのリポジトリ。
 
-最終更新: 2026-12-10
+最終更新: 2026-12-11
 
 ## 現在のフェーズ
 **M1（閲覧コア＋差別化UI）完了（2026-12-10、CI 4構成の受入テスト全緑。実機は未検証）→ M2 仕上げ・M3 着手**（[ROADMAP](ROADMAP.md)）。検証はクラウド CI のエミュレータ/シミュレータ中心（[ADR-0007](adr/0007-test-environment.md)）。
@@ -56,8 +56,22 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 - [x] **C10 注釈座標**: 継承されたページ境界と回転を取得し、付箋・手書き・FreeText・ハイライトの入力とプレビューを変換
 
+- [x] **2026-12-11 統合分**（いずれも CI 全緑。実機は未確認）:
+  - #29 C11 右綴じ見開き／#36 C12 綴じ方向の自動判定／#32 C13 注釈画面の拡大・パン／#40 C15 付箋の NoRotate
+  - #30 CI の重複実行削減・統合テスト並列化（ADR-0010）／#31 R1a PDFium ライセンス照合／#34 X1 注釈の外部ビューア互換検査／#35 T1 Firebase Test Lab 実機の結合テスト
+  - #33 A7 注釈の Undo 履歴／#42 C14 注釈画面の元に戻す・やり直しボタン
+  - #37 F1 フォーム（AcroForm）コア／#39 F2 フォーム入力画面（MaxLen は Unicode スカラー数）
+  - #38 P1 パスワード付き PDF の閲覧
+  - #41 E1 ページの複製・分割・トリミング・サイズ変更
+  - #43 X2 フォームの外部ビューア互換検査（pdf.js・Poppler・MuPDF・qpdf を CI で自動確認）
+  - #44 並行開発ルール・CI 計測スクリプト
+  - #45 S1 OS の共有シートで共有（RD-20）
+  - #46 W1 ページ番号・テキスト透かし（新 crate `page_overlays`、RD-21）
+
 ## 未検証（完了扱いにしない）
-- C10 の FRB 生成後の Flutter テストと、原点ずれ・回転ページでの注釈配置（RD-17）
+- 原点ずれ・回転ページでの注釈配置（RD-17）
+- 共有（RD-20）、ページ番号・透かしの外部ビューア表示（RD-21）
+- CI 改善前後の比較（`tool/ci_metrics.py`、2026-12-18 頃に ADR-0010 へ）
 - BrowserStack App Automate（C3）: iPhone/iPad を指定してホーム画面を確認する手動 XCUITest ワークフローを追加。macOS ビルド・BrowserStack へのアップロード・実機結果は未検証（オーナーによる Secrets 登録待ち）
 - FreeText 注釈の外部ビューアでの表示・検索・コピー（RD-18）
 - 印刷の実機動作、しおり・ライブラリの実機（RD-16）
@@ -68,11 +82,10 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. C10 の FRB コード生成と Flutter テストを CI で確認
-2. RD-17/RD-18 を実機で確認（注釈の外部ビューア表示）
-3. 右綴じ見開き（縦書き文書向け）
-4. 結合テストを Firebase Test Lab の実機（Android/iOS）で流す
-5. （R1 前）PDFium の Android/iOS アーカイブの licenses/ と third_party/pdfium-licenses/ の照合、主要画面のスクリーンショット取得
+1. I1 画像↔PDF 変換（M4。Codex 上限解除 2026-12-12 13:35 後に Codex へ）
+2. 手書き署名（M4）、圧縮・画質調整（M4）
+3. RD-16〜RD-21 を実機で確認
+4. （R1 前）主要画面のスクリーンショット取得
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
@@ -86,4 +99,4 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - BrowserStack: Firebase で検証できない項目。App Automate は無料 100 分、App Live は 1 端末 2 分
 
 ## 最新コミット
-- develop: PR #25 統合後（2026-12-10）。main: `0ddb975`（M1）
+- develop: PR #46 統合後（2026-12-11）。main: `0ddb975`（M1）
