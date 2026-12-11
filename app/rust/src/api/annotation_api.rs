@@ -197,7 +197,7 @@ pub struct AnnotationDto {
     pub quad_points: Vec<QuadDto>,
     /// Ink.
     pub strokes: Vec<Vec<PointDto>>,
-    /// Ink / FreeText.
+    /// Underline / StrikeOut / Ink / FreeText.
     pub border_width: f32,
     /// FreeText.
     pub text: Option<String>,
@@ -312,12 +312,20 @@ impl From<Annotation> for AnnotationDto {
                 quad_points: quads(quad_points),
                 ..Self::base(&value, AnnotationSubtype::Highlight)
             },
-            AnnotationKind::Underline { quad_points } => Self {
+            AnnotationKind::Underline {
+                quad_points,
+                border_width,
+            } => Self {
                 quad_points: quads(quad_points),
+                border_width: *border_width,
                 ..Self::base(&value, AnnotationSubtype::Underline)
             },
-            AnnotationKind::StrikeOut { quad_points } => Self {
+            AnnotationKind::StrikeOut {
+                quad_points,
+                border_width,
+            } => Self {
                 quad_points: quads(quad_points),
+                border_width: *border_width,
                 ..Self::base(&value, AnnotationSubtype::StrikeOut)
             },
             AnnotationKind::Ink {
@@ -367,9 +375,11 @@ impl TryFrom<AnnotationDto> for Annotation {
             },
             AnnotationSubtype::Underline => AnnotationKind::Underline {
                 quad_points: convert_quads(value.quad_points)?,
+                border_width: value.border_width,
             },
             AnnotationSubtype::StrikeOut => AnnotationKind::StrikeOut {
                 quad_points: convert_quads(value.quad_points)?,
+                border_width: value.border_width,
             },
             AnnotationSubtype::Ink => AnnotationKind::Ink {
                 strokes: value
@@ -443,7 +453,7 @@ fn annotation_error(error: AnnotationError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::{dictionary, Document, Object, Stream};
+    use lopdf::{Document, Object, Stream, dictionary};
     use tempfile::tempdir;
 
     fn create_one_page_pdf(path: &Path) -> Result<(), Box<dyn std::error::Error>> {

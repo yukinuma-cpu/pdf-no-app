@@ -115,12 +115,16 @@ class _AnnotationsPageState<T extends Object>
   PenPreset get _inkPreset => _presets.ink.active(PresetTool.ink);
   PenPreset get _highlightPreset =>
       _presets.highlight.active(PresetTool.highlight);
+  PenPreset get _underlinePreset =>
+      _presets.underline.active(PresetTool.underline);
+  PenPreset get _strikeOutPreset =>
+      _presets.strikeOut.active(PresetTool.strikeOut);
 
   PresetTool? get _presetTool => switch (_tool) {
     _Tool.ink => PresetTool.ink,
-    _Tool.highlight ||
-    _Tool.underline ||
-    _Tool.strikeOut => PresetTool.highlight,
+    _Tool.highlight => PresetTool.highlight,
+    _Tool.underline => PresetTool.underline,
+    _Tool.strikeOut => PresetTool.strikeOut,
     _ => null,
   };
   // 編集・undo・redo のいずれかが 1 回でも発生したら未保存とみなし、保存成功時にクリアする
@@ -723,7 +727,12 @@ class _AnnotationsPageState<T extends Object>
         _addFreeText(rect);
       }
     } else if (_markupSubtype case final subtype?) {
-      final preset = _highlightPreset;
+      final preset = switch (subtype) {
+        AnnotationSubtype.highlight => _highlightPreset,
+        AnnotationSubtype.underline => _underlinePreset,
+        AnnotationSubtype.strikeOut => _strikeOutPreset,
+        _ => _highlightPreset,
+      };
       final selection = _selection(start, end);
       if (selection != null) {
         _run(
@@ -738,7 +747,7 @@ class _AnnotationsPageState<T extends Object>
               subtype: subtype,
               quadPoints: selection.quads,
               strokes: const [],
-              borderWidth: 0,
+              borderWidth: preset.width.toDouble(),
               fontSize: 0,
             ),
           ),
@@ -1317,6 +1326,8 @@ class _AnnotationsPageState<T extends Object>
                         signatureRect: _signatureRect,
                         inkPreset: _inkPreset,
                         highlightPreset: _highlightPreset,
+                        underlinePreset: _underlinePreset,
+                        strikeOutPreset: _strikeOutPreset,
                       ),
                       child: preview,
                     ),
@@ -1600,6 +1611,8 @@ class _AnnotationOverlay extends CustomPainter {
     required this.draft,
     required this.inkPreset,
     required this.highlightPreset,
+    required this.underlinePreset,
+    required this.strikeOutPreset,
     required this.signature,
     required this.signatureRect,
   }) : super(repaint: Listenable.merge([draft, signatureRect]));
@@ -1610,6 +1623,8 @@ class _AnnotationOverlay extends CustomPainter {
   final ValueNotifier<_AnnotationDraft> draft;
   final PenPreset inkPreset;
   final PenPreset highlightPreset;
+  final PenPreset underlinePreset;
+  final PenPreset strikeOutPreset;
   final SignaturePlacement? signature;
   final ValueNotifier<Rect?> signatureRect;
 
@@ -1661,6 +1676,7 @@ class _AnnotationOverlay extends CustomPainter {
       AnnotationSubtype subtype,
       List<QuadDto> quads,
       Color color,
+      double lineWidth,
     ) {
       if (subtype == AnnotationSubtype.highlight) {
         drawHighlight(quads, color);
@@ -1685,11 +1701,14 @@ class _AnnotationOverlay extends CustomPainter {
             ((topLeft - bottomLeft).distance +
                 (topRight - bottomRight).distance) /
             2;
-        paint.strokeWidth = math.max(0.8, height * 0.08).toDouble();
+        paint.strokeWidth = math.max(lineWidth * scale, 1.0 / zoom).toDouble();
         if (subtype == AnnotationSubtype.underline) {
+          final inset = height > 1e-3
+              ? (lineWidth * scale * 0.75 / height).clamp(0.0, 0.25)
+              : 0.0;
           canvas.drawLine(
-            Offset.lerp(bottomLeft, topLeft, 0.06)!,
-            Offset.lerp(bottomRight, topRight, 0.06)!,
+            Offset.lerp(bottomLeft, topLeft, inset)!,
+            Offset.lerp(bottomRight, topRight, inset)!,
             paint,
           );
         } else {
@@ -1760,6 +1779,7 @@ class _AnnotationOverlay extends CustomPainter {
             green: color.g,
             blue: color.b,
           ),
+          annotation.borderWidth,
         );
       }
       final ink = annotation.color;
@@ -1793,10 +1813,17 @@ class _AnnotationOverlay extends CustomPainter {
     }
     final markupSubtype = current.markupSubtype;
     if (markupSubtype != null) {
+      final preset = switch (markupSubtype) {
+        AnnotationSubtype.highlight => highlightPreset,
+        AnnotationSubtype.underline => underlinePreset,
+        AnnotationSubtype.strikeOut => strikeOutPreset,
+        _ => highlightPreset,
+      };
       drawMarkup(
         markupSubtype,
         current.markup?.quads ?? const [],
-        highlightPreset.previewColor,
+        preset.previewColor,
+        preset.width.toDouble(),
       );
     }
     final placement = signatureRect.value;

@@ -777,6 +777,27 @@ void main() {
     expect(highlight.quadPoints.single.points.first.y, 162);
   });
 
+  testWidgets('uses the default highlight preset for a saved quad', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('ハイライト'));
+    await tester.pumpAndSettle();
+    final start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .26, .29) - start);
+    await tester.pump();
+    final highlight = store.rows.values.single;
+    expect(highlight.color, const ColorDto(r: 1, g: 1, b: 0));
+    expect(highlight.opacity, .5);
+  });
+
   testWidgets('creates underline and strikeout with markup history', (
     tester,
   ) async {
@@ -791,7 +812,7 @@ void main() {
     );
     await tester.tap(_button('下線'));
     await tester.pumpAndSettle();
-    await tester.tap(_button('ピンク、太さ（追加幅） 4 pt、不透明度 50%'));
+    await tester.tap(_button('青、線幅 3 pt、不透明度 100%'));
     await tester.pumpAndSettle();
     var start = _at(tester, .125, .25);
     await tester.dragFrom(start, _at(tester, .30, .30) - start);
@@ -799,8 +820,9 @@ void main() {
 
     final underline = store.rows.values.single;
     expect(underline.subtype, AnnotationSubtype.underline);
-    expect(underline.color?.g, closeTo(105 / 255, .0001));
-    expect(underline.opacity, .5);
+    expect(underline.color, const ColorDto(r: 0, g: 0, b: 1));
+    expect(underline.opacity, 1);
+    expect(underline.borderWidth, 3);
     expect(underline.contents, 'あい');
     expect(underline.quadPoints.single.points, hasLength(4));
 
@@ -845,6 +867,9 @@ void main() {
     await tester.pump();
     final strikeOut = store.rows.values.single;
     expect(strikeOut.subtype, AnnotationSubtype.strikeOut);
+    expect(strikeOut.color, const ColorDto(r: 1, g: 0, b: 0));
+    expect(strikeOut.opacity, 1);
+    expect(strikeOut.borderWidth, 2);
     expect(strikeOut.quadPoints.single.points, hasLength(4));
 
     await tester.tap(_button('注釈一覧'));
@@ -872,14 +897,25 @@ void main() {
         (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
       ]),
     );
-    for (final tool in ['下線', '取り消し線']) {
+    for (final (tool, preset) in [
+      ('下線', '青、線幅 2 pt、不透明度 100%'),
+      ('取り消し線', '赤、線幅 2 pt、不透明度 100%'),
+    ]) {
       final button = _button(tool);
       expect(tester.widget<IconButton>(button).onPressed, isNotNull);
       await tester.ensureVisible(button);
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(tester.widget<IconButton>(button).isSelected, isTrue);
+      expect(tester.widget<IconButton>(_button(preset)).isSelected, isTrue);
     }
+    await tester.ensureVisible(_button('下線'));
+    await tester.tap(_button('下線'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<IconButton>(_button('青、線幅 2 pt、不透明度 100%')).isSelected,
+      isTrue,
+    );
     expect(tester.takeException(), isNull);
   });
 

@@ -292,12 +292,28 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
         "Highlight" => AnnotationKind::Highlight {
             quad_points: read_quad_points(document, dict),
         },
-        "Underline" => AnnotationKind::Underline {
-            quad_points: read_quad_points(document, dict),
-        },
-        "StrikeOut" => AnnotationKind::StrikeOut {
-            quad_points: read_quad_points(document, dict),
-        },
+        "Underline" => {
+            let quad_points = read_quad_points(document, dict);
+            AnnotationKind::Underline {
+                border_width: read_border_width(
+                    document,
+                    dict,
+                    default_markup_border_width(&quad_points),
+                ),
+                quad_points,
+            }
+        }
+        "StrikeOut" => {
+            let quad_points = read_quad_points(document, dict);
+            AnnotationKind::StrikeOut {
+                border_width: read_border_width(
+                    document,
+                    dict,
+                    default_markup_border_width(&quad_points),
+                ),
+                quad_points,
+            }
+        }
         "Ink" => AnnotationKind::Ink {
             strokes: read_ink_list(document, dict),
             border_width: read_border_width(document, dict, 1.0),
@@ -468,6 +484,20 @@ fn read_ink_list(document: &Document, dict: &Dictionary) -> Vec<Vec<Point>> {
         }
     }
     strokes
+}
+
+fn default_markup_border_width(quad_points: &[QuadPoints]) -> f32 {
+    let mut heights = quad_points.iter().map(|quad| {
+        let [tl, tr, bl, br] = quad.normalized_z_order().points;
+        ((tl.x - bl.x).hypot(tl.y - bl.y) + (tr.x - br.x).hypot(tr.y - br.y)) * 0.5
+    });
+    let Some(first) = heights.next() else {
+        return 1.0;
+    };
+    let (sum, count) = heights.fold((first, 1usize), |(sum, count), height| {
+        (sum + height, count + 1)
+    });
+    (sum / count as f32 * 0.08).clamp(0.8, 3.0)
 }
 
 fn read_border_width(document: &Document, dict: &Dictionary, default: f32) -> f32 {

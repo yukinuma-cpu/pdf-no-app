@@ -117,6 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         contents: Some("下線テスト".to_owned()),
         kind: AnnotationKind::Underline {
             quad_points: vec![QuadPoints::from_rect(ul_rect)],
+            border_width: 2.0,
         },
     })?;
 
@@ -133,6 +134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         contents: Some("取り消し線テスト".to_owned()),
         kind: AnnotationKind::StrikeOut {
             quad_points: vec![QuadPoints::from_rect(so_rect)],
+            border_width: 2.0,
         },
     })?;
 

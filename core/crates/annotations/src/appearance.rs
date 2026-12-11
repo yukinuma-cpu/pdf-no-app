@@ -83,13 +83,19 @@ pub(crate) fn generate_normal_appearance(
             let color = annotation.color.unwrap_or(RgbColor::YELLOW);
             build_highlight_stream(origin, quad_points, color)
         }
-        AnnotationKind::Underline { quad_points } => {
+        AnnotationKind::Underline {
+            quad_points,
+            border_width,
+        } => {
             let color = annotation.color.unwrap_or(RgbColor::RED);
-            build_underline_stream(origin, quad_points, color)
+            build_underline_stream(origin, quad_points, color, *border_width)
         }
-        AnnotationKind::StrikeOut { quad_points } => {
+        AnnotationKind::StrikeOut {
+            quad_points,
+            border_width,
+        } => {
             let color = annotation.color.unwrap_or(RgbColor::RED);
-            build_strikeout_stream(origin, quad_points, color)
+            build_strikeout_stream(origin, quad_points, color, *border_width)
         }
         AnnotationKind::Ink {
             strokes,
@@ -350,21 +356,25 @@ fn quad_oriented_metrics(quad: &QuadPoints, origin: Point) -> (Point, Point, Poi
     (bl, br, tl, tr, height)
 }
 
-fn build_underline_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) -> String {
+fn build_underline_stream(
+    origin: Point,
+    quads: &[QuadPoints],
+    color: RgbColor,
+    border_width: f32,
+) -> String {
     let mut s = String::with_capacity(quads.len() * 64 + 48);
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
         let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
-        let lw = (h * 0.08).clamp(0.8, 3.0);
         let t = if h > 1e-3 {
-            (lw * 0.75 / h).min(0.25)
+            (border_width * 0.75 / h).min(0.25)
         } else {
             0.0
         };
         let start = lerp_point(bl, tl, t);
         let end = lerp_point(br, tr, t);
-        push_f32(&mut s, lw);
+        push_f32(&mut s, border_width);
         s.push_str(" w\n");
         push_point(&mut s, start.x, start.y);
         s.push_str(" m ");
@@ -375,16 +385,20 @@ fn build_underline_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) 
     s
 }
 
-fn build_strikeout_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) -> String {
+fn build_strikeout_stream(
+    origin: Point,
+    quads: &[QuadPoints],
+    color: RgbColor,
+    border_width: f32,
+) -> String {
     let mut s = String::with_capacity(quads.len() * 64 + 48);
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
-        let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
-        let lw = (h * 0.08).clamp(0.8, 3.0);
+        let (bl, br, tl, tr, _) = quad_oriented_metrics(quad, origin);
         let start = lerp_point(bl, tl, 0.45);
         let end = lerp_point(br, tr, 0.45);
-        push_f32(&mut s, lw);
+        push_f32(&mut s, border_width);
         s.push_str(" w\n");
         push_point(&mut s, start.x, start.y);
         s.push_str(" m ");
