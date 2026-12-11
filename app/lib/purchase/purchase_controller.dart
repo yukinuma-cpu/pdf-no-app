@@ -55,7 +55,7 @@ class PurchaseController extends ChangeNotifier {
     try {
       final loaded = await settings.loadPurchaseSettings();
       _settingsLoaded = true;
-      _adsRemoved.value = loaded.adRemovalPurchased;
+      if (!_disposed) _adsRemoved.value = loaded.adRemovalPurchased;
       _localSettings = loaded;
     } catch (error, stack) {
       debugPrint('purchase settings load failed: $error\n$stack');
@@ -356,7 +356,7 @@ class PurchaseController extends ChangeNotifier {
 
   Future<bool> _saveSettings(PurchaseSettings next) async {
     _localSettings = next;
-    _adsRemoved.value = next.adRemovalPurchased;
+    if (!_disposed) _adsRemoved.value = next.adRemovalPurchased;
     try {
       await settings.savePurchaseSettings(next);
       _settingsLoaded = true;

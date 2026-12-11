@@ -412,6 +412,19 @@ void main() {
     });
   });
 
+  test('disposing before settings load does not touch the notifier', () async {
+    final gateway = _FakeGateway();
+    final controller = PurchaseController(
+      gateway: gateway,
+      settings: InMemorySettingsStore()
+        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: true),
+    );
+    final init = controller.initialize();
+    controller.dispose();
+    await init;
+    await gateway.close();
+  });
+
   group('StoreKit 2 summary mapping', () {
     test('only a positive revocation with nothing else counts as revoked', () {
       expect(
