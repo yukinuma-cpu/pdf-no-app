@@ -84,13 +84,13 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. ペン・ハイライトのプリセット（#75、CI 実行中）の結果を確認する。
-2. iPhone 実機でパスワード付き PDF が誤拒否される問題を調査する（`fix/ios-device-password`、`testlab/ios-pwdiag`）。
-3. OCR は `lab/ocr-paddle` で採点・傾き補正を進め、`poc/ocr-unbundled` の取得ゲートの CI 結果を確認する。エンジン非依存の Rust 後処理の調査・設計を進める（[P08 比較調査](research/p08-ocr-ondemand.md)、[後処理の設計](research/p08-ocr-postprocess.md)）。
-4. Firebase Test Lab は 2026-12-11 に無料枠の 1 日上限（`TEST_QUOTA_EXCEEDED`）に達し、Android タブレットは未実行。翌日の 2026-12-12 に再実行する。
-5. RD-16〜RD-28 を実機で確認する。
-6. （R1 前）主要画面のスクリーンショットを取得する。
+並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。D-014（2026-12-11）により OCR 研究より**アプリ全体の機能完成・操作性・安定性・実機検証・公開準備**を優先する。
+1. ペン・ハイライトのプリセット（#75）を CI 緑でマージする。
+2. iPhone 実機のパスワード付き PDF テスト失敗（原因: テストの文字入力が実機のパスワード欄に届かず空パスワードが送信。復号の問題ではない）を `fix/ios-device-password` で直し、実機での手入力確認を REAL_DEVICE に追加する。
+3. FEATURES.md の状態の棚卸し（実装済みなのに未着手のままの行の修正）と、公開（R1）までに必要な残機能の確定。
+4. 公開準備: 広告（ホームのバナーのみ、P13）と広告削除の課金（テスト用 ID で実装、本番 ID・アカウントはオーナー作業）、release ビルドの点検（debug 用 `libVkLayer_khronos_validation.so` の除外確認・容量）、ストア掲載文・スクリーンショット、プライバシーポリシーの【要確認】。
+5. 実機検証: Firebase Test Lab（Android タブレットは 2026-12-11 に無料枠上限で未実行、2026-12-12 に再実行）、RD-16〜RD-28 の確認（オーナー）。
+6. OCR（D-014 の初期範囲のみ）: Android ML Kit / iOS Vision、日本語・英語の横書き、検索可能 PDF とテキストのコピー、基本的な読み順と文字座標の補正。`poc/ocr-unbundled` の取得ゲート（明示操作前に取得しない）をアプリ本体へ移す。PaddleOCR は進行中の比較で一区切りとし採用保留（`lab/ocr-paddle` に結果を保存）。
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
