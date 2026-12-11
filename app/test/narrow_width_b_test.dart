@@ -377,11 +377,23 @@ void main() {
 
       await _tap(tester, _iconButton('注釈一覧'));
       expect(find.text('注釈一覧'), findsOneWidget);
-      final lastDelete = find.byTooltip('削除').last;
-      await tester.ensureVisible(lastDelete);
+      // 遅延構築された行が増えても、スクロールとタップで同じ最終行を指す。
+      final lastDelete = find.byKey(
+        const ValueKey('annotation-delete-seed-17'),
+      );
+      await tester.scrollUntilVisible(
+        lastDelete,
+        200,
+        scrollable: find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Scrollable),
+        ),
+      );
       await _pumpFrames(tester);
+      expect(lastDelete.hitTestable(), findsOneWidget);
       await tester.tap(lastDelete);
       await _pumpFrames(tester);
+      expect(store.rows.containsKey('seed-17'), isFalse);
 
       await _tap(tester, _iconButton('付箋を追加'));
       final canvas = tester.getRect(

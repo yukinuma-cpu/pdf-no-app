@@ -623,13 +623,10 @@ class _AnnotationsPageState<T extends Object>
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.75,
-          ),
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.75,
+        child: SafeArea(
           child: ListView(
-            shrinkWrap: true,
             children: [
               ListTile(title: Text(noteId == null ? '注釈一覧' : '付箋の内容')),
               if (annotations.isEmpty) const ListTile(title: Text('注釈はありません')),
@@ -647,6 +644,7 @@ class _AnnotationsPageState<T extends Object>
                   trailing: annotation.subtype == AnnotationSubtype.unsupported
                       ? null
                       : IconButton(
+                          key: ValueKey('annotation-delete-${annotation.id}'),
                           tooltip: '削除',
                           icon: const Icon(Icons.delete_outline),
                           onPressed: () =>
