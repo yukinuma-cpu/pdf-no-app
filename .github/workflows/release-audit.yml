@@ -1,0 +1,105 @@
+name: release-audit
+on:
+  workflow_dispatch:
+  push:
+    branches: ["release-audit/**"]
+permissions:
+  contents: read
+env:
+  FLUTTER_CHANNEL: stable
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: |
+            app/android/**/*.gradle*
+            app/android/**/gradle-wrapper.properties
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+      - name: Cache PDFium downloaded by the pdfium_dart build hook
+        uses: actions/cache@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+      - name: Build release AAB and APKs
+        run: |
+          status=0
+          flutter build appbundle --release || status=$?
+          flutter build apk --release --split-per-abi || status=$?
+          exit "$status"
+      - name: Audit Android packages
+        if: ${{ !cancelled() }}
+        run: python3 ../tool/release_audit.py android build/app --output "$RUNNER_TEMP/android-release-audit.md"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-audit
+          path: ${{ runner.temp }}/android-release-audit.md
+          if-no-files-found: error
+          retention-days: 7
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+      - name: Build unsigned iOS release
+        run: |
+          archive_app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          if flutter build ipa --release --no-codesign && test -d "$archive_app"; then
+            echo "AUDIT_IOS_APP=$archive_app" >> "$GITHUB_ENV"
+          else
+            echo "::warning::IPA build did not produce an archived app; building an unsigned device app"
+            flutter build ios --release --no-codesign
+            echo "AUDIT_IOS_APP=build/ios/iphoneos/Runner.app" >> "$GITHUB_ENV"
+          fi
+      - name: Audit iOS app bundle
+        if: ${{ !cancelled() }}
+        run: |
+          python3 ../tool/release_audit.py ios "${AUDIT_IOS_APP:-build/ios/iphoneos/Runner.app}" \
+            --output "$RUNNER_TEMP/ios-release-audit.md"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-release-audit
+          path: ${{ runner.temp }}/ios-release-audit.md
+          if-no-files-found: error
+          retention-days: 7
