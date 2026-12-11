@@ -318,9 +318,11 @@ void main() {
     expect(ink.author, '');
     expect(ink.contents, '手書き署名');
     expect(store.lastSimplifyInk, isTrue);
+    // The drag moves the left edge to 150 - 72 + 12 = 90 pt.
+    // At 90°, PDF y is display x plus the 200 pt CropBox origin.
     expect(ink.strokes.single.first.x, closeTo(188.8, 0.1));
-    expect(ink.strokes.single.first.y, closeTo(294.8, 0.1));
-    expect(ink.strokes.single.last.y, closeTo(429.2, 0.1));
+    expect(ink.strokes.single.first.y, closeTo(306.8, 0.1));
+    expect(ink.strokes.single.last.y, closeTo(441.2, 0.1));
     await tester.tap(_button('元に戻す'));
     await tester.pumpAndSettle();
     expect(store.rows, isEmpty);

@@ -238,10 +238,11 @@ void main() {
     }
   }, timeout: const Timeout(Duration(seconds: 60)));
 
-  for (final (rotation, x, y) in [
-    (90, 147.0, 258.0),
-    (180, 242.0, 247.0),
-    (270, 253.0, 442.0),
+  for (final (rotation, moveX, resizedWidth, x, y) in [
+    (90, 10.0, 162.0, 147.0, 258.0),
+    // The 200 pt page has only 8 pt to the right of the initial rectangle.
+    (180, 8.0, 144.0, 244.0, 247.0),
+    (270, 10.0, 162.0, 253.0, 442.0),
   ]) {
     test('CropBox 原点ずれと回転 $rotation 度で署名 Ink に変換', () {
       final geometry = PageGeometry(
@@ -264,10 +265,10 @@ void main() {
         const Offset(18, 9),
         geometry.displaySize,
       );
-      expect(moved.topLeft - rect.topLeft, const Offset(10, 3));
+      expect(moved.topLeft - rect.topLeft, Offset(moveX, 3));
       expect(resized.topLeft, moved.topLeft);
       expect(resized.width, resized.height * 2);
-      expect(resized.width, greaterThan(rect.width));
+      expect(resized.width, resizedWidth);
       final ink = placement.toAnnotation(resized, geometry, 3);
       expect(ink.subtype, AnnotationSubtype.ink);
       expect(ink.contents, '手書き署名');

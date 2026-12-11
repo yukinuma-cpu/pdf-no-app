@@ -91,7 +91,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       do {
         let path = try string("sourcePath", in: arguments)
         guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-        let source = try appFile(URL(fileURLWithPath: path))
+        let source = try Self.appFile(URL(fileURLWithPath: path))
         try checkFile(source)
         presentPicker(UIDocumentPickerViewController(forExporting: [source], asCopy: true),
                       exporting: true, result: result)
@@ -107,7 +107,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       runIO(result) {
         let path = try self.string("path", in: arguments)
         guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-        var url = try self.appFile(URL(fileURLWithPath: path))
+        var url = try Self.appFile(URL(fileURLWithPath: path))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
@@ -291,7 +291,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
   }
 
-  private func canonicalAppPath(_ url: URL) throws -> URL {
+  private static func canonicalAppPath(_ url: URL) throws -> URL {
     if let path = realpath(url.path, nil) {
       defer { free(path) }
       return URL(fileURLWithPath: String(cString: path))
@@ -310,7 +310,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return try canonicalAppPath(parent).appendingPathComponent(url.lastPathComponent)
   }
 
-  private func appFile(_ url: URL) throws -> URL {
+  private static func appFile(_ url: URL) throws -> URL {
     let outsideContainer = AccessError("permission_lost", "Path must be in the app container")
     guard url.isFileURL, (url.host ?? "").isEmpty else { throw outsideContainer }
     let canonical = try canonicalAppPath(url.standardizedFileURL)
@@ -323,7 +323,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func acquire(_ key: String) throws -> Access {
     if key.hasPrefix("file:"), let url = URL(string: key) {
-      return Access(url: try appFile(url), scoped: false)
+      return Access(url: try Self.appFile(url), scoped: false)
     }
     let storedKey = try storageKey(key)
     guard let data = defaults.data(forKey: storedKey) else { throw Self.permissionLost() }
@@ -431,9 +431,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
     try requireResolved(key)
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-    let source = try appFile(URL(fileURLWithPath: sourcePath))
+    let source = try Self.appFile(URL(fileURLWithPath: sourcePath))
     try checkFile(source)
-    let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
+    let base = try expectedOriginal.map { try Self.appFile(URL(fileURLWithPath: $0)) }
     let expected = try base.map { try Self.fingerprint($0) }
     let candidate = try Self.fingerprint(source)
     let access = try acquire(key)
