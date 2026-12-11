@@ -14,6 +14,7 @@ const _enabled = bool.fromEnvironment('OCR_POC');
 const _expectUnavailable = bool.fromEnvironment('OCR_EXPECT_UNAVAILABLE');
 const _installModel = bool.fromEnvironment('OCR_INSTALL_MODEL');
 const _availabilityOnly = bool.fromEnvironment('OCR_AVAILABILITY_ONLY');
+const _triggerVariant = String.fromEnvironment('OCR_TRIGGER_VARIANT');
 const _allowDeferredModel = bool.fromEnvironment('OCR_ALLOW_DEFERRED_MODEL');
 const _baseline = bool.fromEnvironment('OCR_BASELINE');
 const _longText = bool.fromEnvironment('OCR_LONG_TEXT');
@@ -268,6 +269,26 @@ Future<void> _runOcrFixture(
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const adapter = PlatformOcrAdapter();
+
+  if (_triggerVariant.isNotEmpty) {
+    testWidgets('Android OCR download trigger: $_triggerVariant', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      switch (_triggerVariant) {
+        case 'trigger-none':
+          break;
+        case 'trigger-client-only':
+        case 'trigger-available-check':
+          const channel = MethodChannel('pdfnoapp/ocr');
+          await channel.invokeMethod<void>(_triggerVariant);
+        default:
+          fail('Unknown OCR trigger variant: $_triggerVariant');
+      }
+      await Future<void>.delayed(const Duration(minutes: 3));
+    }, timeout: const Timeout(Duration(minutes: 5)));
+    return;
+  }
 
   if (_availabilityOnly) {
     testWidgets(

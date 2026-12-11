@@ -15,7 +15,7 @@ test_class="jp.pdfnoapp.app.MainActivityTest"
 mkdir -p "$out"
 save_module_logcat() {
   adb logcat -d -v time -s 'PdfNoAppOcr:*' 'ModuleInstall:*' 'GmsModuleInstall:*' \
-    'Finsky:*' 'ChimeraConfigurator:*' 'OcrPocPhase:*' \
+    'Finsky:*' 'ChimeraConfigurator:*' 'DynamiteModule:*' 'OcrPocPhase:*' \
     > "$out/$1-module-install-logcat.txt" 2>&1 || true
 }
 trap 'save_module_logcat final' EXIT
@@ -112,9 +112,11 @@ install_apks() {
 
 instrument() {
   local log=$1 status=0
-  # Preserve the preceding phase before clearing the buffer for instrumentation.
-  save_module_logcat "before-$log"
-  adb logcat -c || true
+  if [[ "${2:-}" != keep-logcat ]]; then
+    # Preserve the preceding phase before clearing the buffer for instrumentation.
+    save_module_logcat "before-$log"
+    adb logcat -c || true
+  fi
   timeout 480 adb shell am instrument -w -e class "$test_class" "$test_runner" 2>&1 |
     tee "$out/$log-instrument.log" || status=$?
   adb logcat -d -v time > "$out/$log-logcat.txt" 2>&1 || return
@@ -122,6 +124,61 @@ instrument() {
   [[ "$status" == 0 ]] &&
     grep -qE '^OK \([0-9]+ tests?\)' "$out/$log-instrument.log" &&
     ! grep -qE 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/$log-instrument.log"
+}
+
+observe_trigger() {
+  local status=0 log="$out/trigger-logcat.txt"
+  save_module_logcat before-trigger
+  adb logcat -c
+  adb shell log -p i -t PdfNoAppOcr PHASE apkInstall START
+  install_apks "$apk_dir"
+  adb shell log -p i -t PdfNoAppOcr PHASE apkInstall END
+  adb shell log -p i -t PdfNoAppOcr PHASE launchAndObserve START
+  instrument "$variant" keep-logcat || status=$?
+  adb shell log -p i -t PdfNoAppOcr PHASE launchAndObserve END
+  adb logcat -d -v epoch -s 'PdfNoAppOcr:I' 'ChimeraConfigurator:V' \
+    'Finsky:V' 'DynamiteModule:V' > "$log"
+
+  {
+    echo "### Japanese OCR delivery trigger ($variant)"
+    echo
+    echo "Instrumentation exit status: $status"
+    echo
+    echo '```text'
+    awk '/PdfNoAppOcr: PHASE /' "$log"
+    echo '```'
+    echo
+    awk '
+      /PdfNoAppOcr: PHASE apkInstall START/ { start = $1 }
+      /PdfNoAppOcr: PHASE launchAndObserve START/ { launch = $1 }
+      /PdfNoAppOcr: PHASE getClient START/ { client = $1 }
+      /PdfNoAppOcr: PHASE areModulesAvailable START/ { check = $1 }
+      /PdfNoAppOcr: PHASE launchAndObserve END/ { end = $1 }
+      start && !end && !event && /ChimeraConfigurator:|Finsky:/ {
+        if ($0 ~ /urgentFeatures:.*mlkit[.]ocr[.]japanese([:,[:space:]]|$)/) {
+          event = $1
+          event_line = $0
+        }
+      }
+      END {
+        if (!start || !launch || !end) {
+          print "Observation phase markers missing."
+          exit 1
+        }
+        if (!event) {
+          print "No Japanese OCR urgentFeatures marker observed."
+          exit
+        }
+        printf "First Japanese OCR urgentFeatures marker at %s s (AVD epoch).\n\n", event
+        printf "- APK install start: %+.3f s\n", event - start
+        printf "- App launch start: %+.3f s\n", event - launch
+        if (client) printf "- getClient start: %+.3f s\n", event - client
+        if (check) printf "- areModulesAvailable phase start: %+.3f s\n", event - check
+        printf "\n```text\n%s\n```\n", event_line
+      }
+    ' "$log"
+  } | tee "$out/model-summary.md"
+  return "$status"
 }
 
 japanese_delivery_events() {
@@ -232,6 +289,10 @@ fi
 
 configure_network online
 wait_for_gms_settled
+if [[ "$variant" == trigger-* ]]; then
+  observe_trigger
+  exit 0
+fi
 if [[ "$variant" == baseline ]]; then
   install_apks "$apk_dir"
 else

@@ -35,6 +35,8 @@ internal fun registerOcr(context: Context, messenger: BinaryMessenger): () -> Un
     channel.setMethodCallHandler { call, result ->
         when (call.method) {
             "availability" -> model.availability(result::success)
+            "trigger-client-only" -> model.probeTrigger(false, result)
+            "trigger-available-check" -> model.probeTrigger(true, result)
             "recognize" -> {
                 val path = call.argument<String>("imagePath")
                 if (path.isNullOrBlank()) {
@@ -104,6 +106,68 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
 
     private fun online() =
         context.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
+
+    fun probeTrigger(checkAvailability: Boolean, result: MethodChannel.Result) {
+        Log.i("PdfNoAppOcr", "PHASE getClient START")
+        val recognizer = try {
+            newRecognizer()
+        } catch (error: Exception) {
+            result.error("trigger_probe_failed", "getClient failed", logInstallFailure("getClient", error))
+            return
+        } finally {
+            Log.i("PdfNoAppOcr", "PHASE getClient END")
+        }
+
+        fun finish(error: Exception?, status: String) {
+            Log.i("PdfNoAppOcr", "PHASE close START")
+            try {
+                recognizer.close()
+            } catch (closeError: Exception) {
+                result.error("trigger_probe_failed", "close failed", logInstallFailure("close", closeError))
+                return
+            } finally {
+                Log.i("PdfNoAppOcr", "PHASE close END")
+            }
+            if (error == null) {
+                result.success(null)
+            } else {
+                result.error("trigger_probe_failed", status, logInstallFailure(status, error))
+            }
+        }
+
+        if (!checkAvailability) {
+            finish(null, "client-only")
+            return
+        }
+
+        Log.i("PdfNoAppOcr", "PHASE moduleInstallClient START")
+        val moduleClient = try {
+            client
+        } catch (error: Exception) {
+            finish(error, "ModuleInstall.getClient")
+            return
+        } finally {
+            Log.i("PdfNoAppOcr", "PHASE moduleInstallClient END")
+        }
+
+        Log.i("PdfNoAppOcr", "PHASE areModulesAvailable START")
+        val availability = try {
+            moduleClient.areModulesAvailable(recognizer)
+        } catch (error: Exception) {
+            Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END failed")
+            finish(error, "areModulesAvailable")
+            return
+        }
+        availability.addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END available=${task.result.areModulesAvailable()}")
+                finish(null, "areModulesAvailable")
+            } else {
+                Log.i("PdfNoAppOcr", "PHASE areModulesAvailable END failed")
+                finish(task.exception ?: IllegalStateException("Availability check did not complete"), "areModulesAvailable")
+            }
+        }
+    }
 
     fun availability(reply: (Map<String, Any?>) -> Unit) {
         val running = active
