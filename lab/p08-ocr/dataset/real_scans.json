@@ -26,6 +26,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1184660/1/15",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1184660",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1184660、15コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、総ルビの扱い・旧字体・見開き2頁の区切り方針を揃えるため人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "カラー画像・変色紙面・総ルビ付き縦書き活字（昭和5年刊）。個人情報の記載なしを目視確認済み。"
     },
@@ -54,6 +55,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/931155/1/8",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/931155",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 931155、8コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、図版（第一図）キャプション・柱・ノンブル・旧字体の扱いについて人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・図版混在の縦書き学術書活字（大正9年刊、第一章 機械学）。個人情報の記載なしを目視確認済み。"
     },
@@ -82,6 +84,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/811656/1/9",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/811656",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 811656、9コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、旧字体・踊り字（ゝ）・柱・ノンブルの扱いについて人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "二値化モノクロ画像・縦書き活字（明治32年刊、硝子器取扱上の注意）。個人情報の記載なしを目視確認済み。"
     },
@@ -110,6 +113,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/2962456/1/4",
       "ground_truth_source_url": "https://laws.e-gov.go.jp/law/321CONSTITUTION",
       "ground_truth_method": "e-Gov法令検索の『日本国憲法』（昭和21年憲法）条文テキスト（第7条第1号〜第15条第3項）を基準とし、官報紙面の旧字体・歴史的仮名遣い（例: 國/條/行ふ/与へられる）、句読点・改行位置、欄外記載（ノンブル・『物価号外』）の扱いを画像と照合する。官報実紙面と現行表記に差異があるため人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "裏写りのある高解像度モノクロ官報紙面・縦書き活字。条文のみのページであり、氏名・住所等の個人情報なしを目視確認済み。"
     },
@@ -138,6 +142,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1032300/1/10",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1032300",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1032300、10コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、図版回り込み箇所・図キャプション・柱・旧字体の扱いについて人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・左横書き日本語活字（昭和17年刊、第一章 電気工学の発達、図版あり）。個人情報の記載なしを目視確認済み。"
     },
@@ -166,6 +171,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/917856/1/8",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/917856",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 917856、8コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、数式・小表・脚注の読み順と表記について人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・左横書き日本語活字（大正14年刊、実験第一 長さの測定、数式・脚注・記入欄あり）。個人情報の記載なしを目視確認済み。"
     },
@@ -194,6 +200,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1021114/1/7",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1021114",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1021114、7コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、算用数字・見出し・回路図内ラベル・旧字体の扱いについて人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・左横書き日本語活字（大正15年刊、第一章 電気工学概説、算用数字混在・回路図あり）。個人情報の記載なしを目視確認済み。"
     },
@@ -222,6 +229,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1018773/1/15",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1018773",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1018773、15コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りを含むほか、英文術語併記部のかすれ・ハイフン折り返し・旧字体の扱いについて人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・英単語混在の左横書き日本語活字（大正15年刊、第一章 抵抗の測定、印字かすれあり）。個人情報の記載なしを目視確認済み。"
     },
@@ -250,6 +258,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1449750/1/40",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1449750",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1449750、40コマ目）を参考にしつつ、表のセル構造（行優先・セル間タブの TSV 形式など）と数値の正確性を画像から再構築する。NDL が提供する OCR テキストは表組・細かい数値で誤りや列崩れを多く含むため人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "高解像度モノクロ画像・複層ヘッダ付き統計表（位置・緯度経度・周囲および面積、昭和11年刊）。地名・統計値のみで個人情報なしを目視確認済み。"
     },
@@ -278,6 +287,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1144424/1/8",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1144424",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1144424、8コマ目）を参考にしつつ、罫線付き気象統計表（第一表〜第七表）のセル構造・小数点・ローマ数字・空欄記号（—）を画像から照合して TSV 化する。NDL が提供する OCR テキストは表組で誤りを含むため人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・明瞭な罫線付き気象統計表7表（月別・全年、昭和15〜16年刊）。気象観測値のみで個人情報なしを目視確認済み。"
     },
@@ -306,6 +316,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1115494/1/7",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1115494",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1115494、7コマ目）を参考にしつつ、高密度な罫線付き数値表と左端の縦書き項目見出しを画像と照合して TSV 化する。NDL が提供する OCR テキストは表組・密接数字で誤りを含むため人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・高密度な罫線付き気象統計表（縦書き行見出し＋横書き数値セル、昭和13年刊）。気象観測値のみで個人情報なしを目視確認済み。"
     },
@@ -336,6 +347,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1449750/1/25",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1449750",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1449750、25コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは誤りや段組み読み順の乱れを含むため、各頁の左段→右段の順序・数値・見出し枠を人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "高解像度モノクロ画像・各頁2段組み横書き活字本文（金融・通貨・信託の統計解説、昭和11年刊）。集計値・機関分類のみで個人情報なしを目視確認済み。"
     },
@@ -366,6 +378,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/954645/1/20",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/954645",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 954645、20コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは高密度な4段組み辞典で誤りや段跨ぎの乱れを含むため、上段→下段・右行→左行の読み順と細かい語釈・図版説明を人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "グレースケール画像・各頁4段組み縦書き国語辞典（大正4年刊、見出し語・品詞記号・挿絵混在）。辞典語釈のみで個人情報なしを目視確認済み。"
     },
@@ -396,6 +409,7 @@
       "source_url": "https://dl.ndl.go.jp/pid/1265721/1/30",
       "ground_truth_source_url": "https://lab.ndl.go.jp/dl/api/book/fulltext-json/1265721",
       "ground_truth_method": "次世代デジタルライブラリー（NDLラボ）の OCR 全文テキスト JSON（PID: 1265721、30コマ目）を下書きとして利用し、画像と照合する。NDL が提供する OCR テキストは4段組み索引の巻頁番号や右端の隣接頁写り込みで誤りを含むため、評価対象頁の範囲と左段→右段の読み順を人手で確認が必要。",
+      "ground_truth_status": "draft-ai",
       "personal_info_checked": true,
       "notes": "カラー画像・4段組み横書き百科事典索引（昭和10年刊、右端に隣接頁の一部が写り込み）。歴史事項・地名・動植物名等の索引のみで個人情報なしを目視確認済み。"
     }

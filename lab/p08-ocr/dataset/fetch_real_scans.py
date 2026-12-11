@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -15,6 +16,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parent
 ENTRIES_FILE = ROOT / "real_scans.json"
 OUT = ROOT / "out" / "real_scans"
+GROUND_TRUTH_DIR = ROOT / "ground_truth"
 MAX_BYTES = 100 * 1024 * 1024
 ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 
@@ -33,6 +35,7 @@ def main() -> int:
 
     OUT.mkdir(parents=True, exist_ok=True)
     samples = []
+    skipped = 0
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("entries の各要素はオブジェクトにしてください")
@@ -68,18 +71,22 @@ def main() -> int:
         temporary.write_bytes(payload)
         temporary.replace(destination)
         print(f"{sample_id}: SHA-256 検証済み -> {destination}")
-        ground_truth = OUT / f"{sample_id}.txt"
+        ground_truth = GROUND_TRUTH_DIR / f"{sample_id}.txt"
         if ground_truth.is_file():
             samples.append({
                 **entry,
                 "era": "historical",
                 "image": destination.relative_to(OUT.parent).as_posix(),
-                "ground_truth": ground_truth.relative_to(OUT.parent).as_posix(),
+                "ground_truth": Path(os.path.relpath(ground_truth, OUT.parent)).as_posix(),
             })
+        else:
+            skipped += 1
+            print(f"{sample_id}: 正解テキストなし（{ground_truth}）のため採点対象外")
     (OUT.parent / "historical_manifest.json").write_text(
         json.dumps({"samples": samples}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    print(f"historical_manifest.json 登録: {len(samples)} 件 / 採点対象外（正解未配置）: {skipped} 件")
     return 0
 
 
