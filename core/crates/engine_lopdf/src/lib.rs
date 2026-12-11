@@ -77,7 +77,12 @@ impl LopdfEditor {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, EditError> {
-        let mut document = load(bytes)?;
+        Self::from_document_in(load(bytes)?, &recovery::default_workspace())
+    }
+
+    /// Construct an editor from an in-memory PDF document, validating its
+    /// signature status, page tree, and indirect references.
+    pub fn from_document_in(mut document: Document, workspace: &Path) -> Result<Self, EditError> {
         if validation::digitally_signed(&document) {
             return Err(EditError::DigitallySigned);
         }
@@ -105,8 +110,13 @@ impl LopdfEditor {
             document,
             root,
             pages,
-            workspace: recovery::default_workspace(),
+            workspace: workspace.to_path_buf(),
         })
+    }
+
+    /// Return the workspace directory used for atomic saves and recovery.
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
     }
 
     fn selected(&self, indices: &[usize]) -> Result<Vec<ObjectId>, EditError> {
