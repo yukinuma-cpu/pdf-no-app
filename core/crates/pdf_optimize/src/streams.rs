@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::{self, Read, Write};
 
 use flate2::read::ZlibDecoder;
@@ -6,23 +7,6 @@ use flate2::Compression;
 use lopdf::{DecompressError, Dictionary, Document, Object, ObjectId, Stream, Writer};
 
 use crate::Error;
-
-/// Decoded payload of a stream used for byte-for-byte content verification.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum DecodedStreamContent {
-    /// Successfully decoded plain bytes.
-    Plain(Vec<u8>),
-    /// Stream whose filter cannot be decoded (or uses `/DecodeParms` with an unsupported decoder);
-    /// verified by confirming filter, parameters, and raw bytes are unchanged.
-    Raw(Box<RawStreamContent>),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RawStreamContent {
-    pub(crate) filter: Option<Object>,
-    pub(crate) decode_parms: Option<Object>,
-    pub(crate) bytes: Vec<u8>,
-}
 
 #[derive(Debug)]
 pub(crate) enum DecodeError {
@@ -128,64 +112,58 @@ pub(crate) fn recompress_streams(
     Ok(count)
 }
 
-/// Decode a page `/Contents` stream for equivalence verification, enforcing the decompression cap.
-pub(crate) fn decode_stream_for_verification(
+pub(crate) enum VerificationPayload<'a> {
+    Plain(Cow<'a, [u8]>),
+    /// A decodable stream left in its original encoding by recompression.
+    Preserved(Vec<u8>),
+    Opaque,
+}
+
+pub(crate) fn decode_stream_for_verification<'a>(
     document: &Document,
-    stream: &Stream,
-    max_decompressed_bytes: usize,
-    is_output: bool,
-) -> Result<DecodedStreamContent, Error> {
+    stream: &'a Stream,
+    limit: usize,
+) -> Result<VerificationPayload<'a>, DecodeError> {
+    if stream.dict.has(b"F") || stream.dict.has(b"FFilter") {
+        return Ok(VerificationPayload::Opaque);
+    }
     if !has_decode_parms(document, &stream.dict) {
         match resolve_filters(document, &stream.dict) {
-            FilterList::None => {
-                if stream.content.len() > max_decompressed_bytes {
-                    return Err(Error::DecompressionLimitExceeded {
-                        limit: max_decompressed_bytes,
-                    });
-                }
-                return Ok(DecodedStreamContent::Plain(stream.content.clone()));
+            FilterList::None if stream.content.len() <= limit => {
+                return Ok(VerificationPayload::Plain(Cow::Borrowed(&stream.content)));
             }
+            FilterList::None => return Err(DecodeError::LimitExceeded { limit }),
             FilterList::Names(names)
                 if names.len() <= Stream::MAX_FILTERS
                     && names.iter().all(|name| is_strictly_decodable_filter(name)) =>
             {
-                return match decode_lossless_chain(&stream.content, &names, max_decompressed_bytes)
-                {
-                    Ok(bytes) => Ok(DecodedStreamContent::Plain(bytes)),
-                    Err(DecodeError::LimitExceeded { limit }) => {
-                        Err(Error::DecompressionLimitExceeded { limit })
-                    }
-                    Err(DecodeError::UnsupportedOrCorrupt) => {
-                        let msg = "failed to decode page content stream".to_owned();
-                        if is_output {
-                            Err(Error::ContentMismatch(msg))
-                        } else {
-                            Err(Error::InvalidPdf(msg))
-                        }
-                    }
-                };
+                return decode_lossless_chain(&stream.content, &names, limit)
+                    .map(|bytes| VerificationPayload::Plain(Cow::Owned(bytes)));
             }
             _ => {}
         }
     }
 
-    match stream.decompressed_content_with_limit(max_decompressed_bytes) {
-        Ok(bytes) => Ok(DecodedStreamContent::Plain(bytes)),
-        Err(lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { limit })) => {
-            Err(Error::DecompressionLimitExceeded { limit })
+    // lopdf supports predictors, LZW and Brotli. Keep the original encoding in the
+    // snapshot as well, since lopdf only interprets directly specified decoding parameters.
+    if let Ok(filters) = stream.filters() {
+        if !filters.is_empty()
+            && filters.len() <= Stream::MAX_FILTERS
+            && filters.iter().all(|name| {
+                is_strictly_decodable_filter(name)
+                    || matches!(*name, b"LZWDecode" | b"LZW" | b"BrotliDecode")
+            })
+        {
+            return match stream.decompressed_content_with_limit(limit) {
+                Ok(bytes) => Ok(VerificationPayload::Preserved(bytes)),
+                Err(lopdf::Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) => {
+                    Err(DecodeError::LimitExceeded { limit })
+                }
+                Err(_) => Ok(VerificationPayload::Opaque),
+            };
         }
-        Err(_) => Ok(DecodedStreamContent::Raw(Box::new(RawStreamContent {
-            filter: deref_cloned(document, &stream.dict, b"Filter"),
-            decode_parms: deref_cloned(document, &stream.dict, b"DecodeParms"),
-            bytes: stream.content.clone(),
-        }))),
     }
-}
-
-fn deref_cloned(document: &Document, dict: &Dictionary, key: &[u8]) -> Option<Object> {
-    let raw = dict.get(key).ok()?;
-    let resolved = document.dereference(raw).map(|(_, obj)| obj).unwrap_or(raw);
-    Some(resolved.clone())
+    Ok(VerificationPayload::Opaque)
 }
 
 fn has_decode_parms(document: &Document, dict: &Dictionary) -> bool {

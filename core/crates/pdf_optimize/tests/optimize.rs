@@ -961,3 +961,163 @@ fn leaves_incompressible_streams_unmodified_and_handles_array_contents() -> Test
     assert_eq!(engine_lopdf::validate_bytes(&output)?, 1);
     Ok(())
 }
+
+#[test]
+fn preserves_catalog_trees_and_detects_corrupted_form() -> TestResult {
+    let (mut input_doc, catalog, page, _) =
+        base_single_page_doc(Stream::new(Dictionary::new(), b"/Fm Do\n".repeat(2048)));
+    let form = input_doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "OC" => Object::Null,
+            "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+        },
+        b"q Q\n".repeat(2048),
+    ));
+    let group = input_doc.add_object(dictionary! {
+        "Type" => "OCG", "Name" => Object::string_literal("Layer"),
+    });
+    input_doc
+        .get_object_mut(form)?
+        .as_stream_mut()?
+        .dict
+        .set("OC", group);
+    let resources = dictionary! { "XObject" => dictionary! { "Fm" => form } };
+    let field = input_doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+        "T" => Object::string_literal("Field"), "P" => page,
+        "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+        "AP" => dictionary! { "N" => form },
+    });
+    let page_dict = input_doc.get_dictionary_mut(page)?;
+    page_dict.set("Resources", resources.clone());
+    page_dict.set("Annots", vec![Object::Reference(field)]);
+
+    let xfa = input_doc.add_object(Stream::new(Dictionary::new(), b"<template/>".to_vec()));
+    let acroform = input_doc.add_object(dictionary! {
+        "Fields" => vec![Object::Reference(field)], "DR" => resources,
+        "XFA" => vec![Object::string_literal("template"), Object::Reference(xfa)],
+    });
+    let destination = vec![Object::Reference(page), Object::Name(b"Fit".to_vec())];
+    let dests = input_doc.add_object(dictionary! {
+        "Names" => vec![Object::string_literal("destination"), Object::Array(destination.clone())],
+    });
+    let embedded = input_doc.add_object(Stream::new(
+        dictionary! { "Type" => "EmbeddedFile" },
+        b"attachment\n".repeat(1024),
+    ));
+    let filespec = input_doc.add_object(dictionary! {
+        "Type" => "Filespec", "F" => Object::string_literal("attachment.txt"),
+        "EF" => dictionary! { "F" => embedded },
+    });
+    let embedded_files = input_doc.add_object(dictionary! {
+        "Names" => vec![Object::string_literal("attachment.txt"), Object::Reference(filespec)],
+    });
+    let names =
+        input_doc.add_object(dictionary! { "Dests" => dests, "EmbeddedFiles" => embedded_files });
+    let ocprops = input_doc.add_object(dictionary! {
+        "OCGs" => vec![Object::Reference(group)],
+        "D" => dictionary! { "Order" => vec![Object::Reference(group)] },
+    });
+    let structure = input_doc.new_object_id();
+    let element = input_doc.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "Document", "P" => structure, "Pg" => page,
+    });
+    input_doc.objects.insert(
+        structure,
+        dictionary! { "Type" => "StructTreeRoot", "K" => element }.into(),
+    );
+    let outlines = input_doc.new_object_id();
+    let item = input_doc.add_object(dictionary! {
+        "Title" => Object::string_literal("Bookmark"), "Parent" => outlines, "Dest" => destination,
+    });
+    input_doc.objects.insert(
+        outlines,
+        dictionary! {
+            "Type" => "Outlines", "First" => item, "Last" => item, "Count" => 1,
+        }
+        .into(),
+    );
+    let input_catalog = input_doc.get_dictionary_mut(catalog)?;
+    input_catalog.set("AcroForm", acroform);
+    input_catalog.set("Names", names);
+    input_catalog.set("OCProperties", ocprops);
+    input_catalog.set("StructTreeRoot", structure);
+    input_catalog.set("Outlines", outlines);
+
+    let input = save_classic_bytes(&mut input_doc)?;
+    let (output, report) = optimize(&input, Options::default())?;
+    assert!(!report.kept_original);
+    assert!(report.recompressed_streams >= 3);
+    verify_pdf_equivalence(&input, &output, 1024 * 1024)?;
+
+    let mut optimized = Document::load_mem(&output)?;
+    let catalog = optimized.catalog()?;
+    let acroform = catalog.get_deref(b"AcroForm", &optimized)?.as_dict()?;
+    let (_, field) = optimized.dereference(&acroform.get(b"Fields")?.as_array()?[0])?;
+    let appearance = field
+        .as_dict()?
+        .get(b"AP")?
+        .as_dict()?
+        .get(b"N")?
+        .as_reference()?;
+    let resource_form = acroform
+        .get(b"DR")?
+        .as_dict()?
+        .get(b"XObject")?
+        .as_dict()?
+        .get(b"Fm")?
+        .as_reference()?;
+    assert_eq!(appearance, resource_form);
+    let (_, xfa) = optimized.dereference(&acroform.get(b"XFA")?.as_array()?[1])?;
+    assert_eq!(xfa.as_stream()?.content, b"<template/>");
+
+    let names = catalog.get_deref(b"Names", &optimized)?.as_dict()?;
+    let dests = names.get_deref(b"Dests", &optimized)?.as_dict()?;
+    let page_ref = &dests.get(b"Names")?.as_array()?[1].as_array()?[0];
+    assert!(optimized
+        .dereference(page_ref)?
+        .1
+        .as_dict()?
+        .has_type(b"Page"));
+    let files = names.get_deref(b"EmbeddedFiles", &optimized)?.as_dict()?;
+    let (_, filespec) = optimized.dereference(&files.get(b"Names")?.as_array()?[1])?;
+    assert!(filespec
+        .as_dict()?
+        .get(b"EF")?
+        .as_dict()?
+        .get_deref(b"F", &optimized)?
+        .as_stream()?
+        .dict
+        .has_type(b"EmbeddedFile"));
+    let ocprops = catalog.get_deref(b"OCProperties", &optimized)?.as_dict()?;
+    let (_, group) = optimized.dereference(&ocprops.get(b"OCGs")?.as_array()?[0])?;
+    assert!(group.as_dict()?.has_type(b"OCG"));
+    let structure = catalog
+        .get_deref(b"StructTreeRoot", &optimized)?
+        .as_dict()?;
+    let element = structure.get_deref(b"K", &optimized)?.as_dict()?;
+    assert!(element
+        .get_deref(b"P", &optimized)?
+        .as_dict()?
+        .has_type(b"StructTreeRoot"));
+    let outlines = catalog.get_deref(b"Outlines", &optimized)?.as_dict()?;
+    assert_eq!(outlines.get(b"First")?, outlines.get(b"Last")?);
+    assert_eq!(
+        outlines
+            .get_deref(b"First", &optimized)?
+            .as_dict()?
+            .get(b"Dest")?
+            .as_array()?[0],
+        *page_ref
+    );
+
+    let stream = optimized.get_object_mut(resource_form)?.as_stream_mut()?;
+    stream.dict.remove(b"Filter");
+    stream.set_content(b"q 1 0 0 1 2 3 cm Q".to_vec());
+    let corrupted = save_classic_bytes(&mut optimized)?;
+    assert!(matches!(
+        verify_pdf_equivalence(&input, &corrupted, 1024 * 1024),
+        Err(Error::ContentMismatch(_))
+    ));
+    Ok(())
+}

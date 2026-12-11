@@ -9,9 +9,9 @@
 //! - Saving with PDF 1.5 object streams and cross-reference streams (supported by `lopdf` 0.48)
 //!
 //! Encrypted PDFs and digitally signed PDFs (`/ByteRange`) are rejected. Every output is
-//! validated via `engine_lopdf` and checked byte-for-byte against the input's page count and
-//! decoded `/Contents` streams. If the optimized output is larger than the input, the original
-//! input bytes are returned unchanged.
+//! validated via `engine_lopdf` and checked against the input's page count and reachable
+//! object graph, including stream payload hashes. The input is returned unchanged if the
+//! verification budget is exhausted or the optimized PDF is larger.
 
 mod dedup;
 mod streams;
@@ -28,6 +28,8 @@ use crate::verify::{verify_output_against_snapshot, DocumentSnapshot};
 
 /// Default per-stream decompression cap (64 MiB) to defend against decompression bombs.
 pub const DEFAULT_MAX_STREAM_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+
+const MAX_TOTAL_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
 /// Configuration for [`optimize`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +68,7 @@ pub struct Report {
     pub recompressed_streams: usize,
     /// Number of duplicate objects merged into existing canonical objects.
     pub deduplicated_objects: usize,
-    /// `true` when the optimized PDF was larger than the input, so the original bytes were returned.
+    /// `true` when the original was kept due to output size or the verification budget.
     pub kept_original: bool,
 }
 
@@ -81,6 +83,8 @@ pub enum Error {
     InvalidPdf(String),
     #[error("stream decompressed size exceeds limit of {limit} bytes")]
     DecompressionLimitExceeded { limit: usize },
+    #[error("total stream decompression exceeds verification limit of {limit} bytes")]
+    TotalDecompressionLimitExceeded { limit: usize },
     #[error("output validation failed: {0}")]
     ValidationFailed(String),
     #[error("content verification failed: {0}")]
@@ -92,13 +96,18 @@ pub enum Error {
 /// Losslessly optimize a PDF byte buffer.
 ///
 /// Rejects encrypted PDFs and digitally signed PDFs (`/ByteRange`). Validates the optimized PDF
-/// with `engine_lopdf` and verifies that page count and every page's decoded `/Contents` match
-/// the input byte-for-byte. If optimization increases the byte size, returns the original input.
+/// with `engine_lopdf` and compares the reachable object graphs and stream payload hashes.
+/// Returns the input if the output is larger or the cumulative verification budget is exhausted.
 pub fn optimize(input: &[u8], options: Options) -> Result<(Vec<u8>, Report), Error> {
-    let mut document = load_and_check_input(input, options.max_stream_decompressed_bytes)?;
-    let baseline =
-        DocumentSnapshot::capture(&document, options.max_stream_decompressed_bytes, false)?;
+    optimize_with_budget(input, options, MAX_TOTAL_DECOMPRESSED_BYTES)
+}
 
+fn optimize_with_budget(
+    input: &[u8],
+    options: Options,
+    max_total: usize,
+) -> Result<(Vec<u8>, Report), Error> {
+    let mut document = load_and_check_input(input, options.max_stream_decompressed_bytes)?;
     // Strip regenerated structural streams (ObjStm/XRef) before counting user object removals.
     strip_structural_containers(&mut document);
 
@@ -110,6 +119,16 @@ pub fn optimize(input: &[u8], options: Options) -> Result<(Vec<u8>, Report), Err
     }
 
     let mut removed_objects = prune_unreachable(&mut document);
+    let baseline = match DocumentSnapshot::capture(
+        &document,
+        options.max_stream_decompressed_bytes,
+        max_total,
+        false,
+    ) {
+        Ok(baseline) => baseline,
+        Err(Error::TotalDecompressionLimitExceeded { .. }) => return Ok(keep_original(input)),
+        Err(err) => return Err(err),
+    };
     let recompressed_streams =
         recompress_streams(&mut document, options.max_stream_decompressed_bytes)?;
     let deduplicated_objects = deduplicate_objects(&mut document);
@@ -120,21 +139,19 @@ pub fn optimize(input: &[u8], options: Options) -> Result<(Vec<u8>, Report), Err
 
     let output = serialize_best(&mut document, input.len(), options.use_object_streams)?;
 
-    // Always validate and verify byte-for-byte content equivalence before returning.
-    verify_output_against_snapshot(&baseline, &output, options.max_stream_decompressed_bytes)?;
-
+    drop(document);
+    match verify_output_against_snapshot(
+        &baseline,
+        &output,
+        options.max_stream_decompressed_bytes,
+        max_total,
+    ) {
+        Ok(()) => {}
+        Err(Error::TotalDecompressionLimitExceeded { .. }) => return Ok(keep_original(input)),
+        Err(err) => return Err(err),
+    }
     if output.len() > input.len() {
-        return Ok((
-            input.to_vec(),
-            Report {
-                input_size: input.len(),
-                output_size: input.len(),
-                removed_objects: 0,
-                recompressed_streams: 0,
-                deduplicated_objects: 0,
-                kept_original: true,
-            },
-        ));
+        return Ok(keep_original(input));
     }
 
     let output_size = output.len();
@@ -151,16 +168,40 @@ pub fn optimize(input: &[u8], options: Options) -> Result<(Vec<u8>, Report), Err
     ))
 }
 
-/// Verify that `candidate` passes `engine_lopdf` validation and matches `original` in page count
-/// and byte-for-byte decoded `/Contents` for every page.
+fn keep_original(input: &[u8]) -> (Vec<u8>, Report) {
+    (
+        input.to_vec(),
+        Report {
+            input_size: input.len(),
+            output_size: input.len(),
+            removed_objects: 0,
+            recompressed_streams: 0,
+            deduplicated_objects: 0,
+            kept_original: true,
+        },
+    )
+}
+
+/// Verify structure, page count, and the reachable object graph including stream payloads.
 pub fn verify_pdf_equivalence(
     original: &[u8],
     candidate: &[u8],
     max_stream_decompressed_bytes: usize,
 ) -> Result<(), Error> {
     let original_doc = load_and_check_input(original, max_stream_decompressed_bytes)?;
-    let expected = DocumentSnapshot::capture(&original_doc, max_stream_decompressed_bytes, false)?;
-    verify_output_against_snapshot(&expected, candidate, max_stream_decompressed_bytes)
+    let expected = DocumentSnapshot::capture(
+        &original_doc,
+        max_stream_decompressed_bytes,
+        MAX_TOTAL_DECOMPRESSED_BYTES,
+        false,
+    )?;
+    drop(original_doc);
+    verify_output_against_snapshot(
+        &expected,
+        candidate,
+        max_stream_decompressed_bytes,
+        MAX_TOTAL_DECOMPRESSED_BYTES,
+    )
 }
 
 fn load_and_check_input(bytes: &[u8], max_decompressed_bytes: usize) -> Result<Document, Error> {
@@ -435,4 +476,54 @@ fn serialize_classic(document: &mut Document) -> Result<Vec<u8>, Error> {
     document.reference_table.cross_reference_type = prev_xref_type;
     res?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::{dictionary, Stream};
+
+    #[test]
+    fn shared_streams_are_charged_once_and_total_budget_keeps_input(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        const STREAM_BYTES: usize = 32 * 1024;
+        let mut doc = Document::with_version("1.4");
+        let pages = doc.new_object_id();
+        let mut contents = Stream::new(Dictionary::new(), vec![b' '; STREAM_BYTES]);
+        contents.compress()?;
+        let shared = doc.add_object(contents.clone());
+        let second = doc.add_object(contents);
+        let kids: Vec<_> = (0..128)
+            .map(|index| {
+                doc.add_object(dictionary! {
+                    "Type" => "Page", "Parent" => pages,
+                    "Contents" => if index == 0 { second } else { shared },
+                })
+                .into()
+            })
+            .collect();
+        doc.objects.insert(
+            pages,
+            dictionary! {
+                "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids,
+                "MediaBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            }
+            .into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let input = serialize_classic(&mut doc)?;
+
+        let (output, report) = optimize_with_budget(&input, Options::default(), 2 * STREAM_BYTES)?;
+        assert!(!report.kept_original);
+        assert_eq!(report.deduplicated_objects, 1);
+        assert!(output.len() < input.len());
+
+        let (output, report) =
+            optimize_with_budget(&input, Options::default(), 2 * STREAM_BYTES - 1)?;
+        assert!(report.kept_original);
+        assert_eq!(output, input);
+        assert_eq!(report.recompressed_streams, 0);
+        Ok(())
+    }
 }

@@ -1,42 +1,209 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use lopdf::{DecompressError, Document, LoadOptions, Object, ObjectId};
+use lopdf::{DecompressError, Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
+use sha2::{Digest, Sha256};
 
-use crate::streams::{decode_stream_for_verification, DecodedStreamContent};
+use crate::streams::{decode_stream_for_verification, DecodeError, VerificationPayload};
 use crate::Error;
 
-/// Snapshot of a PDF's page count and decoded `/Contents` streams in page order.
-#[derive(Debug, Clone, PartialEq)]
+/// A reachable object graph whose stream bodies are replaced by SHA-256 digests.
 pub(crate) struct DocumentSnapshot {
-    pub(crate) pages: Vec<Vec<DecodedStreamContent>>,
+    roots: Dictionary,
+    objects: HashMap<ObjectId, Object>,
+    pages: usize,
 }
 
 impl DocumentSnapshot {
     pub(crate) fn capture(
         document: &Document,
-        max_decompressed_bytes: usize,
+        max_stream: usize,
+        max_total: usize,
         is_output: bool,
     ) -> Result<Self, Error> {
-        let page_ids = collect_page_ids_in_order(document, is_output)?;
-        let mut pages = Vec::with_capacity(page_ids.len());
-        for page_id in page_ids {
-            let page_dict = document
-                .get_dictionary(page_id)
-                .map_err(|err| map_struct_err(err.to_string(), is_output))?;
-            let streams =
-                capture_page_contents(document, page_dict, max_decompressed_bytes, is_output)?;
-            pages.push(streams);
+        let pages = collect_page_ids_in_order(document, is_output)?.len();
+        let mut roots = Dictionary::new();
+        let mut capture = GraphCapture {
+            document,
+            max_stream,
+            max_total,
+            remaining: max_total,
+            is_output,
+            pending: Vec::new(),
+        };
+        for key in [b"Root".as_slice(), b"Info"] {
+            if let Ok(value) = document.trailer.get(key) {
+                roots.set(key.to_vec(), capture.object(value)?);
+            }
         }
-        Ok(Self { pages })
+        let mut objects = HashMap::new();
+        while let Some(id) = capture.pending.pop() {
+            if let std::collections::hash_map::Entry::Vacant(entry) = objects.entry(id) {
+                let object = document.objects.get(&id).ok_or_else(|| {
+                    map_struct_err(format!("missing referenced object {id:?}"), is_output)
+                })?;
+                entry.insert(capture.object(object)?);
+            }
+        }
+        Ok(Self {
+            roots,
+            objects,
+            pages,
+        })
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        let mut pending = Vec::new();
+        let mut visited = HashSet::new();
+        if !pair_dicts(&self.roots, &other.roots, &mut pending) {
+            return false;
+        }
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (Object::Reference(a), Object::Reference(b)) => {
+                    // Deduplication may map several input IDs to one output ID.
+                    if visited.insert((*a, *b)) {
+                        let (Some(left), Some(right)) = (self.objects.get(a), other.objects.get(b))
+                        else {
+                            return false;
+                        };
+                        pending.push((left, right));
+                    }
+                }
+                (Object::Array(a), Object::Array(b)) if a.len() == b.len() => {
+                    pending.extend(a.iter().zip(b));
+                }
+                (Object::Dictionary(a), Object::Dictionary(b)) => {
+                    if !pair_dicts(a, b, &mut pending) {
+                        return false;
+                    }
+                }
+                (Object::Stream(a), Object::Stream(b)) => {
+                    if a.content != b.content || !pair_dicts(&a.dict, &b.dict, &mut pending) {
+                        return false;
+                    }
+                }
+                (Object::Real(a), Object::Integer(b)) | (Object::Integer(b), Object::Real(a))
+                    if *a == *b as f64 => {}
+                (Object::String(a, _), Object::String(b, _)) if a == b => {}
+                (
+                    Object::Reference(_)
+                    | Object::Array(_)
+                    | Object::Dictionary(_)
+                    | Object::Stream(_),
+                    _,
+                ) => {
+                    return false;
+                }
+                _ if left == right => {}
+                _ => return false,
+            }
+        }
+        true
     }
 }
 
-/// Validate `candidate` using `engine_lopdf` and verify page count and every page's decoded
-/// `/Contents` match `expected` byte-for-byte.
+fn pair_dicts<'a>(
+    left: &'a Dictionary,
+    right: &'a Dictionary,
+    pending: &mut Vec<(&'a Object, &'a Object)>,
+) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|(key, value)| {
+            let Ok(other) = right.get(key) else {
+                return false;
+            };
+            pending.push((value, other));
+            true
+        })
+}
+
+struct GraphCapture<'a> {
+    document: &'a Document,
+    max_stream: usize,
+    max_total: usize,
+    remaining: usize,
+    is_output: bool,
+    pending: Vec<ObjectId>,
+}
+
+impl GraphCapture<'_> {
+    fn object(&mut self, object: &Object) -> Result<Object, Error> {
+        Ok(match object {
+            Object::Reference(id) => {
+                self.pending.push(*id);
+                Object::Reference(*id)
+            }
+            Object::Array(items) => Object::Array(
+                items
+                    .iter()
+                    .map(|item| self.object(item))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Object::Dictionary(dict) => Object::Dictionary(self.dict(dict, &[])?),
+            Object::Stream(stream) => Object::Stream(self.stream(stream)?),
+            other => other.clone(),
+        })
+    }
+
+    fn dict(&mut self, dict: &Dictionary, skip: &[&[u8]]) -> Result<Dictionary, Error> {
+        let mut result = Dictionary::new();
+        for (key, value) in dict {
+            if !skip.contains(&key.as_slice()) {
+                result.set(key.clone(), self.object(value)?);
+            }
+        }
+        Ok(result)
+    }
+
+    fn stream(&mut self, stream: &Stream) -> Result<Stream, Error> {
+        let limit = self.max_stream.min(self.remaining);
+        let decoded = decode_stream_for_verification(self.document, stream, limit).map_err(
+            |err| match err {
+                DecodeError::LimitExceeded { .. } if self.remaining < self.max_stream => {
+                    Error::TotalDecompressionLimitExceeded {
+                        limit: self.max_total,
+                    }
+                }
+                DecodeError::LimitExceeded { limit } => Error::DecompressionLimitExceeded { limit },
+                DecodeError::UnsupportedOrCorrupt if self.is_output => {
+                    Error::ContentMismatch("failed to decode a reachable stream".to_owned())
+                }
+                DecodeError::UnsupportedOrCorrupt => {
+                    Error::InvalidPdf("failed to decode a reachable stream".to_owned())
+                }
+            },
+        )?;
+        let (digest, skip): (Vec<u8>, &[&[u8]]) = match decoded {
+            VerificationPayload::Plain(bytes) => {
+                self.remaining -= bytes.len();
+                let mut digest = vec![1];
+                digest.extend_from_slice(&Sha256::digest(bytes));
+                (digest, &[b"Length", b"Filter", b"DecodeParms", b"DP"])
+            }
+            VerificationPayload::Preserved(bytes) => {
+                self.remaining -= bytes.len();
+                let mut digest = vec![2];
+                digest.extend_from_slice(&Sha256::digest(bytes));
+                digest.extend_from_slice(&Sha256::digest(&stream.content));
+                (digest, &[b"Length"])
+            }
+            VerificationPayload::Opaque => {
+                let mut digest = vec![0];
+                digest.extend_from_slice(&Sha256::digest(&stream.content));
+                (digest, &[b"Length"])
+            }
+        };
+        let mut snapshot = Stream::new(self.dict(&stream.dict, skip)?, digest);
+        snapshot.dict.remove(b"Length");
+        Ok(snapshot)
+    }
+}
+
 pub(crate) fn verify_output_against_snapshot(
     expected: &DocumentSnapshot,
     candidate: &[u8],
     max_decompressed_bytes: usize,
+    max_total: usize,
 ) -> Result<(), Error> {
     let load_options = LoadOptions {
         strict: true,
@@ -56,30 +223,21 @@ pub(crate) fn verify_output_against_snapshot(
         ));
     }
 
+    let actual = DocumentSnapshot::capture(&output_doc, max_decompressed_bytes, max_total, true)?;
+    drop(output_doc);
     let validated_pages = engine_lopdf::validate_bytes(candidate)
         .map_err(|err| Error::ValidationFailed(err.to_string()))?;
-
-    let actual = DocumentSnapshot::capture(&output_doc, max_decompressed_bytes, true)?;
-    if validated_pages != expected.pages.len() || actual.pages.len() != expected.pages.len() {
+    if validated_pages != expected.pages || actual.pages != expected.pages {
         return Err(Error::ContentMismatch(format!(
-            "page count changed: expected {}, got {} (validated: {})",
-            expected.pages.len(),
-            actual.pages.len(),
-            validated_pages
+            "page count changed: expected {}, got {} (validated: {validated_pages})",
+            expected.pages, actual.pages
         )));
     }
-
-    for (index, (expected_page, actual_page)) in
-        expected.pages.iter().zip(actual.pages.iter()).enumerate()
-    {
-        if expected_page != actual_page {
-            return Err(Error::ContentMismatch(format!(
-                "decoded /Contents of page {} do not match byte-for-byte",
-                index + 1
-            )));
-        }
+    if !expected.matches(&actual) {
+        return Err(Error::ContentMismatch(
+            "reachable object graph or stream payload changed".to_owned(),
+        ));
     }
-
     Ok(())
 }
 
@@ -125,7 +283,10 @@ fn collect_page_ids_in_order(document: &Document, is_output: bool) -> Result<Vec
                     stack.push(kid_id);
                 }
             }
-            b"Page" => pages.push(id),
+            b"Page" => {
+                check_page_contents(document, dict, is_output)?;
+                pages.push(id);
+            }
             _ => {
                 return Err(map_struct_err(
                     "unexpected page tree entry type".to_owned(),
@@ -138,44 +299,27 @@ fn collect_page_ids_in_order(document: &Document, is_output: bool) -> Result<Vec
     Ok(pages)
 }
 
-fn capture_page_contents(
+fn check_page_contents(
     document: &Document,
-    page_dict: &lopdf::Dictionary,
-    max_decompressed_bytes: usize,
+    page: &Dictionary,
     is_output: bool,
-) -> Result<Vec<DecodedStreamContent>, Error> {
-    let Ok(contents_raw) = page_dict.get(b"Contents") else {
-        return Ok(Vec::new());
+) -> Result<(), Error> {
+    let Ok(contents) = page.get(b"Contents") else {
+        return Ok(());
     };
-    let (_, resolved) = document
-        .dereference(contents_raw)
+    let (_, contents) = document
+        .dereference(contents)
         .map_err(|err| map_struct_err(err.to_string(), is_output))?;
-
-    match resolved {
-        Object::Null => Ok(Vec::new()),
-        Object::Stream(stream) => Ok(vec![decode_stream_for_verification(
-            document,
-            stream,
-            max_decompressed_bytes,
-            is_output,
-        )?]),
+    match contents {
+        Object::Null | Object::Stream(_) => Ok(()),
         Object::Array(items) => {
-            let mut decoded = Vec::with_capacity(items.len());
             for item in items {
-                let (_, item_obj) = document
+                document
                     .dereference(item)
+                    .and_then(|(_, value)| value.as_stream())
                     .map_err(|err| map_struct_err(err.to_string(), is_output))?;
-                let stream = item_obj
-                    .as_stream()
-                    .map_err(|err| map_struct_err(err.to_string(), is_output))?;
-                decoded.push(decode_stream_for_verification(
-                    document,
-                    stream,
-                    max_decompressed_bytes,
-                    is_output,
-                )?);
             }
-            Ok(decoded)
+            Ok(())
         }
         _ => Err(map_struct_err(
             "page /Contents must be a stream or array of streams".to_owned(),
