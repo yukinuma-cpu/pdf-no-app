@@ -51,6 +51,15 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 なし（2026-12-10 時点で C1・C3・C4・C5・C6・A1・A2・A3 は統合済み）。
 
+2026-12-11 21:22 に Codex の利用上限が解除され、現在利用中。
+
+| ブランチ | 担当 | 内容・状態 |
+|---|---|---|
+| `lab/ocr-paddle` | Codex | PaddleOCR の採点・傾き補正 |
+| `poc/ocr-unbundled` | Codex | OCR モデルの取得ゲートを実装。CI の検査結果待ち |
+| `fix/ios-device-password` | Codex | iPhone 実機でのパスワード付き PDF 誤拒否の診断（`testlab/ios-pwdiag` で実機検証） |
+| `feat/pen-presets` | Codex | ペン・ハイライトのプリセット（#75、CI 実行中） |
+
 ## 完了したタスク
 
 | ID | 委譲先 | PR | 相互レビュー | 備考 |

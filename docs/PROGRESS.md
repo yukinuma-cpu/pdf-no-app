@@ -68,6 +68,8 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
   - #45 S1 OS の共有シートで共有（RD-20）
   - #46 W1 ページ番号・テキスト透かし（新 crate `page_overlays`、RD-21）
 
+- [x] **I1 画像↔PDF 変換**（#55）、**手書き署名**、**圧縮・画質調整**（UI は #68）。
+
 ## 未検証（完了扱いにしない）
 - ADR-0011 の生成物移行を実装。CI の Linux/macOS で生成、バイナリのキャッシュ、ジョブ時間、artifact を確認する。
 - 原点ずれ・回転ページでの注釈配置（RD-17）
@@ -83,10 +85,12 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 
 ## 次に実行する具体的な作業
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
-1. I1 画像↔PDF 変換（M4。Codex 上限解除 2026-12-12 13:35 後に Codex へ）
-2. 手書き署名（M4）、圧縮・画質調整（M4）
-3. RD-16〜RD-21 を実機で確認
-4. （R1 前）主要画面のスクリーンショット取得
+1. ペン・ハイライトのプリセット（#75、CI 実行中）の結果を確認する。
+2. iPhone 実機でパスワード付き PDF が誤拒否される問題を調査する（`fix/ios-device-password`、`testlab/ios-pwdiag`）。
+3. OCR は `lab/ocr-paddle` で採点・傾き補正を進め、`poc/ocr-unbundled` の取得ゲートの CI 結果を確認する。エンジン非依存の Rust 後処理の調査・設計を進める（[P08 比較調査](research/p08-ocr-ondemand.md)、[後処理の設計](research/p08-ocr-postprocess.md)）。
+4. Firebase Test Lab は 2026-12-11 に無料枠の 1 日上限（`TEST_QUOTA_EXCEEDED`）に達し、Android タブレットは未実行。翌日の 2026-12-12 に再実行する。
+5. RD-16〜RD-28 を実機で確認する。
+6. （R1 前）主要画面のスクリーンショットを取得する。
 
 ## 問題・未解決
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
