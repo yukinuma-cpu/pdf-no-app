@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import 'reader_toolbar_layout.dart';
@@ -107,8 +108,19 @@ class _ReaderToolbarCustomizePageState
                         index: index,
                         enabled: !_saving,
                         child: Semantics(
+                          container: true,
                           label: '${readerToolbarItemLabels[item]}を並べ替え',
                           button: true,
+                          // Dragging is not available to screen readers and
+                          // keyboards, so offer one-step moves as actions.
+                          customSemanticsActions: {
+                            if (index > 0)
+                              const CustomSemanticsAction(label: '上へ移動'): () =>
+                                  _update(_layout.move(index, index - 1)),
+                            if (index < _layout.items.length - 1)
+                              const CustomSemanticsAction(label: '下へ移動'): () =>
+                                  _update(_layout.move(index, index + 2)),
+                          },
                           child: const Padding(
                             padding: EdgeInsets.all(12),
                             child: Icon(Icons.drag_handle),
