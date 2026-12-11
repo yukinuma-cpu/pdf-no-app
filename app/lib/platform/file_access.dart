@@ -52,8 +52,22 @@ abstract class FileAccessApi {
 }
 
 /// Native errors are propagated as [PlatformException] with the channel code.
-class FileAccess implements FileAccessApi {
+class FileAccess implements FileAccessApi, ImagePickerApi {
   const FileAccess();
+
+  @override
+  Future<List<PickedImage>> pickImages() async {
+    final images = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'pickImages',
+    );
+    return [
+      for (final image in images ?? const [])
+        PickedImage(
+          image['displayName'] as String,
+          image['bytes'] as Uint8List,
+        ),
+    ];
+  }
 
   static const _channel = MethodChannel('pdfnoapp/file_access');
 
@@ -134,4 +148,15 @@ class FileAccess implements FileAccessApi {
   @override
   Future<void> forget(String documentKey) =>
       _channel.invokeMethod<void>('forget', {'documentKey': documentKey});
+}
+
+class PickedImage {
+  const PickedImage(this.displayName, this.bytes);
+
+  final String displayName;
+  final Uint8List bytes;
+}
+
+abstract interface class ImagePickerApi {
+  Future<List<PickedImage>> pickImages();
 }

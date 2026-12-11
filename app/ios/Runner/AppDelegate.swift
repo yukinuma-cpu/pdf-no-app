@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Flutter
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -65,6 +66,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private var handles: [String: Access] = [:]
   private var pickerResult: FlutterResult?
   private var exporting = false
+  private var pickingImages = false
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/file_access", binaryMessenger: messenger)
@@ -87,6 +89,8 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     switch call.method {
     case "pickPdfs":
       pick(multiple: arguments["multiple"] as? Bool ?? true, result: result)
+    case "pickImages":
+      pick(multiple: true, type: .image, result: result)
     case "exportPdf":
       do {
         let path = try string("sourcePath", in: arguments)
@@ -198,13 +202,14 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return FlutterError(code: code, message: failure.localizedDescription, details: nil)
   }
 
-  private func pick(multiple: Bool, result: @escaping FlutterResult) {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: false)
+  private func pick(multiple: Bool, type: UTType = .pdf, result: @escaping FlutterResult) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: false)
     picker.allowsMultipleSelection = multiple
-    presentPicker(picker, exporting: false, result: result)
+    presentPicker(picker, exporting: false, images: type == .image, result: result)
   }
 
   private func presentPicker(_ picker: UIDocumentPickerViewController, exporting: Bool,
+                             images: Bool = false,
                              result: @escaping FlutterResult) {
     guard pickerResult == nil,
       let window = UIApplication.shared.connectedScenes
@@ -221,6 +226,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     picker.presentationController?.delegate = self
     pickerResult = result
     self.exporting = exporting
+    self.pickingImages = images
     presenter.present(picker, animated: true)
   }
 
@@ -236,6 +242,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     let result = pickerResult
     pickerResult = nil
     exporting = false
+    pickingImages = false
     result?(FlutterError(code: "cancelled", message: "No PDF selected", details: nil))
   }
 
@@ -251,8 +258,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
       return
     }
+    let images = pickingImages
+    pickingImages = false
     runIO(result) {
       guard !urls.isEmpty else { throw AccessError("cancelled", "No PDF selected") }
+      if images { return try Self.readImages(urls) }
       let selected = try urls.map { url -> (String, Data, [String: Any]) in
         guard url.startAccessingSecurityScopedResource() else {
           throw Self.permissionLost()
@@ -272,6 +282,62 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
       for (id, data, _) in selected { self.defaults.set(data, forKey: "bm:" + id) }
       return selected.map { $0.2 }
+    }
+  }
+
+  private static func readImages(_ urls: [URL]) throws -> [[String: Any]] {
+    guard urls.count <= 50 else { throw AccessError("image_limit", "画像は50枚まで選択できます。") }
+    var inputRemaining = 64 * 1024 * 1024
+    var outputRemaining = inputRemaining
+    return try urls.map { url in
+      try autoreleasepool {
+        guard url.startAccessingSecurityScopedResource() else { throw permissionLost() }
+        defer { url.stopAccessingSecurityScopedResource() }
+        var coordinationError: NSError?
+        var readResult: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+          readResult = Result {
+            let handle = try FileHandle(forReadingFrom: readable)
+            defer { try? handle.close() }
+            var data = Data()
+            while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+              inputRemaining -= chunk.count
+              guard inputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+              data.append(chunk)
+            }
+            return data
+          }
+        }
+        if let coordinationError = coordinationError { throw coordinationError }
+        guard let readResult = readResult else { throw AccessError("io_error", "画像を読み込めませんでした。") }
+        let bytes = try normalizeImage(readResult.get())
+        outputRemaining -= bytes.count
+        guard outputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+        return ["displayName": url.lastPathComponent, "bytes": FlutterStandardTypedData(bytes: bytes)]
+      }
+    }
+  }
+
+  static func normalizeImage(_ data: Data) throws -> Data {
+    if data.starts(with: [0xff, 0xd8]) || data.starts(with: [0x89, 80, 78, 71, 13, 10, 26, 10]) {
+      return data
+    }
+    let invalid = AccessError("image_decode", "画像を読み込めませんでした。")
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+          let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
+          width > 0, height > 0 else { throw invalid }
+    guard width <= 12_582_912 / height else { throw AccessError("image_limit", "画像が大きすぎます。") }
+    guard let image = UIImage(data: data) else { throw invalid }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: image.size, format: format).jpegData(withCompressionQuality: 0.92) { context in
+      let rect = CGRect(origin: .zero, size: image.size)
+      context.cgContext.setFillColor(UIColor.white.cgColor)
+      context.cgContext.fill(rect)
+      image.draw(in: rect)
     }
   }
 
