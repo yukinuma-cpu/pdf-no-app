@@ -180,12 +180,31 @@ class WorkspacePageState extends State<WorkspacePage> {
   }) async {
     if (!mounted) return false;
     try {
-      final next = await widget.documents.open(
-        _w,
+      final before = _w;
+      var next = await widget.documents.open(
+        before,
         document,
         widget.ids,
         restore: false,
       );
+      if (mounted && !identical(before, _w)) {
+        // The user changed the workspace (e.g. closed a tab) while the shared
+        // file was being opened. Re-apply only the new view to the current
+        // workspace instead of replacing it with one built from the old state.
+        final added = next.allViews
+            .where((view) => !before.allViews.any((old) => old.id == view.id))
+            .firstOrNull;
+        if (added != null) {
+          next = _w.openDocument(
+            added.documentKey,
+            () => added.id,
+            page: added.page,
+            zoom: added.savedZoom,
+          );
+        } else {
+          next = _w;
+        }
+      }
       if (!mounted) {
         final added = next.allViews.firstWhere(
           (view) => !_w.allViews.any((existing) => existing.id == view.id),

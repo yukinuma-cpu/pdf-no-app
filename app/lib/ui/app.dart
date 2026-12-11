@@ -552,6 +552,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _workspaceTransitioning = false;
       if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
     });
