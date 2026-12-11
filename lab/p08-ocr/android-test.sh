@@ -127,6 +127,33 @@ snapshot_uid_stats() {
   adb shell dumpsys netstats detail > "$out/netstats-$phase.txt"
 }
 
+# Play ストア付きイメージは起動直後に Google Play 開発者サービスを自己更新し、その間に
+# GMS のコードを読み込んだアプリを巻き添えで終了させる（2026-12-11 run 48751392736、signal 9）。
+# versionCode が 90 秒変わらず chimera プロバイダが公開されるまで待つ（最大 15 分）。
+wait_for_gms_settled() {
+  local deadline=$(( $(date +%s) + 900 )) last="" stable_since now version
+  while :; do
+    now=$(date +%s)
+    version=$(adb shell dumpsys package com.google.android.gms | grep -m1 -o 'versionCode=[0-9]*' || true)
+    if adb shell dumpsys activity providers 2>/dev/null | grep -q 'com.google.android.gms.chimera'; then
+      version="$version chimera"
+    fi
+    if [[ "$version" != "$last" ]]; then
+      printf '%s\t%s\n' "$now" "$version" >> "$out/gms-settle.tsv"
+      last=$version
+      stable_since=$now
+    fi
+    if [[ "$version" == *chimera && $(( now - stable_since )) -ge 90 ]]; then
+      return 0
+    fi
+    if (( now > deadline )); then
+      echo "Google Play services did not settle within 15 minutes" >&2
+      return 1
+    fi
+    sleep 10
+  done
+}
+
 if [[ "$variant" == install ]]; then
   adb shell pm list packages > "$out/packages.txt"
   if grep -q '^package:com\.google\.android\.gms[[:space:]]*$' "$out/packages.txt"; then
@@ -140,6 +167,7 @@ if [[ "$variant" == install ]]; then
 fi
 
 configure_network online
+wait_for_gms_settled
 if [[ "$variant" == baseline ]]; then
   install_apks "$apk_dir"
 else
