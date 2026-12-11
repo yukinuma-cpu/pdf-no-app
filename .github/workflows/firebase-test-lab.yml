@@ -69,7 +69,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
       - name: Build debug app APK
         if: env.ANDROID_TEST_TYPE != 'instrumentation'
         run: flutter build apk --debug
@@ -225,7 +227,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
       # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。

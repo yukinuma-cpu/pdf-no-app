@@ -17,3 +17,7 @@ FRB 2.13.0 を採用（バージョンは `=2.13.0` で固定し、更新は意�
 ## 未検証
 - 大きなバッファ（描画結果等）のコピー回数とスループット（integration_test で計測予定）
 - 実機での動作（エミュレータ/シミュレータの integration_test を CI に追加済み）
+
+## 運用補足（ADR-0011）
+
+CI では [共通 action](../../.github/actions/frb-generate/action.yml) で、Flutter の解析・テスト・ビルド前にバインディングを生成する。生成物は Git の追跡対象外とし、`analyze-test` の `frb-generated` artifact から参照する。リリースの生成手順は [アプリの README](../../app/README.md#ciリリースビルドの準備) を参照。
