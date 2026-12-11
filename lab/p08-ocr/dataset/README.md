@@ -66,7 +66,9 @@ CER は文字列の文字単位編集距離を正解文字数で割ります。�
 - 公開ライセンスの根拠 URL、出典、取得元 URL、SHA-256、横書き/縦書きの方向、個人情報を含まないことを確認する。横書きと縦書きの両方を揃え、氏名・住所・連絡先・識別番号等を含む資料は除外する。
 - 正解テキストの作り方（公開テキストとの対応、または人手での二重転記・照合方法）を記録する。機械 OCR 出力のみを正解にしない。
 
-採用を確認した後、`real_scans.json` に `id`, `category`, `era`, `url`（HTTPS のラスター画像）, `sha256`, `license`, `source`, `writing_direction`, `ground_truth_method` を登録します。登録済みの国立国会図書館スキャンは `era: historical` です。画像は SHA-256 一致時だけ `out/real_scans/` に保存します。照合済みの正解を `out/real_scans/<id>.txt` に用意してから取得スクリプトを実行すると、画像と正解が揃った資料を `out/historical_manifest.json` に登録します。その後 `generate.py` を実行すると、合成データと同じ `out/manifest.json` から採点できます。
+採用を確認した後、`real_scans.json` に `id`, `category`, `era`, `url`（HTTPS のラスター画像）, `sha256`, `license`, `source`, `writing_direction`, `ground_truth_method`, `ground_truth_status` を登録します。登録済みの国立国会図書館スキャンは `era: historical` です。画像は SHA-256 一致時だけ `out/real_scans/` に保存します。正解テキストは保護期間満了作品のみ `ground_truth/<id>.txt`（UTF-8・LF・末尾改行 1 つ）に配置し、取得スクリプトは `ground_truth/<id>.txt` が存在する資料だけを `out/historical_manifest.json` に登録します（未配置の資料は採点対象外として件数とログを出力します）。その後 `generate.py` を実行すると、合成データと同じ `out/manifest.json` から採点できます。
+
+> **注記（正解テキストの状態）:** `ground_truth/<id>.txt` および `real_scans.json` で `"ground_truth_status": "draft-ai"` となっている正解は AI による下書きであり、Claude の抜き取り確認が完了する前は暫定です。
 
 ```powershell
 python lab\p08-ocr\dataset\fetch_real_scans.py
