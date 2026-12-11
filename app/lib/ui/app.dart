@@ -14,6 +14,7 @@ import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
+import '../purchase/purchase_page.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_store.dart';
 import 'pdf_password.dart';
@@ -389,6 +390,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _refreshRecent();
   }
 
+  Future<void> _openPurchases() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PurchasePage(controller: widget.services.purchases),
+    ),
+  );
+
+  void _showLicenses() => showLicensePage(
+    context: context,
+    applicationName: 'PDFのアプリ',
+    applicationLegalese: 'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
+  );
+
   Future<void> _customize() async {
     try {
       final layout = await _layout;
@@ -551,20 +564,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: const Icon(Icons.history),
           ),
           IconButton(
+            tooltip: '広告を削除・応援',
+            onPressed: _restoring ? null : () => unawaited(_openPurchases()),
+            icon: const Icon(Icons.favorite_border),
+          ),
+          IconButton(
             tooltip: 'ホームをカスタマイズ',
             onPressed: _restoring ? null : _customize,
             icon: const Icon(Icons.tune),
           ),
           IconButton(
             tooltip: 'ライセンス',
-            onPressed: _restoring
-                ? null
-                : () => showLicensePage(
-                    context: context,
-                    applicationName: 'PDFのアプリ',
-                    applicationLegalese:
-                        'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
-                  ),
+            onPressed: _restoring ? null : _showLicenses,
             icon: const Icon(Icons.info_outline),
           ),
         ],

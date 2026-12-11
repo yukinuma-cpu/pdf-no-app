@@ -41,6 +41,7 @@ dependencies:
   pdfrx: 3.5.0
   path_provider: 2.1.6
   printing: 5.15.1
+  in_app_purchase: 3.3.2
 
 dev_dependencies:
   flutter_test:
