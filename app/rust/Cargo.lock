@@ -923,6 +923,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_overlays"
+version = "0.0.1"
+dependencies = [
+ "annotations",
+ "engine_lopdf",
+ "lopdf",
+ "pdfapp_core",
+]
+
+[[package]]
 name = "parking_lot_core"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1087,6 +1097,7 @@ dependencies = [
  "flutter_rust_bridge",
  "forms",
  "lopdf",
+ "page_overlays",
  "pdfapp_core",
  "tempfile",
 ]

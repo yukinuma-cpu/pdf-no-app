@@ -126,6 +126,30 @@ impl LopdfEditor {
             .collect()
     }
 
+    /// Resolve and validate zero-based page indices into their page object IDs.
+    pub fn select_page_ids(&self, pages: &[usize]) -> Result<Vec<ObjectId>, EditError> {
+        self.selected(pages)
+    }
+
+    /// Borrow the underlying PDF document for read-only inspection.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// Atomically allocate new objects and apply object updates to the document.
+    ///
+    /// Existing objects should not be mutated in place inside `action`; instead
+    /// return updated `(ObjectId, Object)` entries so that an error leaves the
+    /// document unchanged.
+    pub fn try_update_document<T>(
+        &mut self,
+        action: impl FnOnce(&mut Document) -> Result<(T, Vec<(ObjectId, Object)>), EditError>,
+    ) -> Result<T, EditError> {
+        let (value, updates) = self.allocate(action)?;
+        self.document.objects.extend(updates);
+        Ok(value)
+    }
+
     fn set_pages(&mut self, pages: Vec<ObjectId>) -> Result<(), EditError> {
         set_kids(
             self.document
