@@ -261,7 +261,9 @@ void main() {
 
     fixture.adsGateway.loadFails = true;
     fixture.adsGateway.pendingLoad = null;
-    tester.view.physicalSize = const Size(700, 600);
+    // 360x600 logical at the default 3x ratio: a real phone width (700
+    // physical was 233dp, narrower than any phone, and overflowed the AppBar).
+    tester.view.physicalSize = const Size(1080, 1800);
     await tester.pump();
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.byType(AppBar)), beforeLoad);
