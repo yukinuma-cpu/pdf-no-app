@@ -12,6 +12,7 @@ import '../history/history_page.dart';
 import '../history/history_repository.dart';
 import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
+import '../home/library_button.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../purchase/purchase_page.dart';
@@ -520,6 +521,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       label: const Text('PDFを開く（複数選択可）'),
     ),
     HomeItemType.recentFiles => _recentFiles(),
+    HomeItemType.folders => HomeLibraryButton(
+      fileAccess: widget.services.fileAccess,
+      libraryStore: widget.services.libraryStore,
+      enabled: !_opening && !_restoring,
+      onOpen: (document) => _open(() async => [document], restore: false),
+    ),
     HomeItemType.favorites => OutlinedButton.icon(
       onPressed: _restoring ? null : () => _showHistory(favorites: true),
       icon: const Icon(Icons.star_border),

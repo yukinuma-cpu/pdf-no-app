@@ -4,6 +4,7 @@ import 'documents/document_opener.dart';
 import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
+import 'library/library_store.dart';
 import 'platform/file_access.dart';
 import 'purchase/purchase_controller.dart';
 import 'share/pdf_sharer.dart';
@@ -15,6 +16,7 @@ class AppServices {
     required this.fileAccess,
     required this.settings,
     BookmarkRepository? bookmarks,
+    this.libraryStore,
     this.workspaceStore,
     this.purchases,
     DateTime Function()? clock,
@@ -32,6 +34,7 @@ class AppServices {
   final BookmarkRepository bookmarks;
   final FileAccessApi fileAccess;
   final SettingsStore settings;
+  final LibraryStore? libraryStore;
   final JsonWorkspaceStore? workspaceStore;
   final PurchaseController? purchases;
   final DateTime Function() clock;

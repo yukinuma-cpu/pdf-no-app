@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter_test/flutter_test.dart';
@@ -14,9 +15,20 @@ import 'package:pdf_no_app/legal/licenses.dart';
 import 'package:pdf_no_app/library/library_page.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/ui/workspace_view.dart';
 
 const _timeout = Timeout(Duration(seconds: 60));
 const _narrowSize = Size(320, 480);
+
+class _WorkspaceRouteObserver extends NavigatorObserver {
+  Route<dynamic>? lastPushed;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    lastPushed = route;
+  }
+}
 
 class _MemoryLibraryFs implements LibraryFileSystem {
   final entries = <String, FileSystemEntityType>{
@@ -75,7 +87,8 @@ class _MemoryLibraryFs implements LibraryFileSystem {
   }
 
   @override
-  String localPath(String path) => '/library/$path';
+  String localPath(String path) =>
+      Platform.isWindows ? 'C:/library/$path' : '/library/$path';
 }
 
 void _setViewport(WidgetTester tester, Size size) {
@@ -85,8 +98,13 @@ void _setViewport(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Widget _wrapApp(Widget home, {double textScale = 1.3}) {
+Widget _wrapApp(
+  Widget home, {
+  double textScale = 1.3,
+  List<NavigatorObserver> observers = const [],
+}) {
   return MaterialApp(
+    navigatorObservers: observers,
     builder: (context, child) {
       return MediaQuery(
         data: MediaQuery.of(context)
@@ -337,74 +355,104 @@ void main() {
     timeout: _timeout,
   );
 
-  testWidgets(
-    'HomeCustomizePage and HomeLibraryButton work at 320x480 with textScaler 1.3',
-    (tester) async {
-      _setViewport(tester, _narrowSize);
-      final settings = InMemorySettingsStore();
-      final libraryStore = LibraryStore(_MemoryLibraryFs());
+  testWidgets('Home opens the library at 320x480 with textScaler 1.3', (
+    tester,
+  ) async {
+    _setViewport(tester, _narrowSize);
+    final settings = InMemorySettingsStore();
+    final libraryStore = LibraryStore(_MemoryLibraryFs());
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
 
-      await tester.pumpWidget(
-        _wrapApp(
-          Builder(
-            builder: (context) => Scaffold(
-              body: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  OutlinedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => HomeCustomizePage(
-                            initial: HomeLayout.defaults,
-                            settings: settings,
-                          ),
-                        ),
-                      );
-                    },
-                    child: const Text('カスタマイズを開く'),
-                  ),
-                  HomeLibraryButton(
-                    fileAccess: FakeFileAccess(),
-                    libraryStore: libraryStore,
-                    onOpen: (_) async {},
-                  ),
-                ],
-              ),
-            ),
+    await tester.pumpWidget(
+      _wrapApp(
+        HomePage(
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            settings: settings,
+            fileAccess: FakeFileAccess(),
+            libraryStore: libraryStore,
           ),
+          display: display,
+          onDisplayChanged: (_) async {},
         ),
-      );
-      await _pumpFrames(tester);
+      ),
+    );
+    await _pumpFrames(tester);
 
-      await tester.tap(find.text('カスタマイズを開く'));
-      await _pumpFrames(tester);
+    expect(find.byType(HomeLibraryButton), findsOneWidget);
+    await tester.tap(find.byTooltip('ホームをカスタマイズ'));
+    await _pumpFrames(tester);
 
-      await tester.tap(find.text('起動時に前回のワークスペースを開く'));
-      await _pumpFrames(tester);
-      expect(await settings.loadAutoRestoreWorkspace(), isTrue);
+    await tester.tap(find.text('起動時に前回のワークスペースを開く'));
+    await _pumpFrames(tester);
+    expect(await settings.loadAutoRestoreWorkspace(), isTrue);
 
-      await tester.tap(_iconButton('最近のファイルを削除'));
-      await _pumpFrames(tester);
-      expect((await settings.loadHomeLayout()).items, [HomeItemType.openFiles]);
+    await tester.tap(_iconButton('最近のファイルを削除'));
+    await _pumpFrames(tester);
+    expect((await settings.loadHomeLayout()).items, [
+      HomeItemType.openFiles,
+      HomeItemType.folders,
+    ]);
 
-      await tester.ensureVisible(find.text('最近のファイル'));
-      await tester.tap(find.text('最近のファイル'));
-      await _pumpFrames(tester);
-      expect(
-        (await settings.loadHomeLayout()).items,
-        HomeLayout.defaults.items,
-      );
+    await tester.ensureVisible(find.text('最近のファイル'));
+    await tester.tap(find.text('最近のファイル'));
+    await _pumpFrames(tester);
+    expect((await settings.loadHomeLayout()).items, HomeLayout.defaults.items);
 
-      await tester.tap(find.byType(BackButton));
-      await _pumpFrames(tester);
+    await tester.tap(find.byType(BackButton));
+    await _pumpFrames(tester);
 
-      await tester.tap(find.text('ライブラリ'));
-      await _pumpFrames(tester);
-      expect(find.byType(LibraryPage), findsOneWidget);
-    },
-    timeout: _timeout,
-  );
+    await tester.tap(find.byType(HomeLibraryButton));
+    await _pumpFrames(tester);
+    expect(find.byType(LibraryPage), findsOneWidget);
+  }, timeout: _timeout);
+
+  testWidgets('library selection opens a workspace tab and records history', (
+    tester,
+  ) async {
+    final fs = _MemoryLibraryFs();
+    const name = '文書.pdf';
+    final uri = Uri.file(fs.localPath(name));
+    final path = uri.toFilePath();
+    final files = FakeFileAccess()..files[path] = Uint8List(0);
+    final history = InMemoryHistoryRepository();
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+    final observer = _WorkspaceRouteObserver();
+    await tester.pumpWidget(
+      _wrapApp(
+        HomePage(
+          services: AppServices(
+            history: history,
+            settings: InMemorySettingsStore(),
+            fileAccess: files,
+            libraryStore: LibraryStore(fs),
+          ),
+          display: display,
+          onDisplayChanged: (_) async {},
+        ),
+        observers: [observer],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(HomeLibraryButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(LibraryPage), findsOneWidget);
+    await tester.tap(find.text(name));
+    await tester.idle();
+
+    // Inspect the pushed workspace before rendering starts the native PDF engine.
+    final route = observer.lastPushed as MaterialPageRoute<void>;
+    final workspace = route.builder(
+      tester.element(find.byType(HomePage, skipOffstage: false)),
+    ) as WorkspacePage;
+    expect(workspace.initial.allViews.single.documentKey, uri.toString());
+    expect(files.openHandles.values, [path]);
+    expect((await history.recentDocuments(limit: 8)).single.displayName, name);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'LicensePage renders and navigates back at 320x480 with textScaler 1.3',

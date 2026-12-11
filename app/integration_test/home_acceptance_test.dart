@@ -56,6 +56,10 @@ void main() {
     final remove = find.byTooltip('最近のファイルを削除').hitTestable();
     await waitFor(tester, remove);
     await tap(tester, remove);
+    await saved([HomeItemType.openFiles, HomeItemType.folders]);
+    final removeLibrary = find.byTooltip('ライブラリを削除').hitTestable();
+    await waitFor(tester, removeLibrary);
+    await tap(tester, removeLibrary);
     await saved([HomeItemType.openFiles]);
     final add = find.text('履歴のカレンダー').hitTestable();
     await waitFor(tester, add);
