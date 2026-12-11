@@ -980,19 +980,19 @@ void main() {
     expect(store.rows, hasLength(9));
     final lastStamp = store.rows.values.last;
     await tester.tap(_button('注釈一覧'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     final deleteStamp = find.byKey(
       ValueKey('annotation-delete-${lastStamp.id}'),
     );
     await tester.scrollUntilVisible(deleteStamp, 140);
     await tester.tap(deleteStamp);
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows, hasLength(8));
     await tester.tap(_button('元に戻す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows[lastStamp.id]?.stampPreset, '下書き');
     await tester.tap(_button('やり直す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows, hasLength(8));
     expect(tester.takeException(), isNull);
   });
@@ -1020,12 +1020,12 @@ void main() {
     expect(store.rows.values.single.rect, original.rect);
 
     await tester.tap(_button('注釈一覧'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     await tester.tap(find.byKey(ValueKey('annotation-move-${original.id}')));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(find.text('注釈をドラッグして移動'), findsOneWidget);
     await tester.drag(canvas, const Offset(0, 50));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     final moved = store.rows.values.single;
     expect(moved.lineStart!.y, lessThan(original.lineStart!.y));
     expect(
@@ -1035,22 +1035,22 @@ void main() {
     expect(moved.lineEndEnding, 'OpenArrow');
 
     await tester.tap(_button('元に戻す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows.values.single.rect, original.rect);
     await tester.tap(_button('やり直す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows.values.single.rect, moved.rect);
 
     await tester.tap(_button('注釈一覧'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     await tester.tap(find.byKey(ValueKey('annotation-delete-${original.id}')));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows, isEmpty);
     await tester.tap(_button('元に戻す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows.values.single.rect, moved.rect);
     await tester.tap(_button('やり直す'));
-    await tester.pumpAndSettle();
+    await _showRoute(tester);
     expect(store.rows, isEmpty);
     expect(tester.takeException(), isNull);
   });
