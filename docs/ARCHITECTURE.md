@@ -76,6 +76,12 @@
 - ページ番号とテキスト透かしは、`annotations` が検証用に `engine_lopdf` へ依存する向きと循環させず `annotations::text_font::EmbeddedFont`（Noto Sans JP サブセット）を再利用するため、両者に依存する `page_overlays` crate に配置する。
 - 既存コンテンツストリームは書き換えず前後に `q`/`Q` の独立ストリームを追加し、`/Resources` は継承・共有辞書をページ専用に複製した上で名前衝突を避けて共有フォントと `ExtGState` を登録する。`/Rotate` と `CropBox` を表示座標へ変換して正立配置する。
 
+### M4 画像変換
+
+- 画像入力は Android SAF / iOS UIDocumentPicker の複数選択を使う。ネイティブ側で JPEG/PNG を保持し、OS が対応するその他の画像形式を JPEG に変換する。
+- `image_pdf` は lopdf で PDF を組み立て、既存の厳密な再読込検証を行う。作成画面は pdfrx でもページ数を確認してからライブラリに保存する。
+- PDF の画像書き出しは pdfrx の描画から PNG を生成する。選択ページを DPI とピクセル上限で検査し、ライブラリ内にまとめて保存する。
+
 ## 6. 悪意のあるPDFへの対策
 - パース・描画はタイムアウト付きワーカーで実行。メモリ上限超過時はジョブを中止。
 - JavaScript は実行しない。外部リンクは確認ダイアログ。埋め込みファイルは自動で開かない。

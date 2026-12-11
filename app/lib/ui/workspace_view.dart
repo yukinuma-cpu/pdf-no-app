@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../annotations/annotation_flow.dart';
+import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
 import '../forms/form_flow.dart';
@@ -381,6 +382,19 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (result != null && mounted) await _openOutput(result);
   }, 'PDFを結合できませんでした。');
 
+  Future<void> _exportImages(_PdfReader reader) => _runFileAction(() async {
+    if (!reader._ready) return;
+    if (reader.isProtected) {
+      _notice(protectedPdfMessage);
+      return;
+    }
+    await showImageExport(
+      context,
+      document: reader.controller.document,
+      currentPage: reader.page,
+    );
+  }, '画像を書き出せませんでした。');
+
   Future<void> _export(ViewState view) => _runFileAction(() async {
     final path = await widget.documents.path(view);
     await widget.documents.services.fileAccess.exportPdf(path);
@@ -429,6 +443,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
                       PopupMenuItem(value: _merge, child: const Text('PDFを結合')),
+                      if (reader != null && reader.pageCount > 0)
+                        PopupMenuItem(
+                          value: () => _exportImages(reader),
+                          child: const Text('画像として書き出し'),
+                        ),
                       PopupMenuItem(
                         value: () => _addViews(
                           _w.splitFocused(SplitAxis.horizontal, widget.ids),
