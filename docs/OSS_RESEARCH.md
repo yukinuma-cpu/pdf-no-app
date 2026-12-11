@@ -92,9 +92,6 @@
 | R13 | skrifa 0.42.1（read-fonts 0.39.2 を再公開） | cmap・字幅・フォントメトリクス・CFF charset | 通常依存（annotations、subsetter と共有） | MIT OR Apache-2.0 | 純 Rust | FreeText の文字・字幅・CID の取得 | 採用（ローカルのクレート配布物で確認） |
 | R14 | Noto Sans JP Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/JP） | `app/rust/assets/fonts/NotoSansJP-Regular.otf` | アプリ同梱フォント | OFL-1.1 | Android/iOS | FreeText のグリフ | 同梱ファイルと OFL 原文を確認。SHA-256 は `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
 
-| R15 | image 0.25.10 | `JpegEncoder` | `pdf_optimize` の通常依存（既定機能を無効化、`jpeg` のみ） | MIT OR Apache-2.0 | 純 Rust | 画像の非可逆圧縮 | オフラインキャッシュの配布物を確認。代替候補の `jpeg-encoder` はキャッシュになし |
-| R16 | zune-jpeg 0.5.15 / zune-core 0.5.4 | `JpegDecoder`、寸法制限と出力色空間 | `pdf_optimize` の通常依存 | MIT OR Apache-2.0 OR Zlib | 純 Rust | ヘッダー検査付き JPEG デコード | オフラインキャッシュの配布物を確認 |
-
 ### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）
 
 - **採用バージョン**: `printing: 5.15.1`（`app/pubspec.yaml` / `app/pubspec.lock`、sha256: `0f72f29f2e08b8453b7a45b6c7781eb792b1da3468bf0910be0eb3b1d6781f49`）
