@@ -10,6 +10,7 @@ import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/ui/pdf_password.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'acceptance_support.dart';
@@ -20,6 +21,9 @@ void main() {
   testWidgets('opens a password-protected PDF and shares it in split view', (
     tester,
   ) async {
+    ViewerPassword.logIntegrationDiagnostics = true;
+    addTearDown(() => ViewerPassword.logIntegrationDiagnostics = false);
+
     final directory = await Directory.systemTemp.createTemp('password-pdf-');
     addTearDown(() => directory.delete(recursive: true));
     final data = await rootBundle.load(
@@ -64,9 +68,34 @@ void main() {
     access.nextSelection = [picked];
     await tap(tester, open);
     await waitFor(tester, title);
-    await tester.enterText(find.byType(TextField), 'test1234');
+    final passwordField = find.byType(TextField);
+    await tester.enterText(passwordField, 'test1234');
+    final inputLength = tester
+        .widget<TextField>(passwordField)
+        .controller!
+        .text
+        .length;
+    final rejected = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.errorText == 'パスワードが違います',
+    );
     await tap(tester, find.widgetWithText(FilledButton, '開く'));
-    await waitFor(tester, find.text('1 / 1'));
+    final firstPage = find.text('1 / 1');
+    await pumpUntil(tester, 'page after password submission', () {
+      return firstPage.evaluate().isNotEmpty || rejected.evaluate().isNotEmpty;
+    });
+    expect(
+      rejected,
+      findsNothing,
+      reason:
+          'Password dialog reopened after submission (inputLength=$inputLength).',
+    );
+    expect(
+      firstPage,
+      findsOneWidget,
+      reason:
+          'First page missing after password submission (inputLength=$inputLength).',
+    );
     // iPad ではダイアログの閉じるアニメーション中にページ表示が先に出る。
     // 二度目の入力要求が出る不具合なら、ここで待ち切れずに失敗する。
     expect(
