@@ -125,13 +125,37 @@ Apple の「User Privacy and Data Use」における定義は以下のとおり�
 
 iOS CI ビルド（`Runner.app` / `.xcarchive` / `Pods` 展開後）で、以下のファイルを直接確認すること。
 
-- [ ] `GoogleMobileAds.xcframework`（または `.framework`）内の `PrivacyInfo.xcprivacy` の存在確認
-- [ ] `UserMessagingPlatform.xcframework` 内の `PrivacyInfo.xcprivacy` の存在確認
-- [ ] 上記 2 ファイルの **`NSPrivacyTracking`** の値（`false` か `true` か）
-- [ ] 上記 2 ファイルの **`NSPrivacyTrackingDomains`** の有無と中身（空配列か、ドメインが列挙されているか）
-- [ ] 上記 2 ファイルの **`NSPrivacyCollectedDataTypes`** 内で **`NSPrivacyCollectedDataTypeTracking`** が `true` になっている項目（特に `Device ID` / `Advertising Data`）の有無
+- [x] `GoogleMobileAds.xcframework`（または `.framework`）内の `PrivacyInfo.xcprivacy` の存在確認
+- [x] `UserMessagingPlatform.xcframework` 内の `PrivacyInfo.xcprivacy` の存在確認
+- [x] 上記 2 ファイルの **`NSPrivacyTracking`** の値（`false` か `true` か）
+- [x] 上記 2 ファイルの **`NSPrivacyTrackingDomains`** の有無と中身（空配列か、ドメインが列挙されているか）
+- [x] 上記 2 ファイルの **`NSPrivacyCollectedDataTypes`** 内で **`NSPrivacyCollectedDataTypeTracking`** が `true` になっている項目（特に `Device ID` / `Advertising Data`）の有無
 - [ ] Xcode の **Generate Privacy Report**（または `.xcarchive` 内の集約結果）で、アプリ全体としてトラッキングが宣言されていないか確認
 - [ ] `Info.plist` に `SKAdNetworkItems`（`cstr6suwn9.skadnetwork` 等）が正しく含まれているか、また案 A の場合に不要な `NSUserTrackingUsageDescription` が混入していないか確認
+
+### 4.4 CI で確認した結果（2026-12-12、PR #155 の iOS ジョブ、google_mobile_ads 9.2.0）
+
+CI ステップ「Third-party privacy manifests (ATT evidence)」の出力。
+
+| SDK | `NSPrivacyTracking` | `NSPrivacyTrackingDomains` | `Tracking = true` の収集データ |
+|---|---|---|---|
+| GoogleMobileAds.framework | 記載なし | 記載なし | **Device ID**（目的: 第三者広告・自社広告・分析） |
+| UserMessagingPlatform.framework | 記載なし | 記載なし | なし（概略位置・性能・操作。目的はいずれも App の機能） |
+| Flutter・in_app_purchase_storekit・url_launcher_ios・webview_flutter_wkwebview | `false` | 空 | なし |
+
+GoogleMobileAds は、次のデータも `Tracking = false` で宣言している: 診断、概略位置、性能、クラッシュ、広告データ、製品の操作。
+
+**結論（条件付き判定の更新）**
+
+1. **案 A（ATT を表示しない）を R1 の方針として維持する。**
+   - トラッキングドメインの宣言はない。そのため、iOS 17 以降の通信遮断の対象になる宣言もない。
+   - ATT を出さなければ IDFA はゼロになる。この場合、SDK が宣言する「トラッキングに使いうる Device ID」は取得されない。
+2. **App のプライバシー（栄養ラベル）は SDK の宣言に合わせる。**
+   - Device ID・概略位置・診断・性能・広告データ・製品の操作を、「第三者広告・分析」の目的で「収集する」と申告する。
+   - 「トラッキングに使用」は、ATT を出さないので「いいえ」とする。
+   - Xcode の Privacy Report で、Device ID が「トラッキング」側に集約されて表示されるかを提出前に確認する（未確認）。
+3. **審査で ATT を求められた場合の対応:** UMP の後に ATT を出す案 B に切り替える。追加するのは `NSUserTrackingUsageDescription` と、プロンプト表示の 1 か所だけ。
+4. **最終判断:** 申告と提出の前にオーナーが行う（DECISIONS「要相談事項」: ストア提出）。
 
 ---
 
