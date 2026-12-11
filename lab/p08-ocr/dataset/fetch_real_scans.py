@@ -32,6 +32,7 @@ def main() -> int:
         return 0
 
     OUT.mkdir(parents=True, exist_ok=True)
+    samples = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError("entries の各要素はオブジェクトにしてください")
@@ -45,7 +46,7 @@ def main() -> int:
             raise ValueError(f"{sample_id}: HTTPS の PNG/JPEG/TIFF/WebP URL が必要です")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError(f"{sample_id}: sha256 は64桁の16進数で指定してください")
-        for required in ("license", "source", "ground_truth_method", "writing_direction"):
+        for required in ("category", "license", "source", "ground_truth_method", "writing_direction"):
             if not entry.get(required):
                 raise ValueError(f"{sample_id}: {required} を記録してください")
 
@@ -67,6 +68,18 @@ def main() -> int:
         temporary.write_bytes(payload)
         temporary.replace(destination)
         print(f"{sample_id}: SHA-256 検証済み -> {destination}")
+        ground_truth = OUT / f"{sample_id}.txt"
+        if ground_truth.is_file():
+            samples.append({
+                **entry,
+                "era": "historical",
+                "image": destination.relative_to(OUT.parent).as_posix(),
+                "ground_truth": ground_truth.relative_to(OUT.parent).as_posix(),
+            })
+    (OUT.parent / "historical_manifest.json").write_text(
+        json.dumps({"samples": samples}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     return 0
 
 

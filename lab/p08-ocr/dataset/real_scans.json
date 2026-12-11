@@ -3,6 +3,7 @@
   "entries": [
     {
       "id": "ndl_vertical_001",
+      "era": "historical",
       "category": "vertical",
       "url": "https://dl.ndl.go.jp/api/iiif/1184660/R0000015/full/full/0/default.jpg",
       "page": "コマ15（見開き・本文14〜15頁）",
@@ -30,6 +31,7 @@
     },
     {
       "id": "ndl_vertical_002",
+      "era": "historical",
       "category": "vertical",
       "url": "https://dl.ndl.go.jp/api/iiif/931155/R0000008/full/full/0/default.jpg",
       "page": "コマ8（見開き・本文4〜5頁）",
@@ -57,6 +59,7 @@
     },
     {
       "id": "ndl_vertical_003",
+      "era": "historical",
       "category": "vertical",
       "url": "https://dl.ndl.go.jp/api/iiif/811656/R0000009/full/full/0/default.jpg",
       "page": "コマ9（見開き・本文2〜3頁）",
@@ -84,6 +87,7 @@
     },
     {
       "id": "ndl_vertical_004",
+      "era": "historical",
       "category": "vertical",
       "url": "https://dl.ndl.go.jp/api/iiif/2962456/R0000004/full/full/0/default.jpg",
       "page": "コマ4（見開き・4〜5頁、日本国憲法 第7条〜第15条）",
@@ -111,6 +115,7 @@
     },
     {
       "id": "ndl_horizontal_001",
+      "era": "historical",
       "category": "horizontal",
       "url": "https://dl.ndl.go.jp/api/iiif/1032300/R0000010/full/full/0/default.jpg",
       "page": "コマ10（見開き・本文4〜5頁）",
@@ -138,6 +143,7 @@
     },
     {
       "id": "ndl_horizontal_002",
+      "era": "historical",
       "category": "horizontal",
       "url": "https://dl.ndl.go.jp/api/iiif/917856/R0000008/full/full/0/default.jpg",
       "page": "コマ8（見開き・本文2〜3頁）",
@@ -165,6 +171,7 @@
     },
     {
       "id": "ndl_horizontal_003",
+      "era": "historical",
       "category": "horizontal",
       "url": "https://dl.ndl.go.jp/api/iiif/1021114/R0000007/full/full/0/default.jpg",
       "page": "コマ7（見開き・本文4〜5頁）",
@@ -192,6 +199,7 @@
     },
     {
       "id": "ndl_horizontal_004",
+      "era": "historical",
       "category": "horizontal",
       "url": "https://dl.ndl.go.jp/api/iiif/1018773/R0000015/full/full/0/default.jpg",
       "page": "コマ15（見開き・本文16〜17頁）",
@@ -219,6 +227,7 @@
     },
     {
       "id": "ndl_table_001",
+      "era": "historical",
       "category": "table",
       "url": "https://dl.ndl.go.jp/api/iiif/1449750/R0000040/full/full/0/default.jpg",
       "page": "コマ40（見開き・統計表8〜9頁「1. 土地及気象」「2. 周囲及面積」）",
@@ -246,6 +255,7 @@
     },
     {
       "id": "ndl_table_002",
+      "era": "historical",
       "category": "table",
       "url": "https://dl.ndl.go.jp/api/iiif/1144424/R0000008/full/full/0/default.jpg",
       "page": "コマ8（見開き・本文4〜5頁「第一表 気圧」〜「第七表 量別降水日数」）",
@@ -273,6 +283,7 @@
     },
     {
       "id": "ndl_table_003",
+      "era": "historical",
       "category": "table",
       "url": "https://dl.ndl.go.jp/api/iiif/1115494/R0000007/full/full/0/default.jpg",
       "page": "コマ7（見開き・本文4〜5頁「各気象要素月別平均」「降水観測回数」「量別降水日数」）",
@@ -300,6 +311,7 @@
     },
     {
       "id": "ndl_multicolumn_001",
+      "era": "historical",
       "category": "multicolumn",
       "url": "https://dl.ndl.go.jp/api/iiif/1449750/R0000025/full/full/0/default.jpg",
       "page": "コマ25（見開き・略説14〜15頁「商業、金融」）",
@@ -329,6 +341,7 @@
     },
     {
       "id": "ndl_multicolumn_002",
+      "era": "historical",
       "category": "multicolumn",
       "url": "https://dl.ndl.go.jp/api/iiif/954645/R0000020/full/full/0/default.jpg",
       "page": "コマ20（見開き・本文14〜15頁「あかた〜あかね」）",
@@ -358,6 +371,7 @@
     },
     {
       "id": "ndl_multicolumn_003",
+      "era": "historical",
       "category": "multicolumn",
       "url": "https://dl.ndl.go.jp/api/iiif/1265721/R0000030/full/full/0/default.jpg",
       "page": "コマ30（索引18頁「アシ〜アシ」他）",

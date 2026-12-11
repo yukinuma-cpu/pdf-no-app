@@ -147,14 +147,17 @@ def draw_columns(image: Image.Image, columns: list[str], *, size: int = 32) -> N
         x -= size + 40
 
 
-def draw_table(image: Image.Image, rows: list[list[str]], *, size: int = 25) -> None:
+def draw_table(
+    image: Image.Image, rows: list[list[str]], *,
+    size: int = 25, column_widths: tuple[int, ...] = (265, 265, 265, 265),
+) -> None:
     draw = ImageDraw.Draw(image)
     x0, y0 = 70, 220
-    cell_w, cell_h = 265, 105
+    cell_h = 105
     selected_font = font(size)
     for row_index, row in enumerate(rows):
-        for column_index, value in enumerate(row):
-            left = x0 + column_index * cell_w
+        left = x0
+        for value, cell_w in zip(row, column_widths, strict=True):
             top = y0 + row_index * cell_h
             draw.rectangle(
                 (left, top, left + cell_w, top + cell_h),
@@ -169,6 +172,7 @@ def draw_table(image: Image.Image, rows: list[list[str]], *, size: int = 25) -> 
                 fill=INK,
                 font=selected_font,
             )
+            left += cell_w
 
 
 def degrade_lowres(image: Image.Image, dpi: int, quality: int) -> Image.Image:
@@ -220,6 +224,7 @@ def write_sample(
         {
             "id": sample_id,
             "category": category,
+            "era": "modern",
             "image": image_path.relative_to(OUT).as_posix(),
             "ground_truth": text_path.relative_to(OUT).as_posix(),
             "writing_direction": writing_direction,
@@ -230,11 +235,115 @@ def write_sample(
     )
 
 
+def write_grid(
+    category: str, sample_id: str, image: Image.Image,
+    rows: list[list[str]], manifest: list[dict],
+) -> None:
+    truth = "\n".join("\t".join(row) for row in rows)
+    write_sample(
+        category, sample_id, image, truth, manifest,
+        writing_direction="horizontal-ltr", rows=len(rows), columns=len(rows[0]),
+        cell_order="row-major", delimiter="tab", cells=rows,
+    )
+
+
+def generate_modern_documents(manifest: list[dict]) -> None:
+    rng = random.Random(SEED)
+    topics = ("一次関数", "比例とグラフ", "測定データ", "モデルの比較")
+    shops = ("架空文具店", "見本文具室", "サンプル売店", "模擬教材ストア")
+    notices = ("システム更新のお知らせ", "研修資料の配布について", "会議室の利用案内", "社内点検のお知らせ")
+    for index, (topic, shop, notice) in enumerate(zip(topics, shops, notices, strict=True), 1):
+        image = Image.new("RGB", (1280, 720), PAPER)
+        heading = f"第{index + 2}回　{topic}"
+        bullets = [
+            "・基本の式 y = ax + b を確認する",
+            f"・a = {index + 1} のときの変化を読む",
+            "・演習 B2 の結果をグラフにまとめる",
+        ]
+        footer = f"ページ {index} / 4"
+        draw_lines(image, [heading], size=62)
+        draw_lines(image, bullets, y=245, size=38, line_gap=90)
+        draw_lines(image, [footer], x=1060, y=635, size=25)
+        write_sample(
+            "lecture", f"lecture_{index:03d}", image, "\n".join([heading, *bullets]), manifest,
+            writing_direction="horizontal-ltr", excluded_lines=[footer],
+        )
+
+        image = Image.new("RGB", (440, 940), PAPER)
+        header = [shop, "領収書", "2026/12/11"]
+        draw_lines(image, header, x=28, y=45, size=28, line_gap=62)
+        items = [("ノート", 1280), ("鉛筆セット", rng.randrange(25, 50) * 10), ("焼き菓子※", 216)]
+        total = sum(price for _, price in items)
+        draw = ImageDraw.Draw(image)
+        draw.line((28, 255, 412, 255), fill=INK, width=2)
+        receipt_lines = []
+        for row, (name, price) in enumerate([*items, ("合計（税込）", total)]):
+            y = 285 + row * 76
+            amount = f"¥{price:,}"
+            draw.text((28, y), name, font=font(25), fill=INK)
+            draw.text((412, y), amount, font=font(25), fill=INK, anchor="ra")
+            receipt_lines.append(f"{name}\t{amount}")
+        footer = "※ 軽減税率8%対象"
+        draw_lines(image, [footer], x=28, y=650, size=22)
+        thermal = index == 4
+        if thermal:
+            image = Image.blend(add_scan_noise(image, rng, 1), image, 0.5)
+            image = Image.blend(image, Image.new("RGB", image.size, PAPER), 0.74)
+        write_sample(
+            "receipt", f"receipt_{index:03d}", image,
+            "\n".join([*header, *receipt_lines, footer]), manifest,
+            writing_direction="horizontal-ltr", faded_thermal=thermal,
+        )
+
+        image = Image.new("RGB", (1200, 1000), PAPER)
+        # Keep the document title inside the grid so the entire truth is TSV.
+        rows = [
+            ["申込書", "記入例（架空）"],
+            ["氏名", f"架空　見本{index}号"],
+            ["フリガナ", f"カクウ　ミホン{index}ゴウ"],
+            ["住所", f"〒000-0000 架空県見本市○○{index}-2-3"],
+            ["電話番号", f"000-0000-000{index}"],
+            ["生年月日", f"20XX年12月{index}日"],
+        ]
+        draw_table(image, rows, size=29, column_widths=(265, 795))
+        write_grid("form", f"form_{index:03d}", image, rows, manifest)
+
+        image = Image.new("RGB", (1240, 1754), PAPER)
+        reference = f"管理番号 DOC-{index:03d}　2026年12月11日"
+        paragraphs = [
+            f"各位、{notice.replace('のお知らせ', '').replace('について', '')}に関するご案内です。",
+            "対象は業務チーム（A班・B班）です。資料を確認し、",
+            "12月18日までにポータルのフォームへ回答してください。",
+            "",
+            "当日は、配布済みのチェックリスト（Ver. 2.1）を使用します。",
+            "ファイル名は「DOC_2026」とし、PDF 形式で保存してください。",
+            "",
+            "ご不明な点は、社内ヘルプデスクへお問い合わせください。",
+        ]
+        draw_lines(image, [reference], x=95, y=125, size=26)
+        draw_lines(image, [notice], x=95, y=240, size=49)
+        draw_lines(image, paragraphs, x=95, y=390, size=30, line_gap=62)
+        dpi = 150 if index == 3 else 300
+        angle = 2 if index == 4 else 0
+        if dpi == 150:
+            image = degrade_lowres(image, dpi, quality=55)
+        if angle:
+            image = image.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=PAPER)
+        write_sample(
+            "printed", f"printed_{index:03d}", image,
+            "\n".join([reference, notice, *paragraphs]), manifest,
+            writing_direction="horizontal-ltr", dpi=dpi, angle=angle,
+        )
+
+
 def main() -> None:
     if not FONT_PATH.is_file():
         raise SystemExit(f"同梱フォントが見つかりません: {FONT_PATH}")
     OUT.mkdir(parents=True, exist_ok=True)
-    for category in ("horizontal", "vertical", "lowres", "skew", "multicolumn", "table", "noise"):
+    for category in (
+        "horizontal", "vertical", "lowres", "skew", "multicolumn", "table", "noise",
+        "lecture", "receipt", "form", "printed",
+    ):
         for path in (OUT / category).glob("*"):
             if path.is_file() and path.suffix.lower() in {".png", ".txt"}:
                 path.unlink()
@@ -331,12 +440,7 @@ def main() -> None:
             for _ in range(row_count)
         ]
         draw_table(image, rows, size=25)
-        truth = "\n".join("\t".join(row) for row in rows)
-        write_sample(
-            "table", f"table_{index:03d}", image, truth, manifest,
-            writing_direction="horizontal-ltr", rows=row_count, columns=4,
-            cell_order="row-major", delimiter="tab",
-        )
+        write_grid("table", f"table_{index:03d}", image, rows, manifest)
 
     for index in range(1, 6):
         image = Image.new("RGB", CANVAS, PAPER)
@@ -349,14 +453,21 @@ def main() -> None:
             effects=["specks", "blur", "binarization"],
         )
 
+    generate_modern_documents(manifest)
+    counts: dict[str, int] = {}
+    for item in manifest:
+        counts[item["category"]] = counts.get(item["category"], 0) + 1
+    synthetic_count = len(manifest)
+    historical_manifest = OUT / "historical_manifest.json"
+    if historical_manifest.is_file():
+        manifest.extend(json.loads(historical_manifest.read_text(encoding="utf-8"))["samples"])
     (OUT / "manifest.json").write_text(
         json.dumps({"seed": SEED, "samples": manifest}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    counts: dict[str, int] = {}
-    for item in manifest:
-        counts[item["category"]] = counts.get(item["category"], 0) + 1
-    print(f"{len(manifest)} 枚生成: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
+    print(f"{synthetic_count} 枚生成: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
+    if len(manifest) > synthetic_count:
+        print(f"実スキャン {len(manifest) - synthetic_count} 枚を manifest に追加")
     print(f"出力先: {OUT}")
 
 
