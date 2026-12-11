@@ -210,6 +210,10 @@ class _PageOrganizerState extends State<PageOrganizer> {
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 96
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
           title: const Text('ページを整理'),
           actions: [
             PopupMenuButton<String>(
@@ -254,17 +258,19 @@ class _PageOrganizerState extends State<PageOrganizer> {
                 const LinearProgressIndicator(),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
                     Text(
-                      '${_history.pages.length} ページ · ${selected.length} 選択',
+                      widget.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        '${_history.pages.length} ページ · ${selected.length} 選択',
+                      ),
                     ),
                   ],
                 ),
@@ -424,7 +430,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
                           SizedBox(
                             width: 72,
                             height: 80,
-                            child: widget.thumbnail(page),
+                            child: ExcludeSemantics(
+                              child: widget.thumbnail(page),
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(child: Text('${index + 1} ページ\n$label')),

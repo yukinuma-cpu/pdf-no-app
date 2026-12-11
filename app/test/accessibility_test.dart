@@ -1,0 +1,352 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' show Tristate;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/documents/workspace_documents.dart';
+import 'package:pdf_no_app/editor/page_history.dart';
+import 'package:pdf_no_app/editor/page_organizer.dart';
+import 'package:pdf_no_app/history/history_page.dart';
+import 'package:pdf_no_app/history/in_memory_history_repository.dart';
+import 'package:pdf_no_app/home/home_customize_page.dart';
+import 'package:pdf_no_app/home/home_layout.dart';
+import 'package:pdf_no_app/home/reader_toolbar_customize_page.dart';
+import 'package:pdf_no_app/home/reader_toolbar_layout.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/library/library_page.dart';
+import 'package:pdf_no_app/library/library_store.dart';
+import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/platform/file_access.dart';
+import 'package:pdf_no_app/purchase/purchase_controller.dart';
+import 'package:pdf_no_app/purchase/purchase_gateway.dart';
+import 'package:pdf_no_app/purchase/purchase_page.dart';
+import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/ui/reader_toolbar.dart';
+import 'package:pdf_no_app/ui/workspace_view.dart';
+import 'package:pdf_no_app/workspace/workspace.dart';
+
+const _timeout = Timeout(Duration(seconds: 60));
+
+void _setViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(320, 480);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final handle = tester.ensureSemantics();
+  addTearDown(handle.dispose);
+}
+
+Future<void> _show(
+  WidgetTester tester,
+  Widget page, {
+  Brightness brightness = Brightness.light,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(
+        colorSchemeSeed: const Color(0xFF2F6FDE),
+        brightness: brightness,
+        platform: TargetPlatform.android,
+        useMaterial3: true,
+      ),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: page,
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _check(WidgetTester tester) async {
+  expect(tester.takeException(), isNull);
+  await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+  await expectLater(tester, meetsGuideline(textContrastGuideline));
+}
+
+AppServices _services() => AppServices(
+  history: InMemoryHistoryRepository(),
+  fileAccess: FakeFileAccess(),
+  settings: InMemorySettingsStore(),
+  clock: () => DateTime(2026, 12, 9),
+);
+
+void main() {
+  testWidgets('home and compact action menu at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+    await _show(
+      tester,
+      HomePage(
+        services: _services(),
+        display: display,
+        onDisplayChanged: (_) async {},
+      ),
+    );
+    expect(find.text('PDFを開く（複数選択可）').hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.tap(find.byTooltip('その他'));
+    await tester.pumpAndSettle();
+    expect(find.text('PDFを結合').hitTestable(), findsOneWidget);
+    expect(find.text('白紙の PDF を作成').hitTestable(), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('workspace tabs and display settings at 320dp and 200%', (
+    tester,
+  ) async {
+    _setViewport(tester);
+    final services = _services();
+    final access = services.fileAccess as FakeFileAccess;
+    final ids = counterIdGen();
+    final documents = WorkspaceDocuments(services);
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+    final uri = Uri.file(
+      Platform.isWindows ? 'C:/test/sample.pdf' : '/test/sample.pdf',
+    );
+    access.files[uri.toFilePath()] = Uint8List(0);
+    final workspace = await documents.open(
+      Workspace.empty(ids),
+      PickedDocument(documentKey: uri.toString(), displayName: 'sample.pdf'),
+      ids,
+      restore: false,
+    );
+    await _show(
+      tester,
+      WorkspacePage(
+        initial: workspace,
+        ids: ids,
+        documents: documents,
+        display: display,
+        onChanged: (_) {},
+        onDisplayChanged: (_) async {},
+        readPdfDirection: ({required path}) async => null,
+        // Keep the tab chrome mounted without starting PDFium.
+        openPdf: (_, _) async => throw const FormatException('test PDF'),
+      ),
+    );
+    expect(tester.widget<InputChip>(find.byType(InputChip)).selected, isTrue);
+    expect(find.byTooltip('タブを閉じる').hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.tap(find.byTooltip('ワークスペースの表示と操作'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('表示設定'));
+    await tester.tap(find.text('表示設定'));
+    await tester.pumpAndSettle();
+    expect(find.text('ページ色を反転').hitTestable(), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('reader controls at 320dp and 200% in dark mode', (tester) async {
+    _setViewport(tester);
+    final reader = _Reader();
+    addTearDown(reader.dispose);
+    await _show(
+      tester,
+      Scaffold(body: ReaderToolbar(reader: reader)),
+      brightness: Brightness.dark,
+    );
+    expect(find.text('1 / 99').hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.tap(find.byTooltip('テキスト検索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'PDF');
+    await tester.pump();
+    expect(find.byTooltip('次の一致').hitTestable(), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('page organizer selection at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    final history = PageHistory(3);
+    await _show(
+      tester,
+      PageOrganizer(
+        title: '資料.pdf',
+        history: history,
+        thumbnail: (_) => const SizedBox.shrink(),
+        onSaveAs: (_) async {},
+        onExtract: (_, _) async {},
+      ),
+    );
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    expect(find.text('3 ページ · 1 選択'), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('history timeline and calendar at 320dp and 200%', (
+    tester,
+  ) async {
+    _setViewport(tester);
+    final services = _services();
+    final now = services.clock();
+    await services.history.recordOpen(
+      docKey: 'file:///sample.pdf',
+      displayName: '長いファイル名の履歴サンプル.pdf',
+      nowMs: now.millisecondsSinceEpoch,
+      utcOffsetMin: now.timeZoneOffset.inMinutes,
+    );
+    await _show(tester, HistoryPage(services: services, onOpen: (_) async {}));
+    expect(find.text('長いファイル名の履歴サンプル.pdf').hitTestable(), findsOneWidget);
+    await _check(tester);
+
+    await tester.tap(find.text('カレンダー'));
+    await tester.pumpAndSettle();
+    final day = find.byKey(const ValueKey('calendar-day-9'));
+    expect(tester.getSize(day).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(day).height, greaterThanOrEqualTo(48));
+    await tester.ensureVisible(day);
+    await tester.pumpAndSettle();
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    final semantics = find.bySemanticsLabel('12月9日、1件');
+    expect(semantics, findsOneWidget);
+    expect(
+      tester.getSemantics(semantics).flagsCollection.isSelected,
+      Tristate.isTrue,
+    );
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('library and selected entries at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    await _show(
+      tester,
+      LibraryPage(
+        fileAccess: FakeFileAccess(),
+        store: LibraryStore(_LibraryFs()),
+      ),
+    );
+    final entry = find.text(_LibraryFs.name);
+    expect(entry.hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.longPress(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('1 件を選択'), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('purchase and support actions at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    final controller = PurchaseController(
+      gateway: _PurchaseGateway(),
+      settings: InMemorySettingsStore(),
+    );
+    addTearDown(controller.dispose);
+    await controller.initialize();
+    await _show(tester, PurchasePage(controller: controller));
+    expect(find.text('広告を削除（¥250）').hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.scrollUntilVisible(find.text('応援（小）（¥250）'), 160);
+    await tester.pumpAndSettle();
+    await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('customization screens at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    final settings = InMemorySettingsStore();
+    await _show(
+      tester,
+      HomeCustomizePage(initial: HomeLayout.defaults, settings: settings),
+    );
+    expect(find.byType(SwitchListTile), findsOneWidget);
+    await _check(tester);
+    await _show(
+      tester,
+      ReaderToolbarCustomizePage(
+        initial: ReaderToolbarLayout.defaults,
+        onChanged: (_) {},
+        settings: settings,
+      ),
+      brightness: Brightness.dark,
+    );
+    expect(find.byTooltip('初期状態に戻す'), findsOneWidget);
+    await _check(tester);
+  }, timeout: _timeout);
+}
+
+class _Reader extends ChangeNotifier implements ReaderActions {
+  @override
+  int get page => 1;
+
+  @override
+  int get pageCount => 99;
+
+  @override
+  bool hasMatches = false;
+
+  @override
+  String get matchCount => hasMatches ? '1 / 2 件' : '0件';
+
+  @override
+  void search(String query) {
+    hasMatches = query.isNotEmpty;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> goToPage(int page) async {}
+
+  @override
+  Future<void> moveMatch({required bool forward}) async {}
+
+  @override
+  Future<List<ReaderOutlineEntry>> loadOutline() async => [];
+
+  @override
+  Widget thumbnail(int page) => const SizedBox.shrink();
+}
+
+class _LibraryFs implements LibraryFileSystem {
+  static const name = '文字を拡大して確認する長いファイル名の資料.pdf';
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<FileSystemEntityType> type(String path) async =>
+      path.isEmpty ? FileSystemEntityType.directory : FileSystemEntityType.file;
+
+  @override
+  Future<List<String>> children(String folder) async => [name];
+
+  @override
+  Future<DateTime> modified(String path) async => DateTime(2026, 12, 9);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PurchaseGateway implements PurchaseGateway {
+  @override
+  bool get restoreListsAllOwned => false;
+
+  @override
+  Stream<StorePurchaseUpdate> get purchaseUpdates => const Stream.empty();
+
+  @override
+  Future<StoreProductQuery> queryProducts(Set<String> ids) async =>
+      StoreProductQuery(
+        available: true,
+        products: {
+          for (final id in ids)
+            id: StoreProduct(id: id, title: id, price: '¥250'),
+        },
+      );
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async =>
+      AdRemovalEntitlement.unknown;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

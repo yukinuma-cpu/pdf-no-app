@@ -10,7 +10,13 @@ class PurchasePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('広告削除と応援')),
+    appBar: AppBar(
+      toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+          ? 96
+          : null,
+      titleTextStyle: Theme.of(context).textTheme.titleMedium,
+      title: const Text('広告削除と応援'),
+    ),
     body: SafeArea(
       child: Center(
         child: ConstrainedBox(

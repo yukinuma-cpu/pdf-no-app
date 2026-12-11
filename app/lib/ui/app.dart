@@ -757,6 +757,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final count = _workspace.allViews.length;
+    final compact = MediaQuery.sizeOf(context).width < 480;
+    final fileActionsEnabled = !_opening && !_restoring;
+    final fileAccess = widget.services.fileAccess;
     return SafeArea(
       bottom: false,
       child: Column(
@@ -765,27 +768,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Expanded(
             child: Scaffold(
               appBar: AppBar(
+                toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+                    ? 96
+                    : null,
+                titleTextStyle: Theme.of(context).textTheme.titleMedium,
                 title: const Text('PDFのアプリ'),
                 actions: [
-                  IconButton(
-                    tooltip: 'PDFを結合',
-                    icon: const Icon(Icons.merge_type),
-                    onPressed: _opening || _restoring ? null : _merge,
-                  ),
-                  if (widget.services.fileAccess
-                      case final ImagePickerApi picker)
+                  if (!compact) ...[
                     IconButton(
-                      tooltip: '画像から PDF を作成',
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      onPressed: _opening || _restoring
-                          ? null
-                          : () => _createImagePdf(picker),
+                      tooltip: 'PDFを結合',
+                      icon: const Icon(Icons.merge_type),
+                      onPressed: fileActionsEnabled ? _merge : null,
                     ),
-                  IconButton(
-                    tooltip: '白紙の PDF を作成',
-                    icon: const Icon(Icons.note_add_outlined),
-                    onPressed: _opening || _restoring ? null : _createBlankPdf,
-                  ),
+                    if (fileAccess case final ImagePickerApi picker)
+                      IconButton(
+                        tooltip: '画像から PDF を作成',
+                        icon: const Icon(Icons.add_photo_alternate_outlined),
+                        onPressed: fileActionsEnabled
+                            ? () => _createImagePdf(picker)
+                            : null,
+                      ),
+                    IconButton(
+                      tooltip: '白紙の PDF を作成',
+                      icon: const Icon(Icons.note_add_outlined),
+                      onPressed: fileActionsEnabled ? _createBlankPdf : null,
+                    ),
+                  ],
                   IconButton(
                     tooltip: '履歴',
                     onPressed: _restoring ? null : _showHistory,
@@ -796,25 +804,46 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onPressed: _restoring ? null : _customize,
                     icon: const Icon(Icons.tune),
                   ),
-                  // Less frequent entries share one menu so the actions still fit a
-                  // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
                   PopupMenuButton<_HomeMenu>(
                     tooltip: 'その他',
                     enabled: !_restoring,
                     icon: const Icon(Icons.more_vert),
                     onSelected: (item) => switch (item) {
+                      _HomeMenu.merge => unawaited(_merge()),
+                      _HomeMenu.images => unawaited(
+                        _createImagePdf(fileAccess as ImagePickerApi),
+                      ),
+                      _HomeMenu.blank => unawaited(_createBlankPdf()),
                       _HomeMenu.purchases => unawaited(_openPurchases()),
                       _HomeMenu.licenses => _showLicenses(),
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
+                    itemBuilder: (_) => [
+                      if (compact) ...[
+                        PopupMenuItem(
+                          value: _HomeMenu.merge,
+                          enabled: fileActionsEnabled,
+                          child: const Text('PDFを結合'),
+                        ),
+                        if (fileAccess is ImagePickerApi)
+                          PopupMenuItem(
+                            value: _HomeMenu.images,
+                            enabled: fileActionsEnabled,
+                            child: const Text('画像から PDF を作成'),
+                          ),
+                        PopupMenuItem(
+                          value: _HomeMenu.blank,
+                          enabled: fileActionsEnabled,
+                          child: const Text('白紙の PDF を作成'),
+                        ),
+                      ],
+                      const PopupMenuItem(
                         value: _HomeMenu.purchases,
                         child: ListTile(
                           leading: Icon(Icons.favorite_border),
                           title: Text('広告を削除・応援'),
                         ),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: _HomeMenu.licenses,
                         child: ListTile(
                           leading: Icon(Icons.info_outline),
@@ -1093,4 +1122,4 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 }
 
-enum _HomeMenu { purchases, licenses }
+enum _HomeMenu { merge, images, blank, purchases, licenses }

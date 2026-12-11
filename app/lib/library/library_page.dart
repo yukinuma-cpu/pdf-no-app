@@ -242,6 +242,10 @@ class _LibraryPageState extends State<LibraryPage> {
       },
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 96
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
           leading: selecting
               ? IconButton(
                   tooltip: '選択を解除',
@@ -251,11 +255,7 @@ class _LibraryPageState extends State<LibraryPage> {
               : _folder.isEmpty
               ? null
               : BackButton(onPressed: _back),
-          title: Text(
-            selecting ? '${_selection.length} 件を選択' : 'ライブラリ',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(selecting ? '${_selection.length} 件を選択' : 'ライブラリ'),
           actions: selecting
               ? [
                   IconButton(
@@ -287,11 +287,16 @@ class _LibraryPageState extends State<LibraryPage> {
                       _sort = sort;
                       _browse(_folder);
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: LibrarySort.name, child: Text('名前')),
-                      PopupMenuItem(
+                    itemBuilder: (context) => [
+                      CheckedPopupMenuItem(
+                        value: LibrarySort.name,
+                        checked: _sort == LibrarySort.name,
+                        child: const Text('名前'),
+                      ),
+                      CheckedPopupMenuItem(
                         value: LibrarySort.modified,
-                        child: Text('更新日時'),
+                        checked: _sort == LibrarySort.modified,
+                        child: const Text('更新日時'),
                       ),
                     ],
                   ),
@@ -356,7 +361,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   ? Icons.folder_outlined
                   : Icons.picture_as_pdf_outlined),
       ),
-      title: Text(entry.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      title: Text(entry.name),
       subtitle: Text(
         MaterialLocalizations.of(context)
             .formatMediumDate(entry.modified.toLocal()),
@@ -490,11 +495,7 @@ class _BreadcrumbsState extends State<_Breadcrumbs> {
                         : () => onBrowse(segments.take(index + 1).join('/')),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: segmentMaxWidth),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      child: Text(name),
                     ),
                   ),
                 ],

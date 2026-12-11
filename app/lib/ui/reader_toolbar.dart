@@ -381,8 +381,12 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       padding: const EdgeInsets.all(6),
                       child: Column(
                         children: [
-                          Expanded(child: _reader.thumbnail(page)),
-                          Text('$page'),
+                          Expanded(
+                            child: ExcludeSemantics(
+                              child: _reader.thumbnail(page),
+                            ),
+                          ),
+                          ExcludeSemantics(child: Text('$page')),
                         ],
                       ),
                     ),
@@ -643,17 +647,23 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     return entries;
   }
 
-  Widget _toolbarAction(ReaderToolbarItem item) {
+  Widget _toolbarAction(ReaderToolbarItem item, double pageWidth) {
     switch (item) {
       case ReaderToolbarItem.page:
         return SizedBox(
-          width: 96,
-          child: TextButton(
-            onPressed: _jump,
-            child: Text(
-              '${_reader.page} / ${_reader.pageCount}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          width: pageWidth,
+          child: Tooltip(
+            message: 'ページに移動',
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _jump,
+              child: Text(
+                '${_reader.page} / ${_reader.pageCount}',
+                semanticsLabel: '全${_reader.pageCount}ページ中 ${_reader.page}ページ',
+                maxLines: 1,
+              ),
             ),
           ),
         );
@@ -751,6 +761,21 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
               height: 48,
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  final textStyle = Theme.of(context).textTheme.labelLarge;
+                  final pageLabel = TextPainter(
+                    text: TextSpan(
+                      text: '${_reader.page} / ${_reader.pageCount}',
+                      style: textStyle,
+                    ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout();
+                  // Include the button padding on both sides of the page count.
+                  final labelWidth = pageLabel.width + 24;
+                  pageLabel.dispose();
+                  final pageWidth = labelWidth < 96
+                      ? 96.0
+                      : labelWidth.ceilToDouble();
                   final narrowBookmarks = constraints.maxWidth < 400;
                   final visible = available.where((item) {
                     if (!widget.toolbarLayout.visibleItems.contains(item)) {
@@ -766,7 +791,8 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   final visibleWidth = visible.fold<double>(
                     0,
                     (width, item) =>
-                        width + (item == ReaderToolbarItem.page ? 96 : 48),
+                        width +
+                        (item == ReaderToolbarItem.page ? pageWidth : 48),
                   );
                   final needsMenu =
                       widget.settings != null ||
@@ -775,7 +801,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   var remaining = constraints.maxWidth - (needsMenu ? 48 : 0);
                   final shown = <ReaderToolbarItem>[];
                   for (final item in visible) {
-                    final width = item == ReaderToolbarItem.page ? 96.0 : 48.0;
+                    final width = item == ReaderToolbarItem.page
+                        ? pageWidth
+                        : 48.0;
                     if (remaining < width) break;
                     remaining -= width;
                     shown.add(item);
@@ -784,7 +812,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   final showMenu = needsMenu || overflow.isNotEmpty;
                   return Row(
                     children: [
-                      for (final item in shown) _toolbarAction(item),
+                      for (final item in shown) _toolbarAction(item, pageWidth),
                       if (showMenu)
                         PopupMenuButton<_ReaderMenuAction>(
                           key: _menuButtonKey,
@@ -808,17 +836,22 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       textInputAction: TextInputAction.search,
                       decoration: const InputDecoration(
                         isDense: true,
-                        hintText: 'PDF内を検索',
+                        labelText: 'PDF内を検索',
                       ),
                       onChanged: _reader.search,
                       onSubmitted: _reader.search,
                     ),
                     SizedBox(
-                      height: 40,
+                      height: 48,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
-                          Center(child: Text(_reader.matchCount)),
+                          Center(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(_reader.matchCount),
+                            ),
+                          ),
                           IconButton(
                             tooltip: '前の一致',
                             onPressed: !_reader.hasMatches
