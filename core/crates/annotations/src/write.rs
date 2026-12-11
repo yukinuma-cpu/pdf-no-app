@@ -246,9 +246,10 @@ pub(crate) fn update_annotation_impl(
     if dict_get_deref(document, &existing_dict, b"Subtype")
         .and_then(|(_, value)| value.as_name().ok())
         == Some(b"Stamp".as_slice())
-        && read_stamp_preset(document, &existing_dict)
-            .is_some_and(|preset| preset.pdf_name().is_none())
     {
+        // The preset is stored in either /Name or /Subj; drop both so the new
+        // preset's key is the only one left (otherwise /Name would win on read).
+        existing_dict.remove(b"Name");
         existing_dict.remove(b"Subj");
     }
 

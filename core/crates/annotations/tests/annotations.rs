@@ -2536,3 +2536,40 @@ fn signature_ink_has_portable_appearance_and_undo_redo() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn stamp_preset_changes_survive_save_and_reload() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc.set_text_font(noto_sans_jp()?);
+    let mut stamp = Annotation {
+        id: "stamp".to_owned(),
+        page: 0,
+        rect: Rect::new(100.0, 600.0, 220.0, 650.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Stamp {
+            preset: StampPreset::Approved,
+        },
+    };
+    stamp.id = doc.add(&stamp)?;
+    // Named -> unnamed -> named -> unnamed: the stored key must follow each change.
+    for preset in [
+        StampPreset::Confirmed,
+        StampPreset::Draft,
+        StampPreset::Important,
+    ] {
+        stamp.kind = AnnotationKind::Stamp { preset };
+        doc.update(&stamp)?;
+        let reloaded = AnnotationDocument::from_bytes(&doc.save_to_bytes()?)?;
+        let found = reloaded
+            .list()
+            .into_iter()
+            .find(|item| item.id == stamp.id)
+            .ok_or("stamp missing after reload")?;
+        assert_eq!(found.kind, AnnotationKind::Stamp { preset });
+    }
+    Ok(())
+}
