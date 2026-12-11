@@ -462,7 +462,7 @@ void main() {
   });
 
   test(
-    'restored ad removal is kept while restored tips are not re-awarded',
+    'restored ad removal is kept and an unconsumed Play tip is consumed',
     () async {
       final gateway = _FakeGateway();
       final settings = InMemorySettingsStore()
@@ -491,11 +491,16 @@ void main() {
       await controller.restorePurchases();
       expect(controller.isAdRemovalPurchased, isTrue);
       expect(controller.message, '広告削除を復元しました。');
-      expect(gateway.completions, ['key:restore-ad', 'key:restore-tip']);
+      // Google Play only reports a tip on restore when it was paid but never
+      // consumed; it is consumed (not just acknowledged) so it can be bought
+      // again. StoreKit tips are covered by 'StoreKit restored tips are never
+      // consumed'.
+      expect(gateway.completions, ['key:restore-ad']);
+      expect(gateway.consumptions, ['key:restore-tip']);
       expect(
         (await controller.settings.loadPurchaseSettings())
             .processedTransactionIds,
-        {'purchase:restore-ad'},
+        {'purchase:restore-ad', 'purchase:restore-tip'},
       );
     },
   );
