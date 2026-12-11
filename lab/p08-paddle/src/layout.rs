@@ -191,8 +191,8 @@ mod tests {
     fn detection_ignores_low_probability_noise_and_clips_padding() {
         let mut map = vec![0.4; 36];
         map.fill(0.);
-        for row in map.chunks_exact_mut(6).take(3) {
-            row[..3].fill(0.9);
+        for row in 0..3 {
+            map[row * 6..row * 6 + 3].fill(0.9);
         }
         map[35] = 0.95;
         let boxes = detect_areas(&map, 6, 6);
