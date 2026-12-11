@@ -1,0 +1,22 @@
+[package]
+name = "pdf_optimize"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Lossless PDF optimization core (pruning, Flate recompression, deduplication, object/xref streams)"
+
+[lints]
+workspace = true
+
+[dependencies]
+engine_lopdf = { version = "0.0.1", path = "../engine_lopdf" }
+flate2 = "1.1"
+lopdf = { version = "=0.48.0", default-features = false }
+pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
+sha2 = "0.11"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

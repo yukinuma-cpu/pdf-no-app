@@ -75,6 +75,8 @@
 - FRB に復元・検証・白紙作成・署名検出を公開する。起動時の復元確認 UI と実機での書き戻し確認は後続作業。Windows の任意実行テストでは、P01 の PDFium 8125 で保存結果を開きページ数を照合する。
 - ページ番号とテキスト透かしは、`annotations` が検証用に `engine_lopdf` へ依存する向きと循環させず `annotations::text_font::EmbeddedFont`（Noto Sans JP サブセット）を再利用するため、両者に依存する `page_overlays` crate に配置する。
 - 既存コンテンツストリームは書き換えず前後に `q`/`Q` の独立ストリームを追加し、`/Resources` は継承・共有辞書をページ専用に複製した上で名前衝突を避けて共有フォントと `ExtGState` を登録する。`/Rotate` と `CropBox` を表示座標へ変換して正立配置する。
+- 可逆 PDF 圧縮は `pdf_optimize` crate が担い、到達不能オブジェクト削除・Flate 最高圧縮への再圧縮（JPEG/JPX/JBIG2/CCITTFax・`/DecodeParms` 付き・未対応フィルタは不変）・ストリーム/画像/フォントの重複排除・PDF 1.5 オブジェクトストリーム／クロスリファレンスストリーム保存を行う。
+- `pdf_optimize` は暗号化 PDF と `/ByteRange` を持つ署名付き PDF を拒否し、展開サイズ上限で展開爆弾を防御した上で、`engine_lopdf::validate_bytes` とページ数・各ページ `/Contents` デコード結果のバイト一致を検証し、出力が入力より大きい場合は入力をそのまま返す。
 
 ## 6. 悪意のあるPDFへの対策
 - パース・描画はタイムアウト付きワーカーで実行。メモリ上限超過時はジョブを中止。

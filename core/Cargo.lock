@@ -519,6 +519,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf_optimize"
+version = "0.0.1"
+dependencies = [
+ "engine_lopdf",
+ "flate2",
+ "lopdf",
+ "pdfapp_core",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "pdfapp_core"
 version = "0.0.1"
 dependencies = [
