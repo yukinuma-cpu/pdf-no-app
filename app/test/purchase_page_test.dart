@@ -58,13 +58,17 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final gateway = _FakeGateway();
-    final controller = PurchaseController(
-      gateway: gateway,
-      settings: InMemorySettingsStore(),
-    );
-    // initialize() awaits a zero-length timer while restoring; run it on the
-    // real clock, since the widget test's fake clock never fires it on its own.
-    await tester.runAsync(controller.initialize);
+    // Create and initialize the controller on the real clock: initialize()
+    // awaits a zero-length timer and futures created in the fake-async zone,
+    // which the widget test's fake clock never runs on its own.
+    final controller = (await tester.runAsync(() async {
+      final created = PurchaseController(
+        gateway: gateway,
+        settings: InMemorySettingsStore(),
+      );
+      await created.initialize();
+      return created;
+    }))!;
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
