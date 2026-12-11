@@ -24,6 +24,12 @@ class ViewerPasswordCancelled implements Exception {
 
 /// Shared by the views of an open document. Only a successful attempt is kept.
 class ViewerPassword {
+  // Test Lab runs the integration test in a release build.
+  @visibleForTesting
+  static bool logIntegrationDiagnostics = false;
+
+  static int _nextDiagnosticOpenId = 0;
+
   String? _password;
   bool _closed = false;
 
@@ -39,20 +45,59 @@ class ViewerPassword {
   }) async {
     var candidate = _password;
     var attempted = false;
-    // PDFium tries the empty password first and calls back after rejection.
-    final document = await openPdf(path, () async {
-      if (_closed) {
-        throw const ViewerPasswordCancelled();
+    final diagnosticId = logIntegrationDiagnostics
+        ? ++_nextDiagnosticOpenId
+        : null;
+    var providerCalls = 0;
+    if (diagnosticId != null) {
+      debugPrint('PDF password open #$diagnosticId: start');
+    }
+    final PdfDocument document;
+    try {
+      // pdfrx tries an empty password first and calls back on FPDF_ERR_PASSWORD.
+      document = await openPdf(path, () async {
+        if (diagnosticId != null) {
+          providerCalls++;
+          debugPrint(
+            'PDF password open #$diagnosticId: provider #$providerCalls '
+            'incorrect=$attempted previousResult=FPDF_ERR_PASSWORD (4)',
+          );
+        }
+        if (_closed) {
+          throw const ViewerPasswordCancelled();
+        }
+        final fromCache = !attempted && candidate != null;
+        if (!fromCache) {
+          candidate = await prompt(attempted);
+        }
+        final submitted = candidate;
+        if (_closed || submitted == null) {
+          throw const ViewerPasswordCancelled();
+        }
+        if (diagnosticId != null) {
+          debugPrint(
+            'PDF password open #$diagnosticId: provider #$providerCalls '
+            'candidateLength=${submitted.length} fromCache=$fromCache',
+          );
+        }
+        attempted = true;
+        return submitted;
+      });
+    } catch (error) {
+      if (diagnosticId != null) {
+        final code = error is PdfException ? error.errorCode : null;
+        debugPrint(
+          'PDF password open #$diagnosticId: providerCalls=$providerCalls '
+          'errorType=${error.runtimeType} pdfiumErrorCode=$code',
+        );
       }
-      if (attempted || candidate == null) {
-        candidate = await prompt(attempted);
-      }
-      if (_closed || candidate == null) {
-        throw const ViewerPasswordCancelled();
-      }
-      attempted = true;
-      return candidate;
-    });
+      rethrow;
+    }
+    if (diagnosticId != null) {
+      debugPrint(
+        'PDF password open #$diagnosticId: success providerCalls=$providerCalls',
+      );
+    }
     if (!_closed) {
       _password = attempted ? candidate : null;
     }

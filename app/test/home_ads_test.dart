@@ -47,6 +47,13 @@ class _PurchaseGateway implements PurchaseGateway {
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {}
 
+  @override
+  Future<void> consumePurchase(StorePurchaseUpdate purchase) async {}
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async =>
+      AdRemovalEntitlement.unknown;
+
   void completeAdRemoval() {
     updates.add(
       const StorePurchaseUpdate(

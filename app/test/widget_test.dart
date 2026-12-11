@@ -19,7 +19,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('広告を削除・応援'));
+    await tester.tap(find.byTooltip('その他'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('広告を削除・応援'));
     await tester.pumpAndSettle();
 
     expect(find.text('広告削除と応援'), findsOneWidget);

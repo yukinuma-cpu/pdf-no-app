@@ -14,8 +14,10 @@ import '../history/history_page.dart';
 import '../history/history_repository.dart';
 import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
+import '../home/library_button.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
+import '../platform/incoming_documents.dart';
 import '../purchase/purchase_page.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_store.dart';
@@ -127,6 +129,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late Future<HomeLayout> _layout;
   late Future<List<RecentDocument>> _recent;
   bool _opening = false;
+  bool _homeReady = false;
+  bool _workspaceTransitioning = false;
+  // True from the moment a workspace route is requested until it closes, so
+  // concurrent callers (incoming files, restore, a second open) cannot push a
+  // second WorkspacePage with the same GlobalKey.
+  bool _workspaceRouteOpen = false;
+  bool _drainingIncoming = false;
+  final _incomingQueue = <IncomingDocument>[];
+  final _workspacePageKey = GlobalKey<WorkspacePageState>();
 
   HistoryRepository get _history => widget.services.history;
 
@@ -135,6 +146,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     _layout = widget.services.settings.loadHomeLayout();
     _recent = _history.recentDocuments(limit: 8);
+    widget.services.incomingDocuments.setIncomingHandler(_receiveIncoming);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _homeReady = true;
+        unawaited(_takePendingIncoming());
+      }
+    });
     final store = widget.services.workspaceStore;
     if (store != null) {
       _autosave = WorkspaceAutosave(
@@ -152,6 +170,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (snapshot == null || snapshot.workspace.allViews.isEmpty) {
       setState(() => _restoring = false);
+      unawaited(_drainIncoming());
       return;
     }
     var autoRestore = false;
@@ -182,7 +201,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '${result.unavailable.join('、')}',
       );
     }
-    if (autoRestore && _canResume) await _showWorkspace();
+    if (autoRestore && _canResume) {
+      _workspaceTransitioning = true;
+      await _showWorkspace();
+    } else {
+      unawaited(_drainIncoming());
+    }
   }
 
   bool get _inBackground => switch (WidgetsBinding.instance.lifecycleState) {
@@ -210,10 +234,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_inBackground) unawaited(_autosave?.flush());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.services.purchases?.refreshEntitlement());
+    }
   }
 
   @override
   void dispose() {
+    widget.services.incomingDocuments.clearIncomingHandler();
     WidgetsBinding.instance.removeObserver(this);
     for (final password in _passwords.values) {
       password.close();
@@ -281,17 +309,158 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _reopen(PickedDocument document) =>
       _open(() async => [document], restore: true);
 
+  Future<void> _takePendingIncoming() async {
+    try {
+      _incomingQueue.addAll(
+        await widget.services.incomingDocuments.takePending(),
+      );
+      unawaited(_drainIncoming());
+    } catch (_) {
+      _notice('共有されたファイルを受け取れませんでした。');
+    }
+  }
+
+  Future<void> _receiveIncoming(List<IncomingDocument> documents) async {
+    _incomingQueue.addAll(documents);
+    unawaited(_drainIncoming());
+  }
+
+  Future<void> _drainIncoming() async {
+    if (_drainingIncoming ||
+        _incomingQueue.isEmpty ||
+        !_homeReady ||
+        _restoring ||
+        _workspaceTransitioning ||
+        (_opening && _workspacePageKey.currentState == null)) {
+      return;
+    }
+    _drainingIncoming = true;
+    try {
+      final queued = List<IncomingDocument>.of(_incomingQueue);
+      _incomingQueue.clear();
+      final limitExceeded =
+          queued.length > maxIncomingDocuments ||
+          queued.any((item) => item.errorCode == 'limit_exceeded');
+      final incoming = queued
+          .where((item) => item.errorCode != 'limit_exceeded')
+          .take(maxIncomingDocuments)
+          .toList();
+      final documents = <PickedDocument>[];
+      final failureCodes = <String>[];
+      for (final item in incoming) {
+        final errorCode = item.errorCode;
+        final documentKey = item.documentKey;
+        if (errorCode != null) {
+          failureCodes.add(errorCode);
+        } else if (item.mimeType.toLowerCase() != 'application/pdf') {
+          failureCodes.add('not_pdf');
+        } else if (documentKey == null || documentKey.isEmpty) {
+          failureCodes.add('invalid_pdf');
+        } else {
+          documents.add(
+            PickedDocument(
+              documentKey: documentKey,
+              displayName: item.displayName.isEmpty
+                  ? '共有されたPDF'
+                  : item.displayName,
+              readOnly: item.readOnly,
+            ),
+          );
+        }
+      }
+      var openedReadOnly = false;
+      final workspacePage = _workspacePageKey.currentState;
+      if (workspacePage != null) {
+        for (final document in documents) {
+          final opened = await workspacePage.openIncoming(
+            document,
+            showNotice: false,
+          );
+          if (opened) {
+            openedReadOnly = openedReadOnly || document.readOnly;
+          } else {
+            failureCodes.add('open_failed');
+          }
+        }
+      } else if (documents.isNotEmpty) {
+        await _open(
+          () async => documents,
+          restore: false,
+          incoming: true,
+          waitForWorkspace: false,
+          onIncomingResult: (opened, document) {
+            if (opened) {
+              openedReadOnly = openedReadOnly || document.readOnly;
+            } else {
+              failureCodes.add('open_failed');
+            }
+          },
+        );
+      }
+      final failures = failureCodes.length;
+      if (limitExceeded || failures > 0 || openedReadOnly) {
+        final messages = <String>[];
+        if (limitExceeded) messages.add('最初の20件を開きました。');
+        if (failures > 0) {
+          messages.add('${incoming.length} 件中 $failures 件を開けませんでした。');
+          if (failureCodes.contains('insufficient_storage')) {
+            messages.add('空き容量を確保してください。');
+          }
+          if (failureCodes.any(
+            (code) => const {
+              'permission_lost',
+              'not_found',
+              'provider_timeout',
+              'shared_copy_failed',
+              'open_failed',
+            }.contains(code),
+          )) {
+            messages.add('もう一度共有してください。');
+          }
+        }
+        if (openedReadOnly) {
+          messages.add('共有PDFは読み取り専用で、元ファイルへ上書き保存できません。');
+        }
+        _notice(messages.join('\n'));
+      }
+    } finally {
+      _drainingIncoming = false;
+      if (_incomingQueue.isNotEmpty &&
+          !_workspaceTransitioning &&
+          (!_opening || _workspacePageKey.currentState != null)) {
+        unawaited(_drainIncoming());
+      }
+    }
+  }
+
   Future<void> _open(
     Future<List<PickedDocument>> Function() selection, {
     required bool restore,
+    bool incoming = false,
+    bool waitForWorkspace = true,
+    void Function(bool opened, PickedDocument document)? onIncomingResult,
   }) async {
     if (_opening || _restoring) return;
     setState(() => _opening = true);
     try {
       var opened = false;
+      var alreadyInWorkspace = false;
       for (final document in await selection()) {
         if (!mounted) return;
         try {
+          final activeWorkspace = incoming
+              ? _workspacePageKey.currentState
+              : null;
+          if (activeWorkspace != null) {
+            final added = await activeWorkspace.openIncoming(
+              document,
+              showNotice: onIncomingResult == null,
+            );
+            opened = added || opened;
+            alreadyInWorkspace = added || alreadyInWorkspace;
+            onIncomingResult?.call(added, document);
+            continue;
+          }
           final next = await _documents.open(
             _workspace,
             document,
@@ -312,13 +481,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           _workspaceChanged(next);
           opened = true;
+          if (document.readOnly && onIncomingResult == null) {
+            _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+          }
+          onIncomingResult?.call(true, document);
         } on PlatformException catch (error) {
-          _fileError(error);
+          if (onIncomingResult != null) {
+            onIncomingResult(false, document);
+          } else {
+            _fileError(error);
+          }
         } catch (_) {
-          _notice('PDFを開けませんでした。');
+          if (onIncomingResult != null) {
+            onIncomingResult(false, document);
+          } else {
+            _notice('PDFを開けませんでした。');
+          }
         }
       }
-      if (opened && mounted) await _showWorkspace();
+      if (opened && mounted && !alreadyInWorkspace) {
+        await _showWorkspace(waitForClose: waitForWorkspace);
+      }
     } on PlatformException catch (error) {
       _fileError(error);
     } catch (_) {
@@ -327,6 +510,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) {
         setState(() => _opening = false);
         _refreshRecent();
+        if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
       }
     }
   }
@@ -358,13 +542,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _showWorkspace() async {
+  Future<void> _showWorkspace({bool waitForClose = true}) async {
+    if (_workspaceRouteOpen) return;
+    _workspaceRouteOpen = true;
     setState(() => _canResume = false);
-    await _documents.recordRestored(_workspace);
+    _workspaceTransitioning = true;
+    try {
+      await _documents.recordRestored(_workspace);
+    } catch (_) {
+      _workspaceRouteOpen = false;
+      rethrow;
+    }
     if (!mounted) return;
-    await Navigator.of(context).push(
+    final route = Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => WorkspacePage(
+          key: _workspacePageKey,
           initial: _workspace,
           ids: _ids,
           documents: _documents,
@@ -375,7 +568,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       ),
     );
-    _refreshRecent();
+    unawaited(route.whenComplete(() => _workspaceRouteOpen = false));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _workspaceTransitioning = false;
+      if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
+    });
+    if (waitForClose) {
+      await route;
+      _refreshRecent();
+    } else {
+      unawaited(route.then((_) => _refreshRecent()));
+    }
   }
 
   Future<void> _showHistory({int tab = 0, bool favorites = false}) async {
@@ -528,6 +732,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       label: const Text('PDFを開く（複数選択可）'),
     ),
     HomeItemType.recentFiles => _recentFiles(),
+    HomeItemType.folders => HomeLibraryButton(
+      fileAccess: widget.services.fileAccess,
+      libraryStore: widget.services.libraryStore,
+      enabled: !_opening && !_restoring,
+      onOpen: (document) => _open(() async => [document], restore: false),
+    ),
     HomeItemType.favorites => OutlinedButton.icon(
       onPressed: _restoring ? null : () => _showHistory(favorites: true),
       icon: const Icon(Icons.star_border),
@@ -582,21 +792,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     icon: const Icon(Icons.history),
                   ),
                   IconButton(
-                    tooltip: '広告を削除・応援',
-                    onPressed: _restoring
-                        ? null
-                        : () => unawaited(_openPurchases()),
-                    icon: const Icon(Icons.favorite_border),
-                  ),
-                  IconButton(
                     tooltip: 'ホームをカスタマイズ',
                     onPressed: _restoring ? null : _customize,
                     icon: const Icon(Icons.tune),
                   ),
-                  IconButton(
-                    tooltip: 'ライセンス',
-                    onPressed: _restoring ? null : _showLicenses,
-                    icon: const Icon(Icons.info_outline),
+                  // Less frequent entries share one menu so the actions still fit a
+                  // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
+                  PopupMenuButton<_HomeMenu>(
+                    tooltip: 'その他',
+                    enabled: !_restoring,
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (item) => switch (item) {
+                      _HomeMenu.purchases => unawaited(_openPurchases()),
+                      _HomeMenu.licenses => _showLicenses(),
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: _HomeMenu.purchases,
+                        child: ListTile(
+                          leading: Icon(Icons.favorite_border),
+                          title: Text('広告を削除・応援'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: _HomeMenu.licenses,
+                        child: ListTile(
+                          leading: Icon(Icons.info_outline),
+                          title: Text('ライセンス'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -867,3 +1092,5 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     );
   }
 }
+
+enum _HomeMenu { purchases, licenses }

@@ -35,7 +35,7 @@ use sha2::{Digest as _, Sha256};
 pub use encoding::{ASCII_FONT_NAME, JAPANESE_FONT_NAME};
 pub use model::{
     Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
-    RgbColor, TextIcon,
+    RgbColor, StampPreset, TextIcon,
 };
 pub use read::{collect_pages, list_annotations, list_page_annotations, safe_deref};
 pub use write::{
@@ -125,7 +125,8 @@ impl AnnotationDocument {
         Ok(())
     }
 
-    /// Supply a CFF OpenType font for subsequent FreeText appearances.
+    /// Supply a CFF OpenType font for subsequent FreeText and Stamp appearances.
+    /// Stamp creation and updates require this font.
     ///
     /// Unsupported characters display as a fullwidth question mark when available.
     /// The annotation contents retain the original text.

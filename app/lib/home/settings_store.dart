@@ -3,6 +3,7 @@ import 'dart:io';
 
 import '../annotations/pen_presets.dart';
 import 'home_layout.dart';
+import 'reader_toolbar_layout.dart';
 
 enum AppTheme { system, light, dark }
 
@@ -60,6 +61,8 @@ abstract interface class SettingsStore {
   Future<void> savePenPresets(PenPresets presets);
   Future<HomeLayout> loadHomeLayout();
   Future<void> saveHomeLayout(HomeLayout layout);
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout();
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout);
   Future<DisplaySettings> loadDisplaySettings();
   Future<void> saveDisplaySettings(DisplaySettings settings);
   Future<BindingDirection?> loadDocumentBindingDirection(String documentKey);
@@ -80,6 +83,7 @@ class JsonSettingsStore implements SettingsStore {
 
   final File file;
   File get _displayFile => File('${file.path}.display.json');
+  File get _readerToolbarFile => File('${file.path}.toolbar.json');
   File get _startupFile => File('${file.path}.startup.json');
   File get _formNoticeFile => File('${file.path}.form-notice.json');
   File get _penPresetsFile => File('${file.path}.pen-presets.json');
@@ -280,6 +284,23 @@ class JsonSettingsStore implements SettingsStore {
   Future<void> saveHomeLayout(HomeLayout layout) =>
       _write(file, layout.toJson());
 
+  @override
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout() async {
+    try {
+      return ReaderToolbarLayout.fromJson(
+        jsonDecode(await _readerToolbarFile.readAsString()),
+      );
+    } on FileSystemException {
+      return ReaderToolbarLayout.defaults;
+    } on FormatException {
+      return ReaderToolbarLayout.defaults;
+    }
+  }
+
+  @override
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout) =>
+      _write(_readerToolbarFile, layout.toJson());
+
   Future<void> _write(File destination, Object data) async {
     final temporary = File('${destination.path}.tmp');
     await temporary.writeAsString(jsonEncode(data), flush: true);
@@ -291,6 +312,7 @@ class InMemorySettingsStore implements SettingsStore {
   InMemorySettingsStore([this.layout = HomeLayout.defaults]);
 
   HomeLayout layout;
+  ReaderToolbarLayout readerToolbar = ReaderToolbarLayout.defaults;
   DisplaySettings display = const DisplaySettings();
   PenPresets _penPresets = PenPresets.defaults();
   PurchaseSettings purchaseSettings = PurchaseSettings();
@@ -359,5 +381,13 @@ class InMemorySettingsStore implements SettingsStore {
   @override
   Future<void> saveHomeLayout(HomeLayout layout) async {
     this.layout = layout;
+  }
+
+  @override
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout() async => readerToolbar;
+
+  @override
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout) async {
+    readerToolbar = layout;
   }
 }

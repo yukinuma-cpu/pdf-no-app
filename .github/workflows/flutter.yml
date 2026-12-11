@@ -157,7 +157,7 @@ jobs:
         device: [iPhone, iPad]
     # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -186,8 +186,16 @@ jobs:
           xcrun simctl boot "$UDID" || true
           # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
           xcrun simctl bootstatus "$UDID" -b
-      # iOS シミュレータでは「Xcode build done」の後にアプリ接続待ちでハングすることがある（2026-12-09 に2回発生）。
-      # 1回15分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
+      # 事前ビルド: Xcode の初回ビルド（6〜9 分）をハング検知の時間から外す。
+      # 2026-12-11 の調査で、打ち切り 900 秒のうち初回ビルドが最大 559 秒を使っていた。
+      - name: Pre-build integration app (simulator)
+        timeout-minutes: 20
+        run: flutter build ios --simulator --debug --target integration_test/all_test.dart
+      # iOS シミュレータでは「Xcode build done」の後、アプリは起動して描画しているのに
+      # flutter test がアプリに接続できず（VM service 未接続）最初のテストが始まらないことがある
+      # （2026-12-09〜11 に iPad 4 回・iPhone 1 回。シミュレータのログで Runner の描画を確認）。
+      # ビルド完了後 300 秒テストが始まらなければ打ち切り、シミュレータを再起動して 1 回だけ再試行する。
+      # 原因調査のため -v の全ログを artifact に残し、ハング時は接続まわりの行を表示する。
       - name: Integration tests (iOS simulator, with hang guard)
         run: |
           collect_screenshots() {
@@ -197,20 +205,75 @@ jobs:
             cp "$container"/Library/Caches/m1-screenshots/*.png "$RUNNER_TEMP/screenshots/attempt-$1/"
           }
 
+          # Returns 0 on success, 124 when no test started after the build or the attempt ran too long.
+          run_attempt() {
+            local log="$RUNNER_TEMP/flutter-$1.log"
+            : > "$log"
+            flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded -v > "$log" 2>&1 &
+            local pid=$!
+            local started=$SECONDS built=0 hung=0 shown=0
+            # -v の行（"[  +12 ms] ..."）を除いて通常の出力だけを表示する（バックグラウンドの tail は使わない）
+            show_new() {
+              local total
+              total=$(wc -l < "$log")
+              if [ "$total" -gt "$shown" ]; then
+                sed -n "$((shown + 1)),${total}p" "$log" | grep -vE '^\[ *\+?[0-9]+ ms\]' || true
+                shown=$total
+              fi
+            }
+            while kill -0 "$pid" 2>/dev/null; do
+              sleep 5
+              show_new
+              if [ "$built" -eq 0 ] && grep -q "Xcode build done" "$log"; then built=$SECONDS; fi
+              if [ "$built" -gt 0 ] && [ $((SECONDS - built)) -gt 300 ] &&
+                ! grep -E '^[0-9]+:[0-9]+ \+[0-9]+' "$log" | grep -qv ': loading '; then
+                echo "::warning::attempt $1: no test started 300s after the build (app not connected)"
+                hung=1
+              fi
+              if [ $((SECONDS - started)) -gt 1200 ]; then
+                echo "::warning::attempt $1: exceeded 1200s"
+                hung=1
+              fi
+              if [ "$hung" -eq 1 ]; then
+                pkill -TERM -P "$pid" || true
+                kill -TERM "$pid" 2>/dev/null || true
+                sleep 5
+                kill -KILL "$pid" 2>/dev/null || true
+                break
+              fi
+            done
+            local status=0
+            wait "$pid" || status=$?
+            show_new
+            if [ "$hung" -eq 1 ]; then
+              echo "::group::attempt $1 connection diagnostics"
+              grep -iE 'vm ?service|observatory|dart vm|mdns|log reader|launch|simctl|devicelog|timed out|waiting' "$log" | tail -n 60 || true
+              ps -axo pid,etime,command | grep -E 'flutter|simctl|xcodebuild|Runner' | grep -v grep || true
+              echo "::endgroup::"
+              return 124
+            fi
+            return "$status"
+          }
+
           for attempt in 1 2; do
             echo "::group::attempt $attempt"
             status=0
-            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded || status=$?
+            run_attempt "$attempt" || status=$?
             collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
             echo "::endgroup::"
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            echo "::warning::iOS integration attempt $attempt failed or hung"
+            echo "::warning::iOS integration attempt $attempt failed or hung (status $status)"
             xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
             tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
+            # テスト自体の失敗（ハングでない）は再試行しない
+            if [ "$status" -ne 124 ]; then
+              exit "$status"
+            fi
             if [ "$attempt" -eq 1 ]; then
               pkill -f xcodebuild || true
+              xcrun simctl terminate "$UDID" jp.pdfnoapp.app || true
               xcrun simctl shutdown "$UDID" || true
               xcrun simctl boot "$UDID" || true
               xcrun simctl bootstatus "$UDID" -b
@@ -228,7 +291,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-logs-${{ matrix.device }}
-          path: ${{ runner.temp }}/sim-*.log
+          path: |
+            ${{ runner.temp }}/sim-*.log
+            ${{ runner.temp }}/flutter-*.log
           if-no-files-found: ignore
   android-integration:
     strategy:
@@ -287,8 +352,14 @@ jobs:
           working-directory: app
           # The action runs each script line independently. Keep the test and
           # collection in one shell and propagate the test exit code afterward.
+          # logcat runs in the background for the whole test so a vanished emulator
+          # (#152) leaves its last minutes behind; the watcher records when adb
+          # loses the device.
           script: >-
             status=0;
+            mkdir -p "$RUNNER_TEMP/android-logs";
+            (adb logcat -b all -v threadtime > "$RUNNER_TEMP/android-logs/logcat.txt" 2>&1 &);
+            (while adb get-state > /dev/null 2>&1; do sleep 5; done; date -u '+%FT%TZ emulator lost' > "$RUNNER_TEMP/android-logs/emulator-lost.txt"; free -m >> "$RUNNER_TEMP/android-logs/emulator-lost.txt"; ps aux --sort=-rss | head -15 >> "$RUNNER_TEMP/android-logs/emulator-lost.txt") &
             flutter test integration_test --no-uninstall --reporter expanded || status=$?;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
@@ -299,5 +370,12 @@ jobs:
         with:
           name: android-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-logs-${{ matrix.device }}
+          path: ${{ runner.temp }}/android-logs/
           if-no-files-found: warn
           retention-days: 7

@@ -1,6 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:in_app_purchase/in_app_purchase.dart' show PurchaseStatus;
+import 'package:in_app_purchase_android/billing_client_wrappers.dart'
+    show PurchaseStateWrapper, PurchaseWrapper;
+import 'package:in_app_purchase_android/in_app_purchase_android.dart'
+    show GooglePlayPurchaseDetails;
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
@@ -8,6 +13,17 @@ import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 class _FakeGateway implements PurchaseGateway {
   @override
   bool restoreListsAllOwned = true;
+  AdRemovalEntitlement entitlement = AdRemovalEntitlement.unknown;
+  int entitlementChecks = 0;
+  Future<void> Function()? onEntitlementCheck;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
+    entitlementChecks++;
+    await onEntitlementCheck?.call();
+    return entitlement;
+  }
+
   final updates = StreamController<StorePurchaseUpdate>.broadcast(sync: true);
   StoreRestoreResult restoreResult = const StoreRestoreResult.failure();
   bool available = true;
@@ -50,6 +66,15 @@ class _FakeGateway implements PurchaseGateway {
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completions.add(purchase.transactionKey);
+  }
+
+  final consumptions = <String>[];
+  bool failConsumption = false;
+
+  @override
+  Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
+    if (failConsumption) throw StateError('consume failed');
+    consumptions.add(purchase.transactionKey);
   }
 
   void emit(
@@ -271,6 +296,7 @@ void main() {
         await gateway.close();
       });
       expect(restoreCalls, 0);
+      expect(gateway.entitlementChecks, 1);
 
       await controller.restorePurchases();
       expect(restoreCalls, 1);
@@ -279,8 +305,164 @@ void main() {
     },
   );
 
+  group('StoreKit 2 entitlement check (iOS)', () {
+    Future<(PurchaseController, _FakeGateway)> start({
+      required bool owned,
+      required AdRemovalEntitlement entitlement,
+    }) async {
+      final gateway = _FakeGateway()
+        ..restoreListsAllOwned = false
+        ..entitlement = entitlement;
+      final settings = InMemorySettingsStore()
+        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: owned);
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+      return (controller, gateway);
+    }
+
+    test('a refund reported at launch removes the entitlement', () async {
+      final (controller, _) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.revoked,
+      );
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect(controller.message, contains('取り消された'));
+    });
+
+    test('an owned entitlement at launch is applied', () async {
+      final (controller, _) = await start(
+        owned: false,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      expect(controller.isAdRemovalPurchased, isTrue);
+    });
+
+    test(
+      'offline, errors and verification failures keep the entitlement',
+      () async {
+        final (controller, gateway) = await start(
+          owned: true,
+          entitlement: AdRemovalEntitlement.unknown,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+
+        gateway.onEntitlementCheck = () async => throw StateError('offline');
+        expect(
+          await controller.refreshEntitlement(),
+          AdRemovalEntitlement.unknown,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+      },
+    );
+
+    test(
+      'returning to the foreground re-checks and applies a refund',
+      () async {
+        final (controller, gateway) = await start(
+          owned: true,
+          entitlement: AdRemovalEntitlement.owned,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+
+        gateway.entitlement = AdRemovalEntitlement.revoked;
+        await controller.refreshEntitlement();
+        expect(controller.isAdRemovalPurchased, isFalse);
+      },
+    );
+
+    test('concurrent checks share one store query', () async {
+      final (controller, gateway) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      final checksBefore = gateway.entitlementChecks;
+      final gate = Completer<void>();
+      gateway.onEntitlementCheck = () => gate.future;
+      final first = controller.refreshEntitlement();
+      final second = controller.refreshEntitlement();
+      gate.complete();
+      await Future.wait([first, second]);
+      expect(gateway.entitlementChecks, checksBefore + 1);
+    });
+
+    test('an ad-removal update triggers a re-check', () async {
+      final (controller, gateway) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      final checksBefore = gateway.entitlementChecks;
+      gateway.entitlement = AdRemovalEntitlement.revoked;
+      gateway.updates.add(
+        const StorePurchaseUpdate(
+          productId: PurchaseProductIds.removeAds,
+          status: StorePurchaseStatus.purchased,
+          transactionKey: 'purchase:refunded',
+          persistentTransactionId: 'purchase:refunded',
+          pendingCompletePurchase: false,
+        ),
+      );
+      await _drain();
+      await _drain();
+      expect(gateway.entitlementChecks, greaterThan(checksBefore));
+      expect(controller.isAdRemovalPurchased, isFalse);
+    });
+
+    test('android never uses the StoreKit check', () async {
+      final gateway = _FakeGateway()
+        ..entitlement = AdRemovalEntitlement.revoked;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+      expect(gateway.entitlementChecks, 0);
+      expect(
+        await controller.refreshEntitlement(),
+        AdRemovalEntitlement.unknown,
+      );
+    });
+  });
+
+  test('disposing before settings load does not touch the notifier', () async {
+    final gateway = _FakeGateway();
+    final controller = PurchaseController(
+      gateway: gateway,
+      settings: InMemorySettingsStore()
+        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: true),
+    );
+    final init = controller.initialize();
+    controller.dispose();
+    await init;
+    await gateway.close();
+  });
+
+  group('StoreKit 2 summary mapping', () {
+    test('only a positive revocation with nothing else counts as revoked', () {
+      expect(
+        adRemovalEntitlementFromSummary(null),
+        AdRemovalEntitlement.unknown,
+      );
+      expect(adRemovalEntitlementFromSummary({}), AdRemovalEntitlement.unknown);
+      expect(
+        adRemovalEntitlementFromSummary({'active': true, 'revoked': true}),
+        AdRemovalEntitlement.owned,
+      );
+      expect(
+        adRemovalEntitlementFromSummary({'revoked': true, 'unverified': true}),
+        AdRemovalEntitlement.unknown,
+      );
+      expect(
+        adRemovalEntitlementFromSummary({'revoked': true}),
+        AdRemovalEntitlement.revoked,
+      );
+    });
+  });
+
   test(
-    'restored ad removal is kept while restored tips are not re-awarded',
+    'restored ad removal is kept and an unconsumed Play tip is consumed',
     () async {
       final gateway = _FakeGateway();
       final settings = InMemorySettingsStore()
@@ -309,11 +491,16 @@ void main() {
       await controller.restorePurchases();
       expect(controller.isAdRemovalPurchased, isTrue);
       expect(controller.message, '広告削除を復元しました。');
-      expect(gateway.completions, ['key:restore-ad', 'key:restore-tip']);
+      // Google Play only reports a tip on restore when it was paid but never
+      // consumed; it is consumed (not just acknowledged) so it can be bought
+      // again. StoreKit tips are covered by 'StoreKit restored tips are never
+      // consumed'.
+      expect(gateway.completions, ['key:restore-ad']);
+      expect(gateway.consumptions, ['key:restore-tip']);
       expect(
         (await controller.settings.loadPurchaseSettings())
             .processedTransactionIds,
-        {'purchase:restore-ad'},
+        {'purchase:restore-ad', 'purchase:restore-tip'},
       );
     },
   );
@@ -380,4 +567,153 @@ void main() {
       expect(gateway.buyCalls, 1);
     },
   );
+
+  group('Google Play leftover support payments', () {
+    test('a paid but unconsumed tip is thanked once and consumed', () async {
+      final gateway = _FakeGateway();
+      final settings = InMemorySettingsStore();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'late-tip',
+      );
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'late-tip',
+      );
+      await _drain();
+      expect(controller.message, '応援ありがとうございます。');
+      expect(gateway.consumptions, ['key:late-tip']);
+      expect(gateway.completions, isEmpty);
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect((await settings.loadPurchaseSettings()).processedTransactionIds, {
+        'purchase:late-tip',
+      });
+    });
+
+    test(
+      'an already thanked tip is consumed without a second thanks',
+      () async {
+        final gateway = _FakeGateway();
+        final settings = InMemorySettingsStore()
+          ..purchaseSettings = PurchaseSettings(
+            processedTransactionIds: {'purchase:old-tip'},
+          );
+        final controller = await _controller(gateway, settings: settings);
+        addTearDown(() async {
+          controller.dispose();
+          await gateway.close();
+        });
+
+        gateway.emit(
+          PurchaseProductIds.supportMedium,
+          StorePurchaseStatus.restored,
+          'old-tip',
+          complete: false,
+        );
+        await _drain();
+        expect(gateway.consumptions, ['key:old-tip']);
+        expect(controller.message, isNot('応援ありがとうございます。'));
+      },
+    );
+
+    test('a failed consumption is retried on a later report', () async {
+      final gateway = _FakeGateway()..failConsumption = true;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportLarge,
+        StorePurchaseStatus.restored,
+        'stuck-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, isEmpty);
+      gateway.failConsumption = false;
+      gateway.emit(
+        PurchaseProductIds.supportLarge,
+        StorePurchaseStatus.restored,
+        'stuck-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, ['key:stuck-tip']);
+    });
+
+    test('StoreKit restored tips are never consumed', () async {
+      final gateway = _FakeGateway()..restoreListsAllOwned = false;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'ios-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, isEmpty);
+      expect(controller.message, isNot('応援ありがとうございます。'));
+    });
+  });
+
+  group('Google Play pending purchases', () {
+    GooglePlayPurchaseDetails playPurchase(PurchaseStateWrapper state) =>
+        GooglePlayPurchaseDetails.fromPurchase(
+          PurchaseWrapper(
+            orderId: 'GPA.0000',
+            packageName: 'jp.pdfnoapp.app',
+            purchaseTime: 0,
+            purchaseToken: 'token',
+            signature: 'sig',
+            products: const [PurchaseProductIds.removeAds],
+            isAutoRenewing: false,
+            originalJson: '{}',
+            isAcknowledged: false,
+            purchaseState: state,
+          ),
+        ).single..status = PurchaseStatus.restored;
+
+    test('a purchase awaiting payment is recognised as pending', () {
+      expect(
+        isPlayPendingPurchase(playPurchase(PurchaseStateWrapper.pending)),
+        isTrue,
+      );
+      expect(
+        isPlayPendingPurchase(playPurchase(PurchaseStateWrapper.purchased)),
+        isFalse,
+      );
+    });
+
+    test('a pending ad removal grants nothing and is not completed', () async {
+      final gateway = _FakeGateway();
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.pending,
+        'unpaid',
+        complete: false,
+      );
+      await _drain();
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect(gateway.completions, isEmpty);
+      expect(gateway.consumptions, isEmpty);
+    });
+  });
 }
