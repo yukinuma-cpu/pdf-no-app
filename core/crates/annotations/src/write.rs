@@ -85,8 +85,8 @@ fn effective_annotation_rect(
     let mut rect = annotation.rect.normalized();
     match &annotation.kind {
         AnnotationKind::Highlight { quad_points }
-        | AnnotationKind::Underline { quad_points }
-        | AnnotationKind::StrikeOut { quad_points } => {
+        | AnnotationKind::Underline { quad_points, .. }
+        | AnnotationKind::StrikeOut { quad_points, .. } => {
             for qp in quad_points {
                 rect = rect.union(qp.bounding_rect());
             }
@@ -693,8 +693,8 @@ fn build_annotation_dict(
 
     match &annotation.kind {
         AnnotationKind::Highlight { quad_points }
-        | AnnotationKind::Underline { quad_points }
-        | AnnotationKind::StrikeOut { quad_points } => {
+        | AnnotationKind::Underline { quad_points, .. }
+        | AnnotationKind::StrikeOut { quad_points, .. } => {
             let mut flat = Vec::with_capacity(quad_points.len() * 8);
             for qp in quad_points {
                 for v in qp.to_array() {
@@ -702,6 +702,13 @@ fn build_annotation_dict(
                 }
             }
             dict.set("QuadPoints", flat);
+            match &annotation.kind {
+                AnnotationKind::Underline { border_width, .. }
+                | AnnotationKind::StrikeOut { border_width, .. } => {
+                    dict.set("BS", border_style_dict(*border_width));
+                }
+                _ => {}
+            }
         }
         AnnotationKind::Ink {
             strokes,

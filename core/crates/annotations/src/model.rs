@@ -371,9 +371,11 @@ pub enum AnnotationKind {
     },
     Underline {
         quad_points: Vec<QuadPoints>,
+        border_width: f32,
     },
     StrikeOut {
         quad_points: Vec<QuadPoints>,
+        border_width: f32,
     },
     Ink {
         strokes: Vec<Vec<Point>>,
@@ -471,19 +473,19 @@ impl Annotation {
         }
 
         match &self.kind {
-            AnnotationKind::Highlight { quad_points }
-            | AnnotationKind::Underline { quad_points }
-            | AnnotationKind::StrikeOut { quad_points } => {
-                if quad_points.is_empty() {
-                    return Err(AnnotationError::InvalidGeometry(
-                        "text markup annotation requires at least one QuadPoints entry".to_owned(),
-                    ));
-                }
-                for quad in quad_points {
-                    for &pt in &quad.points {
-                        validate_point(pt, "QuadPoints")?;
-                    }
-                }
+            AnnotationKind::Highlight { quad_points } => {
+                validate_quad_points(quad_points)?;
+            }
+            AnnotationKind::Underline {
+                quad_points,
+                border_width,
+            }
+            | AnnotationKind::StrikeOut {
+                quad_points,
+                border_width,
+            } => {
+                validate_quad_points(quad_points)?;
+                validate_border_width(*border_width)?;
             }
             AnnotationKind::Ink {
                 strokes,
@@ -637,6 +639,20 @@ fn validate_rect(rect: Rect) -> Result<(), AnnotationError> {
         return Err(AnnotationError::InvalidGeometry(
             "rect must not be degenerate (zero width or height)".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn validate_quad_points(quad_points: &[QuadPoints]) -> Result<(), AnnotationError> {
+    if quad_points.is_empty() {
+        return Err(AnnotationError::InvalidGeometry(
+            "text markup annotation requires at least one QuadPoints entry".to_owned(),
+        ));
+    }
+    for quad in quad_points {
+        for &pt in &quad.points {
+            validate_point(pt, "QuadPoints")?;
+        }
     }
     Ok(())
 }
