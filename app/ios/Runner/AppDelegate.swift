@@ -2,12 +2,14 @@ import CryptoKit
 import Darwin
 import Flutter
 import ImageIO
+import StoreKit
 import UIKit
 import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var fileAccess: FileAccessChannel?
+  private var entitlements: EntitlementsChannel?
   private var pendingIncomingURLBatches: [[URL]] = []
 
   func receiveIncomingURLs(_ urls: [URL]) {
@@ -36,6 +38,61 @@ import UniformTypeIdentifiers
       pendingIncomingURLBatches.removeAll()
       incoming.forEach(channel.receiveIncomingURLs)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppEntitlements") {
+      entitlements = EntitlementsChannel(messenger: registrar.messenger())
+    }
+  }
+}
+
+/// Reads StoreKit 2's locally cached, signed transactions. Neither call asks
+/// for an Apple ID sign-in (unlike AppStore.sync()).
+final class EntitlementsChannel {
+  private let channel: FlutterMethodChannel
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "pdfnoapp/entitlements", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "productTransactions",
+        let productId = (call.arguments as? [String: Any])?["productId"] as? String
+      else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      Task {
+        let summary = await Self.summary(productId: productId)
+        await MainActor.run { result(summary) }
+      }
+    }
+  }
+
+  /// active: a verified, unrevoked current entitlement for the product.
+  /// revoked: a verified transaction for the product whose revocationDate is set.
+  /// unverified: any transaction for the product that failed verification.
+  private static func summary(productId: String) async -> [String: Bool] {
+    var active = false
+    var revoked = false
+    var unverified = false
+    for await entry in Transaction.currentEntitlements {
+      switch entry {
+      case .verified(let transaction) where transaction.productID == productId:
+        if transaction.revocationDate == nil { active = true } else { revoked = true }
+      case .unverified(let transaction, _) where transaction.productID == productId:
+        unverified = true
+      default:
+        break
+      }
+    }
+    for await entry in Transaction.all {
+      switch entry {
+      case .verified(let transaction) where transaction.productID == productId:
+        if transaction.revocationDate != nil { revoked = true }
+      case .unverified(let transaction, _) where transaction.productID == productId:
+        unverified = true
+      default:
+        break
+      }
+    }
+    return ["active": active, "revoked": revoked, "unverified": unverified]
   }
 }
 

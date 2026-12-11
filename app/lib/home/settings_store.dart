@@ -37,6 +37,25 @@ class DisplaySettings {
   );
 }
 
+class PurchaseSettings {
+  PurchaseSettings({
+    this.adRemovalPurchased = false,
+    Set<String> processedTransactionIds = const {},
+  }) : processedTransactionIds = Set.unmodifiable(processedTransactionIds);
+
+  final bool adRemovalPurchased;
+  final Set<String> processedTransactionIds;
+
+  PurchaseSettings copyWith({
+    bool? adRemovalPurchased,
+    Set<String>? processedTransactionIds,
+  }) => PurchaseSettings(
+    adRemovalPurchased: adRemovalPurchased ?? this.adRemovalPurchased,
+    processedTransactionIds:
+        processedTransactionIds ?? this.processedTransactionIds,
+  );
+}
+
 abstract interface class SettingsStore {
   Future<PenPresets> loadPenPresets();
   Future<void> savePenPresets(PenPresets presets);
@@ -55,6 +74,8 @@ abstract interface class SettingsStore {
   Future<void> saveAutoRestoreWorkspace(bool enabled);
   Future<bool> loadFormScriptNoticeSeen();
   Future<void> saveFormScriptNoticeSeen();
+  Future<PurchaseSettings> loadPurchaseSettings();
+  Future<void> savePurchaseSettings(PurchaseSettings settings);
 }
 
 class JsonSettingsStore implements SettingsStore {
@@ -67,6 +88,45 @@ class JsonSettingsStore implements SettingsStore {
   File get _formNoticeFile => File('${file.path}.form-notice.json');
   File get _penPresetsFile => File('${file.path}.pen-presets.json');
   Future<void> _penPresetsWrite = Future.value();
+  File get _purchaseSettingsFile => File('${file.path}.purchases.json');
+  Future<void> _purchaseSettingsWrite = Future.value();
+
+  @override
+  Future<PurchaseSettings> loadPurchaseSettings() async {
+    await _purchaseSettingsWrite;
+    try {
+      final data = jsonDecode(await _purchaseSettingsFile.readAsString());
+      if (data is! Map ||
+          data['adRemovalPurchased'] is! bool ||
+          data['processedTransactionIds'] is! List) {
+        throw const FormatException('Invalid purchase settings');
+      }
+      final ids = data['processedTransactionIds'];
+      if (ids.any((id) => id is! String)) {
+        throw const FormatException('Invalid purchase transaction IDs');
+      }
+      return PurchaseSettings(
+        adRemovalPurchased: data['adRemovalPurchased'] as bool,
+        processedTransactionIds: ids.cast<String>().toSet(),
+      );
+    } on FileSystemException {
+      if (await _purchaseSettingsFile.exists()) rethrow;
+      return PurchaseSettings();
+    }
+  }
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) {
+    final write = _purchaseSettingsWrite.then(
+      (_) => _write(_purchaseSettingsFile, {
+        'adRemovalPurchased': settings.adRemovalPurchased,
+        'processedTransactionIds': settings.processedTransactionIds.toList()
+          ..sort(),
+      }),
+    );
+    _purchaseSettingsWrite = write.catchError((Object _) {});
+    return write;
+  }
 
   @override
   Future<PenPresets> loadPenPresets() async {
@@ -255,6 +315,15 @@ class InMemorySettingsStore implements SettingsStore {
   ReaderToolbarLayout readerToolbar = ReaderToolbarLayout.defaults;
   DisplaySettings display = const DisplaySettings();
   PenPresets _penPresets = PenPresets.defaults();
+  PurchaseSettings purchaseSettings = PurchaseSettings();
+
+  @override
+  Future<PurchaseSettings> loadPurchaseSettings() async => purchaseSettings;
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) async {
+    purchaseSettings = settings;
+  }
 
   @override
   Future<PenPresets> loadPenPresets() async => _penPresets;

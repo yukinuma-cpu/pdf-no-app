@@ -6,6 +6,7 @@ import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
 import 'library/library_store.dart';
 import 'platform/file_access.dart';
+import 'purchase/purchase_controller.dart';
 import 'platform/incoming_documents.dart';
 import 'share/pdf_sharer.dart';
 import 'workspace/workspace_store.dart';
@@ -18,6 +19,7 @@ class AppServices {
     BookmarkRepository? bookmarks,
     this.libraryStore,
     this.workspaceStore,
+    this.purchases,
     this.incomingDocuments = const IncomingDocuments(),
     DateTime Function()? clock,
     DocumentOpener? opener,
@@ -36,6 +38,7 @@ class AppServices {
   final SettingsStore settings;
   final LibraryStore? libraryStore;
   final JsonWorkspaceStore? workspaceStore;
+  final PurchaseController? purchases;
   final IncomingDocumentsApi incomingDocuments;
   final DateTime Function() clock;
   final DocumentOpener opener;

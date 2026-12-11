@@ -16,6 +16,7 @@ import '../home/library_button.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../platform/incoming_documents.dart';
+import '../purchase/purchase_page.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_store.dart';
 import 'pdf_password.dart';
@@ -227,6 +228,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_inBackground) unawaited(_autosave?.flush());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.services.purchases?.refreshEntitlement());
+    }
   }
 
   @override
@@ -578,6 +582,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _refreshRecent();
   }
 
+  Future<void> _openPurchases() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PurchasePage(controller: widget.services.purchases),
+    ),
+  );
+
+  void _showLicenses() => showLicensePage(
+    context: context,
+    applicationName: 'PDFのアプリ',
+    applicationLegalese: 'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
+  );
+
   Future<void> _customize() async {
     try {
       final layout = await _layout;
@@ -750,17 +766,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onPressed: _restoring ? null : _customize,
             icon: const Icon(Icons.tune),
           ),
-          IconButton(
-            tooltip: 'ライセンス',
-            onPressed: _restoring
-                ? null
-                : () => showLicensePage(
-                    context: context,
-                    applicationName: 'PDFのアプリ',
-                    applicationLegalese:
-                        'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
-                  ),
-            icon: const Icon(Icons.info_outline),
+          // Less frequent entries share one menu so the actions still fit a
+          // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
+          PopupMenuButton<_HomeMenu>(
+            tooltip: 'その他',
+            enabled: !_restoring,
+            icon: const Icon(Icons.more_vert),
+            onSelected: (item) => switch (item) {
+              _HomeMenu.purchases => unawaited(_openPurchases()),
+              _HomeMenu.licenses => _showLicenses(),
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _HomeMenu.purchases,
+                child: ListTile(
+                  leading: Icon(Icons.favorite_border),
+                  title: Text('広告を削除・応援'),
+                ),
+              ),
+              PopupMenuItem(
+                value: _HomeMenu.licenses,
+                child: ListTile(
+                  leading: Icon(Icons.info_outline),
+                  title: Text('ライセンス'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -809,3 +840,5 @@ class HomeAdSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
+
+enum _HomeMenu { purchases, licenses }

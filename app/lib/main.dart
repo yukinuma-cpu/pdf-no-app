@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -12,6 +13,8 @@ import 'home/settings_store.dart';
 import 'legal/licenses.dart';
 import 'library/library_store.dart';
 import 'platform/file_access.dart';
+import 'purchase/purchase_controller.dart';
+import 'purchase/purchase_gateway.dart';
 import 'src/rust/frb_generated.dart';
 import 'ui/app.dart';
 import 'workspace/workspace_store.dart';
@@ -36,6 +39,12 @@ Future<void> main() async {
     history = fallback;
     bookmarks = fallback.bookmarks;
   }
+  final settings = JsonSettingsStore(File('${support.path}/home_layout.json'));
+  final purchases = PurchaseController(
+    gateway: StorePurchaseGateway(),
+    settings: settings,
+  );
+  unawaited(purchases.initialize());
   final services = AppServices(
     history: history,
     bookmarks: bookmarks,
@@ -43,7 +52,8 @@ Future<void> main() async {
     libraryStore: LibraryStore(
       IoLibraryFileSystem(Directory('${documents.path}/ライブラリ')),
     ),
-    settings: JsonSettingsStore(File('${support.path}/home_layout.json')),
+    settings: settings,
+    purchases: purchases,
     workspaceStore: JsonWorkspaceStore(File('${support.path}/workspace.json')),
   );
   runApp(PdfNoApp(services: services));
