@@ -272,7 +272,7 @@ fn path_string(path: PathBuf) -> Result<String, String> {
         .map_err(|_| "save journal path is not Unicode".to_owned())
 }
 
-fn edit_error(error: EditError) -> String {
+pub(super) fn edit_error(error: EditError) -> String {
     match error {
         EditError::DigitallySigned => format!("digitally_signed: {error}"),
         _ => error.to_string(),

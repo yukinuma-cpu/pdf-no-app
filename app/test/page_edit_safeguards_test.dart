@@ -179,6 +179,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('元のPDFを上書きしますか？'), findsOneWidget);
+    expect(find.text('パスワードで保護'), findsNothing);
     await tester.tap(find.widgetWithText(FilledButton, '上書き'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

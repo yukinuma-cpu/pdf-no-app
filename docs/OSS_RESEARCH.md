@@ -77,6 +77,7 @@
 |---|---|---|---|---|---|---|---|
 | R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 採用（3.5.0）。M1 受入テストで Android/iOS のスマホ・タブレット表示・検索・選択を CI で確認、Firebase Test Lab の Android 実機（Robo）で起動確認 |
 | R2 | lopdf 0.48.0 | `Document::load_mem_with_options/save_to`、ページツリー操作 | `engine_lopdf` の通常依存（`default-features = false`） | MIT | 純 Rust | 構造編集 | P02 検証済み、ADR-0004 で採用 |
+| R2 (E2) | getrandom 0.4.4、stringprep 0.1.5、aes 0.9.4、cbc 0.2.1、sha2 0.11.3 | OS 乱数、SASLprep、R6 の 127 バイト境界補完 | 既存 lock のクレートを `engine_lopdf` の通常依存に追加 | MIT OR Apache-2.0 | Rust | PDF 2.0 のパスワード保護 | 採用 |
 | R3 | hayro bcb55ec | `hayro::render`, `hayro-write::extract_pages_to_pdf` | 比較評価用依存（lab） | MIT OR Apache-2.0 | 純 Rust | C 案評価 | 未検証（P01） |
 | R4 | pdfium-render 96a0c47 | `Pdfium::bind_to_library`, 描画・注釈 API | 比較評価用依存（lab） | MIT OR Apache-2.0 | 要バイナリ | B 案評価 | 未検証（P01） |
 | R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 採用（2.13.0）。P03 を CI と Firebase Test Lab の iPhone 実機（XCTest、2026-12-10）で確認 |

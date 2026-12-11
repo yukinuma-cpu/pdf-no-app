@@ -5,6 +5,7 @@ mod page_extensions;
 mod page_labels;
 mod page_removal;
 mod page_tree;
+pub mod password_protection;
 mod validation;
 
 use std::collections::HashMap;

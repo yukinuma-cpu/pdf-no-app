@@ -6,10 +6,13 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
+import '../src/rust/api/password_api.dart';
 import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
 import 'page_history.dart';
 import 'page_organizer.dart';
+import 'pdf_password_protection.dart';
+import 'pdf_save_options.dart';
 
 typedef OrganizerResult = ({PageHistory history, PickedDocument? copy});
 typedef PdfSignatureCheck = Future<bool> Function({required String path});
@@ -19,6 +22,7 @@ Future<OrganizerResult?> organizePdf(
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  PdfEncryptor encrypt = encryptPdf,
   PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
   SavedPdfValidator validateOutput = validateSavedPdf,
   Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
@@ -115,6 +119,21 @@ Future<OrganizerResult?> organizePdf(
       }
     }
 
+    Future<void> prepareOutput(
+      String path,
+      int pages,
+      PdfSaveOptions options,
+    ) async {
+      await requireValidSavedPdf(path, pages, validateOutput);
+      final protection = options.protection;
+      if (protection != null) {
+        if (hasSignature || await checkSignature(path: source.path)) {
+          throw StateError('電子署名付きのPDFは暗号化できません。');
+        }
+        await protectSavedPdf(path, protection, encrypt: encrypt);
+      }
+    }
+
     final route = MaterialPageRoute<OrganizerResult>(
       builder: (routeContext) => PageOrganizer(
         title: title,
@@ -160,11 +179,11 @@ Future<OrganizerResult?> organizePdf(
                   notifyExcludedWidgets(excluded);
                 }
               },
-        onSaveAs: (name) async {
+        onSaveAs: (options) async {
           final pageCount = history.pages.length;
           final excluded = await saveEdits();
-          await requireValidSavedPdf(editedPath, pageCount, validateOutput);
-          final copy = await createPdf(name, (path) async {
+          await prepareOutput(editedPath, pageCount, options);
+          final copy = await createPdf(options.name, (path) async {
             await File(editedPath).copy(path);
           });
           if (routeContext.mounted) {
@@ -172,27 +191,27 @@ Future<OrganizerResult?> organizePdf(
             notifyExcludedWidgets(excluded);
           }
         },
-        onExtract: (pages, name) async {
+        onExtract: (pages, options) async {
           final output = await directory.createTemp('extract-');
           try {
-            final path = '${output.path}/${pdfName(name)}';
+            final path = '${output.path}/${pdfName(options.name)}';
             final excluded = await writePageEdits(
               source.path,
               history.edits,
               (editor) => editor.extract(pages: pages, path: path),
             );
-            await requireValidSavedPdf(path, pages.length, validateOutput);
+            await prepareOutput(path, pages.length, options);
             await access.exportPdf(path);
             notifyExcludedWidgets(excluded);
           } finally {
             await output.delete(recursive: true);
           }
         },
-        onSplit: (ranges, name) async {
+        onSplit: (ranges, options) async {
           final output = await directory.createTemp('split-');
           try {
             final filename = pdfName(
-              name.replaceAll(RegExp(r'[:*?"<>|]'), '_'),
+              options.name.replaceAll(RegExp(r'[:*?"<>|]'), '_'),
             );
             final base = filename.substring(0, filename.length - 4);
             final paths = <String>[];
@@ -209,10 +228,10 @@ Future<OrganizerResult?> organizePdf(
               );
             });
             for (var i = 0; i < paths.length; i++) {
-              await requireValidSavedPdf(
+              await prepareOutput(
                 paths[i],
                 ranges[i].end - ranges[i].start,
-                validateOutput,
+                options,
               );
             }
             for (final path in paths) {
