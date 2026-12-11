@@ -691,3 +691,364 @@ fn rejects_invalid_parameters_without_mutating_document() -> TestResult {
     assert_eq!(editor.document().max_id, before_max_id);
     Ok(())
 }
+
+fn contents_refs(doc: &Document, page_id: ObjectId) -> TestResult<Vec<ObjectId>> {
+    let contents = doc.get_dictionary(page_id)?.get(b"Contents")?.as_array()?;
+    contents
+        .iter()
+        .map(|item| Ok(item.as_reference()?))
+        .collect()
+}
+
+#[test]
+fn multi_stream_contents_array_preserves_order_and_wraps_overlays() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("multi_stream_overlays.pdf");
+
+    let mut doc = Document::with_version("1.7");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+
+    let mut kids = Vec::new();
+    for page_idx in 0..2 {
+        let streams: Vec<Object> = (0..3)
+            .map(|part| {
+                let id = doc.add_object(Stream::new(
+                    Dictionary::new(),
+                    format!(
+                        "BT /F1 12 Tf 10 {} Td (P{page_idx} part {part}) Tj ET\n",
+                        20 + part * 15
+                    )
+                    .into_bytes(),
+                ));
+                Object::Reference(id)
+            })
+            .collect();
+        kids.push(Object::Reference(doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 500.into(), 700.into()],
+            "Contents" => streams,
+        })));
+    }
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => kids,
+            "Count" => 2,
+            "Resources" => resources_id,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+    let pids = page_ids(editor.document());
+    let orig_p0_refs = contents_refs(editor.document(), pids[0])?;
+    let orig_p1_refs = contents_refs(editor.document(), pids[1])?;
+    assert_eq!(orig_p0_refs.len(), 3);
+    assert_eq!(orig_p1_refs.len(), 3);
+
+    let orig_bytes = |d: &Document, refs: &[ObjectId]| -> TestResult<Vec<Vec<u8>>> {
+        refs.iter()
+            .map(|&id| Ok(d.get_object(id)?.as_stream()?.content.clone()))
+            .collect()
+    };
+    let orig_p0_bytes = orig_bytes(editor.document(), &orig_p0_refs)?;
+    let orig_p1_bytes = orig_bytes(editor.document(), &orig_p1_refs)?;
+
+    // Apply page numbers to page 0, then watermark to both pages 0 and 1.
+    add_page_numbers(&mut editor, &[0], "{n}", "bottom_center", 12.0, 20.0, 1)?;
+    let p0_after_numbers = contents_refs(editor.document(), pids[0])?;
+    assert_eq!(p0_after_numbers.len(), 5);
+    assert_eq!(&p0_after_numbers[1..4], orig_p0_refs.as_slice());
+    assert_eq!(
+        decode_stream(editor.document(), p0_after_numbers[0])?,
+        "q\n"
+    );
+    let num_suffix = decode_stream(editor.document(), p0_after_numbers[4])?;
+    assert!(num_suffix.starts_with("\nQ\nq\n") && num_suffix.ends_with("Q\n"));
+
+    add_text_watermark(
+        &mut editor,
+        &[0, 1],
+        "DRAFT",
+        36.0,
+        [0.5, 0.5, 0.5],
+        0.3,
+        45.0,
+        "center",
+    )?;
+    let p0_before_save = contents_refs(editor.document(), pids[0])?;
+    let p1_before_save = contents_refs(editor.document(), pids[1])?;
+    assert_eq!(p0_before_save.len(), 7);
+    assert_eq!(&p0_before_save[2..5], orig_p0_refs.as_slice());
+    assert_eq!(p0_before_save[1], p0_after_numbers[0]);
+    assert_eq!(p0_before_save[5], p0_after_numbers[4]);
+    assert_eq!(p1_before_save.len(), 5);
+    assert_eq!(&p1_before_save[1..4], orig_p1_refs.as_slice());
+
+    editor.save(&target)?;
+    assert_eq!(engine_lopdf::validate(&target)?, 2);
+
+    let saved = Document::load(&target)?;
+    let saved_pids = page_ids(&saved);
+    let p0_saved = contents_refs(&saved, saved_pids[0])?;
+    let p1_saved = contents_refs(&saved, saved_pids[1])?;
+
+    assert_eq!(p0_saved, p0_before_save);
+    assert_eq!(p1_saved, p1_before_save);
+
+    // Verify prefix streams, untouched original streams in order, and suffix streams after reload.
+    for &prefix_id in &[p0_saved[0], p0_saved[1], p1_saved[0]] {
+        assert_eq!(decode_stream(&saved, prefix_id)?, "q\n");
+    }
+    assert_eq!(orig_bytes(&saved, &p0_saved[2..5])?, orig_p0_bytes);
+    assert_eq!(orig_bytes(&saved, &p1_saved[1..4])?, orig_p1_bytes);
+
+    for &suffix_id in &[p0_saved[5], p0_saved[6], p1_saved[4]] {
+        let body = decode_stream(&saved, suffix_id)?;
+        assert!(body.starts_with("\nQ\nq\n") && body.ends_with("Q\n"));
+    }
+
+    let p0_fonts = saved
+        .get_dictionary(saved_pids[0])?
+        .get_deref(b"Resources", &saved)?
+        .as_dict()?
+        .get_deref(b"Font", &saved)?
+        .as_dict()?;
+    let p0_num_cmap = font_tounicode_map(&saved, p0_fonts.get(b"PdfAppFont0")?.as_reference()?)?;
+    let p0_wm_cmap = font_tounicode_map(&saved, p0_fonts.get(b"PdfAppFont1")?.as_reference()?)?;
+    assert_eq!(
+        extract_tj_strings(&saved, p0_saved[5], &p0_num_cmap)?,
+        vec!["1"]
+    );
+    assert_eq!(
+        extract_tj_strings(&saved, p0_saved[6], &p0_wm_cmap)?,
+        vec!["DRAFT"]
+    );
+
+    let p1_fonts = saved
+        .get_dictionary(saved_pids[1])?
+        .get_deref(b"Resources", &saved)?
+        .as_dict()?
+        .get_deref(b"Font", &saved)?
+        .as_dict()?;
+    let p1_wm_cmap = font_tounicode_map(&saved, p1_fonts.get(b"PdfAppFont0")?.as_reference()?)?;
+    assert_eq!(
+        extract_tj_strings(&saved, p1_saved[4], &p1_wm_cmap)?,
+        vec!["DRAFT"]
+    );
+    Ok(())
+}
+
+fn extract_tf_size_and_tm_pos(doc: &Document, stream_id: ObjectId) -> TestResult<(f64, f64, f64)> {
+    let stream_text = decode_stream(doc, stream_id)?;
+    let parsed = Content::decode(stream_text.as_bytes())?;
+    let tf = parsed
+        .operations
+        .iter()
+        .find(|op| op.operator == "Tf")
+        .ok_or("missing Tf operator")?;
+    let tm = parsed
+        .operations
+        .iter()
+        .find(|op| op.operator == "Tm")
+        .ok_or("missing Tm operator")?;
+    let font_size = operand_f64(&tf.operands[1])?;
+    let tx = operand_f64(&tm.operands[4])?;
+    let ty = operand_f64(&tm.operands[5])?;
+    Ok((font_size, tx, ty))
+}
+
+#[test]
+fn page_numbers_scale_position_and_font_size_for_user_unit() -> TestResult {
+    let dir = tempfile::tempdir()?;
+
+    for position in ["bottom_left", "bottom_center", "top_right"] {
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+
+        // Both pages have identical physical size (500pt x 700pt):
+        // page 0 uses default UserUnit (1.0), page 1 uses UserUnit 2.0.
+        let p0_content = doc.add_object(Stream::new(
+            Dictionary::new(),
+            b"0 0 m 10 10 l S\n".to_vec(),
+        ));
+        let p1_content =
+            doc.add_object(Stream::new(Dictionary::new(), b"0 0 m 5 5 l S\n".to_vec()));
+        let page0 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 500.into(), 700.into()],
+            "Contents" => p0_content,
+        });
+        let page1 = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 250.into(), 350.into()],
+            "UserUnit" => Object::Real(2.0),
+            "Contents" => p1_content,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page0), Object::Reference(page1)],
+                "Count" => 2,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut doc)?)?;
+        // Apply separately with start_number=1 so both pages render identical label "1".
+        add_page_numbers(&mut editor, &[0], "{n}", position, 12.0, 24.0, 1)?;
+        add_page_numbers(&mut editor, &[1], "{n}", position, 12.0, 24.0, 1)?;
+
+        let target = dir.path().join(format!("user_unit_{position}.pdf"));
+        editor.save(&target)?;
+        assert_eq!(engine_lopdf::validate(&target)?, 2);
+
+        let saved = Document::load(&target)?;
+        let pids = page_ids(&saved);
+        let p0_suffix = contents_refs(&saved, pids[0])?[2];
+        let p1_suffix = contents_refs(&saved, pids[1])?[2];
+
+        let (fs0, x0, y0) = extract_tf_size_and_tm_pos(&saved, p0_suffix)?;
+        let (fs1, x1, y1) = extract_tf_size_and_tm_pos(&saved, p1_suffix)?;
+
+        assert!(
+            (fs0 - 12.0).abs() < 1e-4 && (fs1 - fs0 * 0.5).abs() < 1e-4,
+            "position={position} font sizes: fs0={fs0}, fs1={fs1}"
+        );
+        assert!(
+            (x1 - x0 * 0.5).abs() < 1e-3,
+            "position={position} x coords: x0={x0}, x1={x1}"
+        );
+        assert!(
+            (y1 - y0 * 0.5).abs() < 1e-3,
+            "position={position} y coords: y0={y0}, y1={y1}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_second_page_leaves_document_and_first_page_unchanged() -> TestResult {
+    let mut raw_doc = multi_page_doc(&[0, 0, 0], None);
+    let raw_pids = page_ids(&raw_doc);
+    // Make page 2 (index 1) have a zero-width MediaBox, which loads through the
+    // page tree parser but fails overlay geometry validation.
+    raw_doc
+        .get_dictionary_mut(raw_pids[1])?
+        .set("MediaBox", vec![0.into(), 0.into(), 0.into(), 700.into()]);
+
+    let mut editor = LopdfEditor::from_bytes(&to_bytes(&mut raw_doc)?)?;
+    let pids = page_ids(editor.document());
+    let before_objects_len = editor.document().objects.len();
+    let before_max_id = editor.document().max_id;
+    let before_p0_contents = editor
+        .document()
+        .get_dictionary(pids[0])?
+        .get(b"Contents")?
+        .clone();
+    let before_p0_resources = editor
+        .document()
+        .get_dictionary(pids[0])?
+        .get(b"Resources")?
+        .clone();
+    let before_p0_resources_deref = editor
+        .document()
+        .get_dictionary(pids[0])?
+        .get_deref(b"Resources", editor.document())?
+        .clone();
+
+    let num_err = add_page_numbers(
+        &mut editor,
+        &[0, 1, 2],
+        "{n} / {total}",
+        "bottom_center",
+        12.0,
+        24.0,
+        1,
+    );
+    assert!(
+        num_err.is_err(),
+        "expected error on invalid page 2 MediaBox"
+    );
+    assert_eq!(editor.document().objects.len(), before_objects_len);
+    assert_eq!(editor.document().max_id, before_max_id);
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get(b"Contents")?,
+        &before_p0_contents
+    );
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get(b"Resources")?,
+        &before_p0_resources
+    );
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get_deref(b"Resources", editor.document())?,
+        &before_p0_resources_deref
+    );
+
+    let wm_err = add_text_watermark(
+        &mut editor,
+        &[0, 1, 2],
+        "CONFIDENTIAL",
+        36.0,
+        [0.5, 0.5, 0.5],
+        0.3,
+        45.0,
+        "center",
+    );
+    assert!(wm_err.is_err(), "expected error on invalid page 2 MediaBox");
+    assert_eq!(editor.document().objects.len(), before_objects_len);
+    assert_eq!(editor.document().max_id, before_max_id);
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get(b"Contents")?,
+        &before_p0_contents
+    );
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get(b"Resources")?,
+        &before_p0_resources
+    );
+    assert_eq!(
+        editor
+            .document()
+            .get_dictionary(pids[0])?
+            .get_deref(b"Resources", editor.document())?,
+        &before_p0_resources_deref
+    );
+
+    Ok(())
+}
