@@ -1,4 +1,4 @@
-"""Check the PDFs produced by the compat_samples example."""
+"""Check the PDFs produced by the compat_samples and compat_forms examples."""
 
 import argparse
 import json
@@ -18,7 +18,8 @@ def run(*args):
         timeout=60,
     )
     if completed.returncode:
-        raise ValueError(f"{args[0]} exited {completed.returncode}: {completed.stderr.strip()}")
+        detail = (completed.stderr or completed.stdout).strip()
+        raise ValueError(f"{args[0]} exited {completed.returncode}: {detail}")
     return completed.stdout
 
 
@@ -58,6 +59,18 @@ def raster_bounds(sample):
     raise ValueError(f"unsupported fixture rotation {sample['rotation']}")
 
 
+def count_changed_in_box(pixels, reference, width, x1, y1, x2, y2):
+    # Only count pixels fully inside fractional rectangles.
+    ix1, iy1, ix2, iy2 = math.ceil(x1), math.ceil(y1), math.floor(x2), math.floor(y2)
+    changed = 0
+    for y in range(iy1, iy2):
+        for x in range(ix1, ix2):
+            offset = (y * width + x) * 3
+            if any(abs(pixels[i] - reference[i]) >= 16 for i in range(offset, offset + 3)):
+                changed += 1
+    return changed
+
+
 def changed_pixels(annotated, baseline, sample):
     width, height, pixels = ppm(annotated)
     other_width, other_height, reference = ppm(baseline)
@@ -73,16 +86,37 @@ def changed_pixels(annotated, baseline, sample):
         w, h = x2 - x1, y2 - y1
         x1, y1 = max(0, x1 - w), max(0, y1 - h)
         x2, y2 = min(width, x2 + w), min(height, y2 + h)
+    return count_changed_in_box(pixels, reference, width, x1, y1, x2, y2)
 
-    # Only count pixels fully inside fractional rectangles.
-    x1, y1, x2, y2 = math.ceil(x1), math.ceil(y1), math.floor(x2), math.floor(y2)
-    changed = 0
-    for y in range(y1, y2):
-        for x in range(x1, x2):
-            offset = (y * width + x) * 3
-            if any(abs(pixels[i] - reference[i]) >= 16 for i in range(offset, offset + 3)):
-                changed += 1
-    return changed
+
+def form_raster_metrics(annotated, baseline, entry):
+    width, height, pixels = ppm(annotated)
+    other_width, other_height, reference = ppm(baseline)
+    (x1, y1, x2, y2), expected_size = raster_bounds(entry)
+    if (width, height) != (other_width, other_height) or (width, height) != expected_size:
+        raise ValueError("rendered page size differs from the expected CropBox/rotation")
+    if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+        raise ValueError("field rectangle lies outside the rendered page")
+
+    metrics = {"full": count_changed_in_box(pixels, reference, width, x1, y1, x2, y2)}
+    kind = entry["kind"]
+    if kind in ("checkbox", "radio"):
+        # Exclude the outer frame/circle stroke when verifying whether a
+        # checkmark or inner radio dot is drawn.
+        frac = 0.25 if kind == "checkbox" else 0.26
+        inset = min(x2 - x1, y2 - y1) * frac
+        metrics["interior"] = count_changed_in_box(
+            pixels, reference, width, x1 + inset, y1 + inset, x2 - inset, y2 - inset
+        )
+    elif (
+        entry.get("alignment") == 2
+        and entry["rotation"] == 0
+        and entry.get("field_rotation", 0) == 0
+    ):
+        mid = (x1 + x2) / 2.0
+        metrics["left_half"] = count_changed_in_box(pixels, reference, width, x1, y1, mid, y2)
+        metrics["right_half"] = count_changed_in_box(pixels, reference, width, mid, y1, x2, y2)
+    return metrics
 
 
 def render(viewer, pdf, page, output):
@@ -94,7 +128,7 @@ def render(viewer, pdf, page, output):
             pdf, str(page))
 
 
-def inspect_freetext(item):
+def inspect_text_appearance(item, join_lines=True):
     # pdf.js page text extraction does not include display-only annotation
     # appearances. Decode the fixture's Identity-H hex Tj operands using
     # bfchar entries from that appearance's embedded font, without /Contents,
@@ -109,7 +143,33 @@ def inspect_freetext(item):
     for operand in re.findall(r"<([\da-fA-F]+)>\s+Tj\b", item["appearance"]):
         encoded = bytes.fromhex(operand)
         lines.append("".join(mapping[encoded[i:i + 2]] for i in range(0, len(encoded), 2)))
-    return "\n".join(lines)
+    return ("\n" if join_lines else "").join(lines)
+
+
+def normalize_value(value):
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [normalize_value(item) for item in value]
+    return str(value).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def values_match(actual, expected):
+    if isinstance(expected, list):
+        if not isinstance(actual, list):
+            actual = [] if actual in (None, "") else [actual]
+        return normalize_value(actual) == normalize_value(expected)
+    if isinstance(actual, list):
+        actual = actual[0] if len(actual) == 1 else None
+    return normalize_value(actual) == normalize_value(expected)
+
+
+def rect_matches(actual, expected):
+    return (
+        isinstance(actual, list)
+        and len(actual) == 4
+        and all(abs(a - b) < 0.01 for a, b in zip(actual, expected))
+    )
 
 
 def raster_checks(viewer, directory, scratch, sample, errors):
@@ -152,7 +212,7 @@ def raster_checks(viewer, directory, scratch, sample, errors):
                       contents=item["contents"] == sample["contents"])
         if sample["freetext"] is not None:
             try:
-                text = inspect_freetext(item)
+                text = inspect_text_appearance(item)
                 result["freetext"] = text == sample["freetext"]
                 if not result["freetext"]:
                     errors.append(f"decoded FreeText was {text!r}")
@@ -161,18 +221,13 @@ def raster_checks(viewer, directory, scratch, sample, errors):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("samples", type=Path)
-    parser.add_argument("--report", type=Path)
-    args = parser.parse_args()
-    samples = json.loads((args.samples / "manifest.json").read_text(encoding="utf-8"))
+def check_annotations(directory, samples):
     if not samples:
-        parser.error("manifest contains no samples")
+        raise ValueError("manifest contains no samples")
 
     details = []
     try:
-        js_results = read_result("node", HERE / "pdfjs_check.mjs", args.samples)
+        js_results = read_result("node", HERE / "pdfjs_check.mjs", directory)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         js_results = {}
         details.append(f"pdf.js: {exc}")
@@ -196,16 +251,257 @@ def main():
                     if "error" in result:
                         errors.append(result["error"])
                 else:
-                    result = raster_checks(viewer, args.samples, Path(scratch), sample, errors)
+                    result = raster_checks(viewer, directory, Path(scratch), sample, errors)
                 details.extend(f"{viewer} / {name}: {error}" for error in errors)
                 failed |= bool(errors) or any(result.get(column) is False for column in columns)
                 statuses = " | ".join(outcomes[result.get(column)] for column in columns)
                 rows.append(f"| {viewer} | {name} | {statuses} |")
     if details:
         rows.extend(["", "## Diagnostics", "", "~~~text", *details, "~~~"])
-    report = "\n".join(rows) + "\n"
+    return "\n".join(rows) + "\n", failed
+
+
+def evaluate_form_raster(metrics, entry, errors):
+    kind = entry["kind"]
+    expect_ink = entry["expect_ink"]
+    if kind in ("checkbox", "radio"):
+        interior = metrics["interior"]
+        full = metrics["full"]
+        if expect_ink:
+            draw_ok = interior >= 12
+            if not draw_ok:
+                errors.append(f"only {interior} changed pixels inside {kind} interior")
+            return draw_ok, None
+        draw_ok = full >= 12
+        if not draw_ok:
+            errors.append(f"only {full} changed pixels in off-state {kind} /Rect")
+        off_ok = interior == 0
+        if not off_ok:
+            errors.append(f"found {interior} unexpected ink pixels inside unchecked {kind}")
+        return draw_ok, off_ok
+
+    full = metrics["full"]
+    if expect_ink:
+        draw_ok = full >= 12
+        if not draw_ok:
+            errors.append(f"only {full} changed pixels in /Rect")
+        elif "right_half" in metrics:
+            if metrics["right_half"] < 12 or metrics["left_half"] > 0:
+                draw_ok = False
+                errors.append(
+                    f"right-aligned text ink misaligned: left={metrics['left_half']}, "
+                    f"right={metrics['right_half']}"
+                )
+        return draw_ok, None
+    off_ok = full == 0
+    if not off_ok:
+        errors.append(f"found {full} unexpected ink pixels in empty field")
+    return True, off_ok
+
+
+def check_forms(directory, manifest, manifest_name):
+    fields = manifest.get("fields", [])
+    if not fields:
+        raise ValueError("forms manifest contains no fields")
+
+    source = directory / manifest["pdf"]
+    baseline = directory / manifest["baseline"]
+    details = []
+
+    poppler_open = False
+    try:
+        run("pdfinfo", source)
+        poppler_open = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"Poppler / pdfinfo: {exc}")
+
+    structure_ok = False
+    try:
+        run("qpdf", "--check", source)
+        structure_ok = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"qpdf --check: {exc}")
+
+    mupdf_open = False
+    mupdf_data = None
+    try:
+        mupdf_data = read_result("mutool", "run", HERE / "mupdf_check.js", "--forms", source)
+        mupdf_open = True
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        details.append(f"MuPDF / inspect: {exc}")
+
+    try:
+        js_results = read_result(
+            "node", HERE / "pdfjs_check.mjs", "--forms", directory, manifest_name
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        js_results = {}
+        details.append(f"pdf.js: {exc}")
+
+    rows = [
+        "# PDF form compatibility",
+        "",
+        "| Viewer | Field | Opens | Structure | NeedAppearances=false | Value | Rect | Draws | Off-state | Text |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    columns = (
+        "open", "structure", "need_appearances_false", "value", "rect", "draw", "off_state", "text"
+    )
+    outcomes = {True: "PASS", False: "FAIL", None: "—"}
+    failed = not structure_ok
+    render_cache = {}
+
+    def rendered_pair(viewer, scratch, page):
+        key = (viewer, page)
+        if key not in render_cache:
+            filled_ppm = scratch / f"{viewer}-filled-p{page}.ppm"
+            base_ppm = scratch / f"{viewer}-base-p{page}.ppm"
+            try:
+                render(viewer, source, page, filled_ppm)
+                render(viewer, baseline, page, base_ppm)
+                render_cache[key] = (filled_ppm, base_ppm, None)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                render_cache[key] = (None, None, str(exc))
+        return render_cache[key]
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch_path = Path(scratch)
+        for entry in fields:
+            sample = entry["sample"]
+            page = entry["page"]
+            for viewer in ("Poppler", "MuPDF", "pdf.js"):
+                errors = []
+                if viewer == "Poppler":
+                    result = {
+                        "open": poppler_open,
+                        "structure": structure_ok,
+                        "draw": False,
+                    }
+                    if not entry["expect_ink"]:
+                        result["off_state"] = False
+                    filled_ppm, base_ppm, render_err = rendered_pair(viewer, scratch_path, page)
+                    if render_err:
+                        errors.append(render_err)
+                    else:
+                        try:
+                            metrics = form_raster_metrics(filled_ppm, base_ppm, entry)
+                            draw_ok, off_ok = evaluate_form_raster(metrics, entry, errors)
+                            result["draw"] = draw_ok
+                            if off_ok is not None:
+                                result["off_state"] = off_ok
+                        except (OSError, ValueError) as exc:
+                            errors.append(str(exc))
+                elif viewer == "MuPDF":
+                    result = {
+                        "open": mupdf_open,
+                        "need_appearances_false": False,
+                        "value": False,
+                        "rect": False,
+                        "draw": False,
+                    }
+                    if not entry["expect_ink"]:
+                        result["off_state"] = False
+                    if entry.get("expected_display") is not None:
+                        result["text"] = False
+
+                    if mupdf_open and mupdf_data is not None:
+                        need_ap_false = mupdf_data.get("need_appearances") is False
+                        result["need_appearances_false"] = need_ap_false
+                        if not need_ap_false:
+                            errors.append("AcroForm /NeedAppearances must be false")
+                        widgets = [
+                            w for w in mupdf_data.get("widgets", [])
+                            if w.get("page") == page and w.get("name") == entry["name"]
+                        ]
+                        matched = next(
+                            (w for w in widgets if rect_matches(w.get("rect"), entry["rect"])),
+                            widgets[0] if len(widgets) == 1 else None,
+                        )
+                        if matched is None:
+                            errors.append(f"widget {entry['name']} not found on page {page}")
+                        else:
+                            result["rect"] = rect_matches(matched.get("rect"), entry["rect"])
+                            if not result["rect"]:
+                                errors.append(f"rect mismatch: {matched.get('rect')}")
+                            val_ok = values_match(matched.get("value"), entry["expected_value"])
+                            state_ok = (
+                                entry.get("widget_state") is None
+                                or matched.get("as_state") == entry["widget_state"]
+                            )
+                            ap_ok = bool(matched.get("has_ap"))
+                            result["value"] = val_ok and state_ok and ap_ok
+                            if not result["value"]:
+                                errors.append(
+                                    f"value/state/AP mismatch: V={matched.get('value')!r}, "
+                                    f"AS={matched.get('as_state')!r}, has_ap={ap_ok}"
+                                )
+                            if entry.get("expected_display") is not None:
+                                try:
+                                    decoded = inspect_text_appearance(
+                                        matched, join_lines=entry["kind"] != "comb"
+                                    )
+                                    result["text"] = decoded == entry["expected_display"]
+                                    if not result["text"]:
+                                        errors.append(f"decoded text was {decoded!r}")
+                                except (KeyError, ValueError) as exc:
+                                    errors.append(f"invalid appearance or ToUnicode map: {exc}")
+
+                    filled_ppm, base_ppm, render_err = rendered_pair(viewer, scratch_path, page)
+                    if render_err:
+                        errors.append(render_err)
+                    else:
+                        try:
+                            metrics = form_raster_metrics(filled_ppm, base_ppm, entry)
+                            draw_ok, off_ok = evaluate_form_raster(metrics, entry, errors)
+                            result["draw"] = draw_ok
+                            if off_ok is not None:
+                                result["off_state"] = off_ok
+                        except (OSError, ValueError) as exc:
+                            errors.append(str(exc))
+                else:
+                    fallback = {
+                        "open": False,
+                        "value": False,
+                        "rect": False,
+                        "draw": False,
+                    }
+                    if not entry["expect_ink"]:
+                        fallback["off_state"] = False
+                    result = js_results.get(sample, fallback)
+                    if "error" in result:
+                        errors.append(result["error"])
+
+                details.extend(f"{viewer} / {sample}: {error}" for error in errors)
+                failed |= bool(errors) or any(result.get(column) is False for column in columns)
+                statuses = " | ".join(outcomes[result.get(column)] for column in columns)
+                rows.append(f"| {viewer} | {sample} | {statuses} |")
+
+    if details:
+        rows.extend(["", "## Diagnostics", "", "~~~text", *details, "~~~"])
+    return "\n".join(rows) + "\n", failed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("samples", type=Path)
+    parser.add_argument("--manifest", default="manifest.json")
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--append", action="store_true")
+    args = parser.parse_args()
+
+    manifest_path = args.samples / args.manifest
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if isinstance(manifest, dict) and "fields" in manifest:
+        report, failed = check_forms(args.samples, manifest, args.manifest)
+    else:
+        report, failed = check_annotations(args.samples, manifest)
+
     if args.report:
-        args.report.write_text(report, encoding="utf-8")
+        if args.append and args.report.is_file() and args.report.stat().st_size > 0:
+            existing = args.report.read_text(encoding="utf-8")
+            args.report.write_text(existing.rstrip("\n") + "\n\n" + report, encoding="utf-8")
+        else:
+            args.report.write_text(report, encoding="utf-8")
     # ジョブサマリーに加えてログにも出す（API からログで失敗内容を読めるように）。
     print(report, end="")
     return int(failed)
@@ -213,4 +509,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
