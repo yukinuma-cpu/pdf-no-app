@@ -51,10 +51,14 @@ fn resize(image: &RgbImage, width: u32, height: u32) -> RgbImage {
 }
 
 fn decode_ctc(scores: &[f32], classes: usize, dictionary: &[String]) -> Result<String> {
+    // PaddleOCR CTC heads: index 0 is blank, then the dictionary, and with
+    // use_space_char (the PP-OCRv5 default) one trailing class for a space.
+    let with_space = classes == dictionary.len() + 2;
     ensure!(
-        classes == dictionary.len() + 1,
-        "CTC classes {classes}, expected {}",
-        dictionary.len() + 1
+        classes == dictionary.len() + 1 || with_space,
+        "CTC classes {classes}, expected {} or {}",
+        dictionary.len() + 1,
+        dictionary.len() + 2
     );
     let mut result = String::new();
     let mut previous = 0;
@@ -66,7 +70,11 @@ fn decode_ctc(scores: &[f32], classes: usize, dictionary: &[String]) -> Result<S
             .context("empty recognition frame")?
             .0;
         if label != 0 && label != previous {
-            result.push_str(&dictionary[label - 1]);
+            match dictionary.get(label - 1) {
+                Some(text) => result.push_str(text),
+                None if with_space => result.push(' '),
+                None => anyhow::bail!("CTC label {label} out of range"),
+            }
         }
         previous = label;
     }
@@ -256,7 +264,15 @@ mod tests {
     fn ctc_repeated_character_requires_a_blank() -> Result<()> {
         let scores = [0., 1., 0., 1., 1., 0., 0., 1.];
         assert_eq!(decode_ctc(&scores, 2, &["日".into()])?, "日日");
-        assert!(decode_ctc(&scores, 3, &["日".into()]).is_err());
+        assert!(decode_ctc(&scores, 4, &["日".into()]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ctc_trailing_class_is_a_space() -> Result<()> {
+        // blank, "日", space: frames 日, space, 日
+        let scores = [0., 1., 0., 0., 0., 1., 0., 1., 0.];
+        assert_eq!(decode_ctc(&scores, 3, &["日".into()])?, "日 日");
         Ok(())
     }
 }
