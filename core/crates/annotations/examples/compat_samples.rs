@@ -124,12 +124,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             (
                 AnnotationKind::Underline {
                     quad_points: quad(),
+                    border_width: 2.0,
                 },
                 markup,
             ),
             (
                 AnnotationKind::StrikeOut {
                     quad_points: quad(),
+                    border_width: 2.0,
                 },
                 markup,
             ),

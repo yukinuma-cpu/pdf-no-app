@@ -26,9 +26,27 @@ enum PresetTool {
     'ハイライト',
     [0, 2, 4, 6, 8, 12],
     [
-      PenPreset(PenColor.yellow, 0, 100),
+      PenPreset(PenColor.yellow, 0, 50),
       PenPreset(PenColor.green, 2, 50),
       PenPreset(PenColor.pink, 4, 50),
+    ],
+  ),
+  underline(
+    '下線',
+    [1, 2, 3, 4],
+    [
+      PenPreset(PenColor.blue, 2, 100),
+      PenPreset(PenColor.blue, 1, 100),
+      PenPreset(PenColor.blue, 3, 100),
+    ],
+  ),
+  strikeOut(
+    '取り消し線',
+    [1, 2, 3, 4],
+    [
+      PenPreset(PenColor.red, 2, 100),
+      PenPreset(PenColor.red, 1, 100),
+      PenPreset(PenColor.red, 3, 100),
     ],
   );
 
@@ -38,7 +56,11 @@ enum PresetTool {
   final List<int> widths;
   final List<PenPreset> defaults;
 
-  String get widthLabel => this == ink ? '太さ' : '太さ（追加幅）';
+  String get widthLabel => switch (this) {
+    ink => '太さ',
+    highlight => '太さ（追加幅）',
+    underline || strikeOut => '線幅',
+  };
 }
 
 class PenPreset {
@@ -149,33 +171,52 @@ class PenPresetList {
 class PenPresets {
   PenPresets.defaults()
     : ink = PenPresetList.defaults(PresetTool.ink),
-      highlight = PenPresetList.defaults(PresetTool.highlight);
+      highlight = PenPresetList.defaults(PresetTool.highlight),
+      underline = PenPresetList.defaults(PresetTool.underline),
+      strikeOut = PenPresetList.defaults(PresetTool.strikeOut);
 
-  const PenPresets._(this.ink, this.highlight);
+  const PenPresets._(this.ink, this.highlight, this.underline, this.strikeOut);
 
   final PenPresetList ink;
   final PenPresetList highlight;
+  final PenPresetList underline;
+  final PenPresetList strikeOut;
 
-  PenPresetList forTool(PresetTool tool) =>
-      tool == PresetTool.ink ? ink : highlight;
+  PenPresetList forTool(PresetTool tool) => switch (tool) {
+    PresetTool.ink => ink,
+    PresetTool.highlight => highlight,
+    PresetTool.underline => underline,
+    PresetTool.strikeOut => strikeOut,
+  };
 
-  PenPresets update(PresetTool tool, PenPresetList list) =>
-      tool == PresetTool.ink
-      ? PenPresets._(list, highlight)
-      : PenPresets._(ink, list);
+  PenPresets update(PresetTool tool, PenPresetList list) => switch (tool) {
+    PresetTool.ink => PenPresets._(list, highlight, underline, strikeOut),
+    PresetTool.highlight => PenPresets._(ink, list, underline, strikeOut),
+    PresetTool.underline => PenPresets._(ink, highlight, list, strikeOut),
+    PresetTool.strikeOut => PenPresets._(ink, highlight, underline, list),
+  };
 
   Map<String, Object> toJson() => {
     'ink': ink.toJson(),
     'highlight': highlight.toJson(),
+    'underline': underline.toJson(),
+    'strikeOut': strikeOut.toJson(),
   };
 
   factory PenPresets.fromJson(Object? data) {
     if (data is! Map) {
       return PenPresets.defaults();
     }
+    final defaults = PenPresets.defaults();
     return PenPresets._(
       PenPresetList.fromJson(data['ink'], PresetTool.ink),
       PenPresetList.fromJson(data['highlight'], PresetTool.highlight),
+      data.containsKey('underline')
+          ? PenPresetList.fromJson(data['underline'], PresetTool.underline)
+          : defaults.underline,
+      data.containsKey('strikeOut')
+          ? PenPresetList.fromJson(data['strikeOut'], PresetTool.strikeOut)
+          : defaults.strikeOut,
     );
   }
 }

@@ -504,6 +504,11 @@ class _NarrowAnnotationStore implements AnnotationStore {
   }
 
   @override
+  Future<void> update(AnnotationDto annotation) async {
+    rows[annotation.id] = annotation;
+  }
+
+  @override
   Future<void> delete(int page, String id) async {
     if (rows[id]?.page == page) {
       rows.remove(id);
