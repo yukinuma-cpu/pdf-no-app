@@ -194,7 +194,7 @@ if (scriptArgs[0] === "--forms") {
             subtype: annotation.Subtype.asName(),
             contents: annotation.Contents.asString()
         };
-        if (item.subtype === "FreeText") {
+        if (item.subtype === "FreeText" || item.subtype === "Stamp") {
             extractEmbeddedCmap(annotation.AP.N, item);
         }
         result.push(item);

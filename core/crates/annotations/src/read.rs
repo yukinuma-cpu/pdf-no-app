@@ -7,7 +7,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use crate::encoding::{decode_pdf_text_string, parse_default_appearance};
 use crate::model::{
     Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
-    RgbColor, TextIcon,
+    RgbColor, StampPreset, TextIcon,
 };
 
 const MAX_DEREF_DEPTH: usize = 32;
@@ -359,6 +359,10 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
                 interior_color: read_color(document, dict, b"IC"),
             }
         }
+        "Stamp" => match read_stamp_preset(document, dict) {
+            Some(preset) => AnnotationKind::Stamp { preset },
+            None => AnnotationKind::Unsupported { subtype },
+        },
         _ => AnnotationKind::Unsupported { subtype },
     };
 
@@ -373,6 +377,21 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
         contents,
         kind,
     }
+}
+
+pub(crate) fn read_stamp_preset(document: &Document, dict: &Dictionary) -> Option<StampPreset> {
+    if dict.has(b"Name") {
+        let name = dict_get_deref(document, dict, b"Name")?.1.as_name().ok()?;
+        return StampPreset::ALL.into_iter().find(|preset| {
+            preset
+                .pdf_name()
+                .is_some_and(|standard| standard.as_bytes() == name)
+        });
+    }
+    let subject = read_text_string(document, dict, b"Subj")?;
+    StampPreset::ALL
+        .into_iter()
+        .find(|preset| preset.pdf_name().is_none() && preset.label() == subject)
 }
 
 pub(crate) fn read_text_string(
