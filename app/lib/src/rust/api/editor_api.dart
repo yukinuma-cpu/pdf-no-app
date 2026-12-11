@@ -35,6 +35,27 @@ Future<bool> pdfHasDigitalSignature({required String path}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<EditorSession>>
 abstract class EditorSession implements RustOpaqueInterface {
+  Future<void> addPageNumbers({
+    required List<int> pages,
+    required String format,
+    required String position,
+    required double fontSizePt,
+    required double marginPt,
+    required int startNumber,
+  });
+
+  Future<void> addTextWatermark({
+    required List<int> pages,
+    required String text,
+    required double fontSizePt,
+    required double colorR,
+    required double colorG,
+    required double colorB,
+    required double opacity,
+    required double angleDeg,
+    required String position,
+  });
+
   static Future<EditorSession> createBlank({
     required double width,
     required double height,
