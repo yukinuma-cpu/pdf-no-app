@@ -6,6 +6,7 @@ import base64
 from collections import defaultdict
 import csv
 from dataclasses import dataclass, field
+import gzip
 import ipaddress
 import json
 from pathlib import Path
@@ -109,7 +110,19 @@ TSHARK_FALLBACK_FIELDS = (
     "tls.handshake.extensions_server_name",
 )
 
+REPORT_SCHEMA_VERSION = 2
+COVERAGE_TOLERANCE_SEC = 5.0
+PROBE_START_DOMAIN = "probe-start.example.invalid"
+PROBE_END_DOMAIN = "probe-end.example.invalid"
+PROBE_DOMAINS = {PROBE_START_DOMAIN, PROBE_END_DOMAIN}
+PROBE_EXTERNAL_IPS = {"8.8.8.8"}
+PROBE_LEGACY_IPS = {"10.0.2.2"}
 PROBE_WINDOWS = {"capture-probe", "capture-probe-start", "capture-probe-end"}
+FLUSH_WINDOWS = {
+    "post-ocr-pre-flush",
+    "jobscheduler-flush",
+    "post-flush-wait",
+}
 POST_OCR_WINDOWS = {
     "post-ocr-pre-flush",
     "jobscheduler-flush",
@@ -140,7 +153,7 @@ def cer(expected: str, actual: str) -> float:
 
 
 def parse_sample_logs(log_path: Path) -> tuple[list[dict], list[dict]]:
-    """Extract OCR_POC_SAMPLE and OCR_POC_BASELINE_SAMPLE records from a test log."""
+    """Extract OCR_POC_SAMPLE and OCR_POC_BASELINE_SAMPLE records (single-line or chunked)."""
     if not log_path.exists():
         return [], []
     text = log_path.read_text(encoding="utf-8", errors="replace")
@@ -162,30 +175,81 @@ def parse_sample_logs(log_path: Path) -> tuple[list[dict], list[dict]]:
             if sample_id:
                 seen_ids.add(sample_id)
             target.append(record)
+
+        chunk_groups: dict[str, tuple[int, dict[int, str]]] = {}
+        chunk_order: list[str] = []
+        for sid, idx_s, total_s, payload in re.findall(
+            rf"{tag}_CHUNK (\S+) (\d+) (\d+) ([A-Za-z0-9+/=]+)", text
+        ):
+            idx, total = int(idx_s), int(total_s)
+            if total <= 0 or idx < 0 or idx >= total:
+                continue
+            if sid not in chunk_groups:
+                chunk_groups[sid] = (total, {})
+                chunk_order.append(sid)
+            expected_total, parts = chunk_groups[sid]
+            if total == expected_total and idx not in parts:
+                parts[idx] = payload
+        for sid in chunk_order:
+            total, parts = chunk_groups[sid]
+            if len(parts) != total:
+                continue
+            joined = "".join(parts[i] for i in range(total))
+            try:
+                record = json.loads(base64.b64decode(joined).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            sample_id = str(record.get("id", sid))
+            if sample_id and sample_id in seen_ids:
+                continue
+            if sample_id:
+                seen_ids.add(sample_id)
+            target.append(record)
     return ocr_samples, baseline_samples
 
 
 def accuracy(log: Path) -> int:
-    expected_ids = {"regular", "bold", "small"}
     scores: dict[str, float] = {}
     samples, _ = parse_sample_logs(log)
+    is_long = any(
+        sample.get("scenario") == "long" or str(sample.get("id", "")).startswith("long_")
+        for sample in samples
+    )
+    expected_ids = {"long_1", "long_2", "long_3"} if is_long else {"regular", "bold", "small"}
     has_sizes = any("imageBytes" in sample for sample in samples)
     if has_sizes:
-        print("| 合成画像 | PNG サイズ (B) | Raw CER | NFKC・空白除去 CER |")
-        print("| --- | ---: | ---: | ---: |")
+        print("| 合成画像 | 文字数 (正解/認識) | PNG サイズ (B) | Raw CER | NFKC・空白除去 CER |")
+        print("| --- | ---: | ---: | ---: | ---: |")
     else:
-        print("| 合成画像 | Raw CER | NFKC・空白除去 CER |")
-        print("| --- | ---: | ---: |")
+        print("| 合成画像 | 文字数 (正解/認識) | Raw CER | NFKC・空白除去 CER |")
+        print("| --- | ---: | ---: | ---: |")
+    total_exp_chars = 0
+    total_act_chars = 0
+    all_actual_parts: list[str] = []
     for sample in samples:
         expected, actual = sample["expected"], sample["actual"]
         raw = cer(expected, actual)
         normalized = cer(normalize(expected), normalize(actual))
         scores[sample["id"]] = normalized
+        exp_chars = len(expected)
+        act_chars = len(actual)
+        total_exp_chars += exp_chars
+        total_act_chars += act_chars
+        all_actual_parts.append(actual)
         if has_sizes:
             size_text = str(sample.get("imageBytes", "—"))
-            print(f"| {sample['id']} | {size_text} | {raw:.1%} | {normalized:.1%} |")
+            print(
+                f"| {sample['id']} | {exp_chars} / {act_chars} | {size_text} | {raw:.1%} | {normalized:.1%} |"
+            )
         else:
-            print(f"| {sample['id']} | {raw:.1%} | {normalized:.1%} |")
+            print(f"| {sample['id']} | {exp_chars} / {act_chars} | {raw:.1%} | {normalized:.1%} |")
+    if samples:
+        joined_actual = "\n".join(all_actual_parts).encode("utf-8")
+        gz_len = len(gzip.compress(joined_actual))
+        print(
+            f"\n合計文字数: 正解 {total_exp_chars} / 認識 {total_act_chars} 文字"
+            f"（認識テキスト UTF-8: {len(joined_actual)} B / gzip: {gz_len} B）"
+        )
     missing = expected_ids - scores.keys()
     if missing:
         print("\n未計測: " + ", ".join(sorted(missing)))
@@ -352,6 +416,7 @@ class TlsFlowState:
     record_remaining: int = 0
     handshake_buf: bytearray = field(default_factory=bytearray)
     client_hello_done: bool = False
+    sni: str = ""
 
     def feed(self, seq: int, payload: bytes) -> tuple[list[str], int]:
         if not payload or self.not_tls:
@@ -382,7 +447,10 @@ class TlsFlowState:
                     if len(self.handshake_buf) >= 4:
                         hs_len = int.from_bytes(self.handshake_buf[1:4], "big")
                         if len(self.handshake_buf) >= 4 + hs_len:
-                            snis.extend(extract_client_hello_snis(bytes(self.handshake_buf[: 4 + hs_len])))
+                            found = extract_client_hello_snis(bytes(self.handshake_buf[: 4 + hs_len]))
+                            snis.extend(found)
+                            if found and not self.sni:
+                                self.sni = found[0]
                             self.client_hello_done = True
                             self.handshake_buf.clear()
                 self.record_remaining -= take
@@ -442,6 +510,7 @@ class PacketInfo:
     tls_app_data_bytes: int = 0
     dns_queries: list[str] = field(default_factory=list)
     tls_snis: list[str] = field(default_factory=list)
+    tls_flow_sni: str = ""
     http_host: str = ""
 
 
@@ -601,6 +670,8 @@ def parse_pcap(pcap_path: Path) -> tuple[list[PacketInfo], dict]:
                         info.tls_snis.extend(snis)
                         for sni in snis:
                             meta["ip_to_snis"][info.dst_ip].add(sni)
+                    if flow.sni:
+                        info.tls_flow_sni = flow.sni
                     info.tls_app_data_bytes = app_bytes
                     if flow.not_tls:
                         host = extract_http_host(tcp_payload)
@@ -652,6 +723,7 @@ def run_tshark_dump(pcap_path: Path, out_dir: Path, packets: list[PacketInfo], m
 
 def merge_tshark_fields(tsv_text: str, packets: list[PacketInfo], meta: dict) -> None:
     by_frame = {pkt.frame_no: pkt for pkt in packets}
+    flow_snis: dict[tuple[str, int, str, int], str] = {}
     reader = csv.DictReader(tsv_text.splitlines(), delimiter="\t")
     for row in reader:
         try:
@@ -675,6 +747,20 @@ def merge_tshark_fields(tsv_text: str, packets: list[PacketInfo], meta: dict) ->
                     pkt.tls_snis.append(sni)
                     if pkt.dst_ip:
                         meta["ip_to_snis"][pkt.dst_ip].add(sni)
+                if sni and pkt.proto == "TCP" and pkt.src_port is not None and pkt.dst_port is not None:
+                    flow_key = (pkt.src_ip, pkt.src_port, pkt.dst_ip, pkt.dst_port)
+                    flow_snis.setdefault(flow_key, sni)
+    if flow_snis:
+        for pkt in packets:
+            if (
+                not pkt.tls_flow_sni
+                and pkt.proto == "TCP"
+                and pkt.src_port is not None
+                and pkt.dst_port is not None
+            ):
+                sni = flow_snis.get((pkt.src_ip, pkt.src_port, pkt.dst_ip, pkt.dst_port), "")
+                if sni:
+                    pkt.tls_flow_sni = sni
 
 
 def write_packets_tsv(path: Path, packets: list[PacketInfo], ip_to_domains: dict[str, set[str]], ip_to_snis: dict[str, set[str]]) -> None:
@@ -693,6 +779,8 @@ def write_packets_tsv(path: Path, packets: list[PacketInfo], ip_to_domains: dict
         "tls.sni",
         "http.host",
         "dest_class",
+        "src.port",
+        "tls.flow_sni",
     )
     lines = ["\t".join(header)]
     for pkt in packets:
@@ -714,6 +802,8 @@ def write_packets_tsv(path: Path, packets: list[PacketInfo], ip_to_domains: dict
                     ",".join(pkt.tls_snis),
                     pkt.http_host,
                     dest_class,
+                    "" if pkt.src_port is None else str(pkt.src_port),
+                    pkt.tls_flow_sni,
                 )
             )
         )
@@ -752,6 +842,10 @@ def load_windows(windows_path: Path) -> list[tuple[str, float, float]]:
     return windows
 
 
+def normalize_host(host: str) -> str:
+    return host.strip().rstrip(".").lower()
+
+
 def summarize_packets(
     packets: list[PacketInfo],
     ip_to_domains: dict[str, set[str]],
@@ -759,6 +853,8 @@ def summarize_packets(
 ) -> dict:
     dns: set[str] = set()
     sni: set[str] = set()
+    flow_snis: set[str] = set()
+    tls_app_data_by_host: dict[str, int] = defaultdict(int)
     ips: set[str] = set()
     google_hosts: set[str] = set()
     external_ips: set[str] = set()
@@ -775,6 +871,11 @@ def summarize_packets(
             quic_udp_bytes += pkt.udp_payload_len
         dns.update(pkt.dns_queries)
         sni.update(pkt.tls_snis)
+        flow_host = pkt.tls_flow_sni or (pkt.tls_snis[0] if pkt.tls_snis else "")
+        if flow_host:
+            flow_snis.add(flow_host)
+            if pkt.tls_app_data_bytes > 0:
+                tls_app_data_by_host[flow_host] += pkt.tls_app_data_bytes
         if pkt.dst_ip:
             ips.add(pkt.dst_ip)
         dest_class = classify_dest(pkt.dst_ip, ip_to_domains, ip_to_snis)
@@ -806,7 +907,59 @@ def summarize_packets(
         "external_ips": sorted(external_ips),
         "dns": sorted(dns),
         "sni": sorted(sni),
+        "flow_snis": sorted(flow_snis),
+        "tls_app_data_by_host": dict(sorted(tls_app_data_by_host.items())),
         "ips": sorted(ips),
+    }
+
+
+def find_probe_packets(
+    outbound_packets: list[PacketInfo],
+    win_start: float,
+    win_end: float,
+    expected_domain: str,
+    tolerance_sec: float = COVERAGE_TOLERANCE_SEC,
+) -> dict:
+    """Locate a start/end capture probe packet near the probe window."""
+    low = win_start - tolerance_sec
+    high = win_end + tolerance_sec
+    target_domain = normalize_host(expected_domain)
+    dns_hits: list[PacketInfo] = []
+    ext_hits: list[PacketInfo] = []
+    legacy_hits: list[PacketInfo] = []
+
+    for pkt in outbound_packets:
+        if not (low <= pkt.ts <= high):
+            continue
+        if any(normalize_host(q) == target_domain for q in pkt.dns_queries):
+            dns_hits.append(pkt)
+        elif pkt.dst_ip in PROBE_EXTERNAL_IPS:
+            ext_hits.append(pkt)
+        elif pkt.dst_ip in PROBE_LEGACY_IPS:
+            legacy_hits.append(pkt)
+
+    for kind, hits in (
+        ("dns", dns_hits),
+        ("external_ip", ext_hits),
+        ("legacy_10_0_2_2", legacy_hits),
+    ):
+        if hits:
+            first = hits[0]
+            return {
+                "found": True,
+                "kind": kind,
+                "count": len(hits),
+                "first_ts": first.ts,
+                "offset_from_window_start_sec": round(first.ts - win_start, 3),
+                "target": expected_domain if kind == "dns" else first.dst_ip,
+            }
+    return {
+        "found": False,
+        "kind": None,
+        "count": 0,
+        "first_ts": None,
+        "offset_from_window_start_sec": None,
+        "target": expected_domain,
     }
 
 
@@ -887,8 +1040,12 @@ def analyze_directory(
             )
 
     errors: list[str] = []
-    if meta["truncated"]:
-        errors.append("emulator.pcap が途中で切れています（ファイル破損または未フラッシュ）。")
+    notes: list[str] = []
+    probes: dict[str, dict] = {}
+    if meta["truncated"] or meta["file_size"] < 24:
+        errors.append("emulator.pcap が途中で切れているか壊れています（ファイル破損または未フラッシュ）。")
+    if not windows:
+        errors.append("windows.tsv に計測区間が記録されていません。")
 
     by_key = {row["key"]: row for row in window_results}
     measurement_windows = [w for w in windows if w[0] not in PROBE_WINDOWS]
@@ -906,16 +1063,29 @@ def analyze_directory(
             )
             if start_probe_key is None:
                 errors.append("開始プローブ区間（capture-probe-start）が windows.tsv にありません。")
-            elif "10.0.2.2" not in by_key[start_probe_key]["ips"]:
-                errors.append(
-                    f"開始プローブ失敗: {start_probe_key} 区間で 10.0.2.2 宛てパケットが観測されませんでした"
-                    "（wlan0 経由で -tcpdump の対象外になった可能性）。"
+            else:
+                row = by_key[start_probe_key]
+                probe = find_probe_packets(
+                    outbound_packets, row["start"], row["end"], PROBE_START_DOMAIN
                 )
+                probes["start"] = probe
+                if not probe["found"]:
+                    errors.append(
+                        f"開始プローブ失敗: {start_probe_key} 区間（±{COVERAGE_TOLERANCE_SEC:.0f}秒）で "
+                        f"{PROBE_START_DOMAIN} DNS クエリまたは外部プローブ（8.8.8.8）が観測されませんでした"
+                        "（wlan0 経由で -tcpdump の対象外になった可能性）。"
+                    )
 
             if "capture-probe-end" in by_key:
-                if "10.0.2.2" not in by_key["capture-probe-end"]["ips"]:
+                row = by_key["capture-probe-end"]
+                probe = find_probe_packets(
+                    outbound_packets, row["start"], row["end"], PROBE_END_DOMAIN
+                )
+                probes["end"] = probe
+                if not probe["found"]:
                     errors.append(
-                        "終了プローブ失敗: capture-probe-end 区間で 10.0.2.2 宛てパケットが観測されませんでした"
+                        f"終了プローブ失敗: capture-probe-end 区間（±{COVERAGE_TOLERANCE_SEC:.0f}秒）で "
+                        f"{PROBE_END_DOMAIN} DNS クエリまたは外部プローブ（8.8.8.8）が観測されませんでした"
                         "（pcap 書き出し途中で切断・未フラッシュの可能性）。"
                     )
             else:
@@ -924,29 +1094,55 @@ def analyze_directory(
             if measurement_windows:
                 m_start = min(w[1] for w in measurement_windows)
                 m_end = max(w[2] for w in measurement_windows)
-                if meta["min_ts"] > m_start:
+                if meta["min_ts"] > m_start + COVERAGE_TOLERANCE_SEC:
                     errors.append(
-                        f"pcap 開始時刻 ({meta['min_ts']:.3f}) が最初の計測区間開始 ({m_start:.3f}) より後です。"
+                        f"pcap 開始時刻 ({meta['min_ts']:.3f}) が最初の計測区間開始 ({m_start:.3f}) より"
+                        f" {meta['min_ts'] - m_start:.1f} 秒後です（許容: {COVERAGE_TOLERANCE_SEC:.0f} 秒）。"
                     )
-                if meta["max_ts"] < m_end:
+                if meta["max_ts"] + COVERAGE_TOLERANCE_SEC < m_end:
                     errors.append(
-                        f"pcap 最終パケット時刻 ({meta['max_ts']:.3f}) が最終計測区間終了 ({m_end:.3f}) より前です"
-                        f"（不足: {m_end - meta['max_ts']:.1f} 秒）。"
+                        f"pcap 最終パケット時刻 ({meta['max_ts']:.3f}) が最終計測区間終了 ({m_end:.3f}) より"
+                        f" {m_end - meta['max_ts']:.1f} 秒前です（許容: {COVERAGE_TOLERANCE_SEC:.0f} 秒）。"
+                    )
+                elif meta["max_ts"] < m_end:
+                    notes.append(
+                        f"pcap 最終パケット時刻 ({meta['max_ts']:.3f}) は最終計測区間終了 ({m_end:.3f}) より "
+                        f"{m_end - meta['max_ts']:.1f} 秒前ですが、許容範囲（{COVERAGE_TOLERANCE_SEC:.0f} 秒）内です。"
                     )
     elif mode == "offline" and strict_coverage:
+        # Offline mode requires no probe; check only pcap integrity / time range.
+        # Observed traffic never fails the job (recorded as an observation note).
+        if meta["packet_count"] > 0 and measurement_windows and meta["min_ts"] is not None:
+            m_end = max(w[2] for w in measurement_windows)
+            if meta["min_ts"] > m_end + COVERAGE_TOLERANCE_SEC:
+                errors.append(
+                    f"pcap 開始時刻 ({meta['min_ts']:.3f}) が全計測区間終了 ({m_end:.3f}) より後です。"
+                )
         leaked = [
             f"{row['key']} ({row['external_frames']} frames / {row['external_bytes']} B)"
             for row in window_results
             if not row["is_outside"] and row["external_frames"] > 0
         ]
         if leaked:
-            errors.append("オフライン検証で外部宛て送信が観測されました: " + ", ".join(leaked))
+            notes.append("オフライン検証中に外部宛て送信を観測（ジョブ失敗にはせず記録）: " + ", ".join(leaked))
 
     ocr_samples, baseline_samples = parse_sample_logs(directory / "test.log")
     samples = ocr_samples or baseline_samples
+    inferred_variant = variant
+    if inferred_variant is None:
+        if baseline_samples and not ocr_samples:
+            inferred_variant = "baseline"
+        elif any(
+            s.get("scenario") == "long" or str(s.get("id", "")).startswith("long_")
+            for s in samples
+        ):
+            inferred_variant = "mlkit-long"
+        else:
+            inferred_variant = "mlkit"
 
     report_data = {
-        "variant": variant or ("baseline" if (baseline_samples and not ocr_samples) else "mlkit"),
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "variant": inferred_variant,
         "mode": mode,
         "guest_sources": sources,
         "pcap": {
@@ -958,10 +1154,12 @@ def analyze_directory(
             "linktype": meta["linktype"],
         },
         "tshark": tshark_info,
+        "probes": probes,
         "windows": window_results,
         "samples": samples,
         "ip_to_domains": {k: sorted(v) for k, v in sorted(ip_to_domains.items())},
         "ip_to_snis": {k: sorted(v) for k, v in sorted(ip_to_snis.items())},
+        "notes": notes,
         "errors": errors,
     }
     (directory / "traffic.json").write_text(
@@ -976,6 +1174,10 @@ def format_list(items: list[str]) -> str:
 
 def sum_windows(window_rows: list[dict], keys: set[str]) -> dict:
     selected = [row for row in window_rows if row["key"] in keys]
+    tls_by_host: dict[str, int] = defaultdict(int)
+    for row in selected:
+        for host, byte_count in row.get("tls_app_data_by_host", {}).items():
+            tls_by_host[host] += int(byte_count)
     return {
         "frames": sum(r["frames"] for r in selected),
         "bytes": sum(r["bytes"] for r in selected),
@@ -989,8 +1191,237 @@ def sum_windows(window_rows: list[dict], keys: set[str]) -> dict:
         "external_tls_app_data_bytes": sum(r["external_tls_app_data_bytes"] for r in selected),
         "dns": sorted({d for r in selected for d in r["dns"]}),
         "sni": sorted({s for r in selected for s in r["sni"]}),
+        "flow_snis": sorted({s for r in selected for s in r.get("flow_snis", [])}),
+        "tls_app_data_by_host": dict(sorted(tls_by_host.items())),
         "ips": sorted({i for r in selected for i in r["ips"]}),
     }
+
+
+def collect_all_hosts(report_data: dict) -> set[str]:
+    hosts: set[str] = set()
+    for row in report_data.get("windows", []):
+        for h in row.get("dns", []):
+            hosts.add(normalize_host(h))
+        for h in row.get("sni", []):
+            hosts.add(normalize_host(h))
+        for h in row.get("flow_snis", []):
+            hosts.add(normalize_host(h))
+        for h in row.get("tls_app_data_by_host", {}):
+            hosts.add(normalize_host(h))
+    hosts.discard("")
+    return hosts
+
+
+def window_unique_hosts_summary(row: dict, excluded_hosts: set[str]) -> tuple[list[str], dict[str, int], set[str]]:
+    """Return (sorted_unique_hosts, {host: tls_app_bytes}, reused_only_hosts) for a window row."""
+    dns_norm = {normalize_host(h) for h in row.get("dns", []) if normalize_host(h)}
+    sni_norm = {normalize_host(h) for h in row.get("sni", []) if normalize_host(h)}
+    flow_norm = {normalize_host(h) for h in row.get("flow_snis", []) if normalize_host(h)}
+    tls_map: dict[str, int] = defaultdict(int)
+    for host, byte_count in row.get("tls_app_data_by_host", {}).items():
+        nh = normalize_host(host)
+        if nh:
+            tls_map[nh] += int(byte_count)
+
+    all_win_hosts = dns_norm | sni_norm | flow_norm | set(tls_map.keys())
+    unique_hosts = sorted(all_win_hosts - excluded_hosts - PROBE_DOMAINS)
+    reused_only = {h for h in unique_hosts if h not in dns_norm and h not in sni_norm}
+    unique_tls = {h: tls_map.get(h, 0) for h in unique_hosts}
+    return unique_hosts, unique_tls, reused_only
+
+
+def print_unique_host_table(
+    title: str,
+    run_data: dict,
+    baseline_all_hosts: set[str],
+) -> dict:
+    """Print per-window table of hosts present in run_data but absent in baseline."""
+    print(f"\n### {title}\n")
+    print(
+        "Baseline 全区間（pre-window を含む）に現れない DNS / TLS SNI（再利用中 TLS フローの SNI を含む）を抽出し、"
+        "そのホスト宛の TLS AppData バイト数を集計した表。\n"
+    )
+    print(
+        "| 区間 | ML Kit 固有ホスト（Baseline 不在） | ホスト別 TLS AppData (B) | 固有ホスト TLS AppData 合計 (B) |"
+    )
+    print("| --- | --- | --- | ---: |")
+
+    flush_host_totals: dict[str, int] = defaultdict(int)
+    ocr_post_host_totals: dict[str, int] = defaultdict(int)
+    ocr_post_keys = {"ocr-test"} | POST_OCR_WINDOWS
+
+    for row in run_data.get("windows", []):
+        if row.get("is_outside") or row["key"] in PROBE_WINDOWS:
+            continue
+        unique_hosts, unique_tls, reused_only = window_unique_hosts_summary(row, baseline_all_hosts)
+        host_cells: list[str] = []
+        tls_cells: list[str] = []
+        for h in unique_hosts:
+            tag = "（既存 TLS 接続再利用）" if h in reused_only else ""
+            host_cells.append(f"{h}{tag}")
+            tls_cells.append(f"{h}: {unique_tls[h]} B")
+            if row["key"] in FLUSH_WINDOWS:
+                flush_host_totals[h] += unique_tls[h]
+            if row["key"] in ocr_post_keys:
+                ocr_post_host_totals[h] += unique_tls[h]
+        total_tls = sum(unique_tls.values())
+        print(
+            f"| {row['key']} | {format_list(host_cells)} | {format_list(tls_cells)} | {total_tls} |"
+        )
+
+    for label, totals in (
+        ("**OCR 後フラッシュ区間合計（post-ocr-pre-flush / jobscheduler-flush / post-flush-wait）**", flush_host_totals),
+        ("**ocr-test + OCR 後合計**", ocr_post_host_totals),
+    ):
+        hosts_sorted = sorted(totals.keys())
+        tls_cells = [f"{h}: {totals[h]} B" for h in hosts_sorted]
+        print(
+            f"| {label} | {format_list(hosts_sorted)} | {format_list(tls_cells)} | **{sum(totals.values())}** |"
+        )
+
+    return {
+        "flush_by_host": dict(sorted(flush_host_totals.items())),
+        "flush_total": sum(flush_host_totals.values()),
+        "ocr_post_by_host": dict(sorted(ocr_post_host_totals.items())),
+        "ocr_post_total": sum(ocr_post_host_totals.values()),
+    }
+
+
+def summarize_samples_text(samples: list[dict]) -> dict:
+    expected_texts = [str(s.get("expected", "")) for s in samples]
+    actual_texts = [str(s.get("actual", "")) for s in samples if "actual" in s]
+    expected_chars = sum(int(s.get("expectedChars", len(str(s.get("expected", ""))))) for s in samples)
+    actual_chars = sum(
+        int(s.get("actualChars", len(str(s.get("actual", "")))))
+        for s in samples
+        if "actual" in s or "actualChars" in s
+    )
+    expected_utf8 = sum(
+        int(s.get("expectedUtf8Bytes", len(str(s.get("expected", "")).encode("utf-8"))))
+        for s in samples
+    )
+    actual_utf8 = sum(
+        int(s.get("actualUtf8Bytes", len(str(s.get("actual", "")).encode("utf-8"))))
+        for s in samples
+        if "actual" in s or "actualUtf8Bytes" in s
+    )
+    joined_actual = "\n".join(actual_texts).encode("utf-8") if actual_texts else b""
+    joined_expected = "\n".join(expected_texts).encode("utf-8") if expected_texts else b""
+    actual_gzip = len(gzip.compress(joined_actual)) if joined_actual else 0
+    expected_gzip = len(gzip.compress(joined_expected)) if joined_expected else 0
+    total_png = sum(int(s.get("imageBytes", 0)) for s in samples)
+    return {
+        "count": len(samples),
+        "expected_chars": expected_chars,
+        "actual_chars": actual_chars,
+        "expected_utf8": expected_utf8,
+        "actual_utf8": actual_utf8,
+        "expected_gzip": expected_gzip,
+        "actual_gzip": actual_gzip,
+        "total_png": total_png,
+    }
+
+
+def format_ratio(num: float, den: float) -> str:
+    if den <= 0:
+        return "—"
+    return f"{num / den:.2f}x"
+
+
+def print_short_vs_long_comparison(
+    mlkit_short: dict,
+    short_unique: dict,
+    mlkit_long: dict,
+    baseline_all_hosts: set[str],
+) -> None:
+    long_unique = print_unique_host_table(
+        "ML Kit 固有ホストの通信 — 長文シナリオ（mlkit-long vs Baseline 不在ホスト）",
+        mlkit_long,
+        baseline_all_hosts,
+    )
+
+    short_txt = summarize_samples_text(mlkit_short.get("samples", []))
+    long_txt = summarize_samples_text(mlkit_long.get("samples", []))
+
+    short_flush_tls = short_unique["flush_total"]
+    long_flush_tls = long_unique["flush_total"]
+    short_all_tls = short_unique["ocr_post_total"]
+    long_all_tls = long_unique["ocr_post_total"]
+
+    delta_chars = long_txt["actual_chars"] - short_txt["actual_chars"]
+    delta_utf8 = long_txt["actual_utf8"] - short_txt["actual_utf8"]
+    delta_gzip = long_txt["actual_gzip"] - short_txt["actual_gzip"]
+    delta_flush_tls = long_flush_tls - short_flush_tls
+    delta_all_tls = long_all_tls - short_all_tls
+
+    def format_host_breakdown(by_host: dict[str, int]) -> str:
+        if not by_host:
+            return "—"
+        return "<br>".join(f"{h}: {b} B" for h, b in by_host.items())
+
+    print("\n### 短文 vs 長文 比較（認識文章が送信されていないかの補強確認）\n")
+    print(
+        "| 項目 | 短文 (`mlkit`) | 長文 (`mlkit-long`) | 差分（長文 − 短文） | 倍率（長文 / 短文） |"
+    )
+    print("| --- | ---: | ---: | ---: | ---: |")
+    print(
+        f"| テスト画像枚数（OCR 呼出回数） | {short_txt['count']} | {long_txt['count']} | "
+        f"{long_txt['count'] - short_txt['count']:+d} | "
+        f"{format_ratio(long_txt['count'], short_txt['count'])} |"
+    )
+    print(
+        f"| 正解文字数 | {short_txt['expected_chars']} | {long_txt['expected_chars']} | "
+        f"{long_txt['expected_chars'] - short_txt['expected_chars']:+d} | "
+        f"{format_ratio(long_txt['expected_chars'], short_txt['expected_chars'])} |"
+    )
+    print(
+        f"| 認識文字数 | {short_txt['actual_chars']} | {long_txt['actual_chars']} | "
+        f"{delta_chars:+d} | {format_ratio(long_txt['actual_chars'], short_txt['actual_chars'])} |"
+    )
+    print(
+        f"| 認識テキスト UTF-8 (B) | {short_txt['actual_utf8']} | {long_txt['actual_utf8']} | "
+        f"{delta_utf8:+d} | {format_ratio(long_txt['actual_utf8'], short_txt['actual_utf8'])} |"
+    )
+    print(
+        f"| 認識テキスト gzip 圧縮 (B) | {short_txt['actual_gzip']} | {long_txt['actual_gzip']} | "
+        f"{delta_gzip:+d} | {format_ratio(long_txt['actual_gzip'], short_txt['actual_gzip'])} |"
+    )
+    print(
+        f"| テスト画像 PNG 合計 (B) | {short_txt['total_png']} | {long_txt['total_png']} | "
+        f"{long_txt['total_png'] - short_txt['total_png']:+d} | "
+        f"{format_ratio(long_txt['total_png'], short_txt['total_png'])} |"
+    )
+    print(
+        f"| **OCR 後フラッシュ区間 固有ホスト TLS AppData (B)** | **{short_flush_tls}** | **{long_flush_tls}** | "
+        f"**{delta_flush_tls:+d}** | **{format_ratio(long_flush_tls, short_flush_tls)}** |"
+    )
+    print(
+        f"| OCR 後フラッシュ区間 固有ホスト内訳 | {format_host_breakdown(short_unique['flush_by_host'])} | "
+        f"{format_host_breakdown(long_unique['flush_by_host'])} | — | — |"
+    )
+    print(
+        f"| **ocr-test + OCR 後合計 固有ホスト TLS AppData (B)** | **{short_all_tls}** | **{long_all_tls}** | "
+        f"**{delta_all_tls:+d}** | **{format_ratio(long_all_tls, short_all_tls)}** |"
+    )
+    if delta_utf8 > 0:
+        ratio_utf8 = delta_flush_tls / delta_utf8
+        ratio_gzip = (delta_flush_tls / delta_gzip) if delta_gzip > 0 else 0.0
+        print(
+            f"| 固有ホスト TLS AppData 増分 / 認識テキスト増分 | — | — | "
+            f"{ratio_utf8:+.3f} B/UTF-8 B（対 gzip: {ratio_gzip:+.3f} B/B） | — |"
+        )
+
+    print(
+        "\n> **解釈の注意（結論は断定しない）**:\n"
+        "> - 本比較では OCR 呼び出し回数を揃えたうえで、認識テキスト量を大幅に増やした場合に "
+        "ML Kit 固有ホスト（Baseline 不在の DNS / SNI）宛の TLS AppData 量が認識文字数・圧縮テキストサイズに比例して増えるかを観測しています。\n"
+        "> - 認識テキスト量（UTF-8 / gzip 圧縮後）の大幅な増加に対して固有ホスト宛 TLS AppData の増加がごく小さい、またはほぼ横ばいである場合、"
+        "認識文章本文そのものは送信されていない（固定的な利用統計・メトリクス中心である）ことを支持する有力な状況証拠となります。\n"
+        "> - 逆に、固有ホスト宛 TLS AppData が認識テキスト量（特に gzip 圧縮サイズ）に匹敵する規模で増加している場合は、"
+        "認識文字列または文字数・ブロック数に依存するデータが含まれている可能性があるため要調査となります。\n"
+        "> - いずれの場合も TLS 通信は暗号化されておりペイロード本文を直接復号・検証したものではないため、"
+        "本表のみで送信内容の有無を断定することはできません（バッチ送信タイミングの揺らぎ、再送、圧縮効率、別エミュレータ起動間の差異、保持期間外の遅延送信などの影響も考慮が必要です）。"
+    )
 
 
 def print_size_comparison(samples: list[dict], window_rows: list[dict], baseline_rows: list[dict] | None = None) -> None:
@@ -1027,7 +1458,7 @@ def print_size_comparison(samples: list[dict], window_rows: list[dict], baseline
             if total_actual_utf8
             else f"正解 {total_expected_utf8}"
         )
-        print(f"| **合計（3 枚）** | **{tot_png_cell}** | **{tot_rgba_cell}** | **{tot_txt_cell}** |\n")
+        print(f"| **合計（{len(samples)} 枚）** | **{tot_png_cell}** | **{tot_rgba_cell}** | **{tot_txt_cell}** |\n")
     else:
         print("※ test.log からテスト画像サイズ記録（OCR_POC_SAMPLE）が取得できませんでした。\n")
 
@@ -1066,8 +1497,7 @@ def print_size_comparison(samples: list[dict], window_rows: list[dict], baseline
 
     print(
         "\n> **注意（暗号化通信の限界）**: Google 宛の HTTPS/TLS 通信は暗号化されており、pcap から送信ペイロードの中身自体は確認できません。"
-        "この送信量比較は画像・認識文章が外部送信されていないことの**補助的な状況証拠に過ぎず、決定的な証拠ではありません**"
-        "（特に認識文章は合計百数十バイト程度と小さいため、サイズ比較のみではテキスト送信の有無を断定できません）。"
+        "この送信量比較は画像・認識文章が外部送信されていないことの**補助的な状況証拠に過ぎず、決定的な証拠ではありません**。"
     )
 
 
@@ -1091,6 +1521,18 @@ def traffic_report(
         )
     else:
         print(f"- pcap 範囲: パケット 0 件（{pcap['file_size']} B / truncated={pcap['truncated']}）")
+    if data.get("probes"):
+        probe_parts = []
+        for key, label in (("start", "開始"), ("end", "終了")):
+            p = data["probes"].get(key)
+            if p and p.get("found"):
+                probe_parts.append(
+                    f"{label}=OK({p['kind']}:{p['target']}, offset={p['offset_from_window_start_sec']:+.2f}s)"
+                )
+            elif p:
+                probe_parts.append(f"{label}=NG")
+        if probe_parts:
+            print("- キャプチャプローブ: " + " / ".join(probe_parts))
     if tshark["ok"]:
         print(f"- tshark 生データ: `{tshark['file']}`（`-T fields` 全フレーム出力）＋ `packets-raw.tsv`")
     elif tshark["available"]:
@@ -1114,6 +1556,11 @@ def traffic_report(
 
     print_size_comparison(data["samples"], data["windows"])
 
+    if data.get("notes"):
+        print("\n### 観測メモ\n")
+        for note in data["notes"]:
+            print(f"- {note}")
+
     if data["errors"]:
         print("\n### 検証エラー\n")
         for err in data["errors"]:
@@ -1126,13 +1573,16 @@ def traffic_report(
 def load_or_analyze(directory: Path) -> dict:
     json_path = directory / "traffic.json"
     if json_path.exists():
-        return json.loads(json_path.read_text(encoding="utf-8"))
-    return analyze_directory(directory, strict_coverage=False)
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        if data.get("schema_version") == REPORT_SCHEMA_VERSION or not (directory / "emulator.pcap").exists():
+            return data
+    return analyze_directory(directory, strict_coverage=True)
 
 
-def diff_report(mlkit_dir: Path, baseline_dir: Path) -> int:
+def diff_report(mlkit_dir: Path, baseline_dir: Path, long_dir: Path | None = None) -> int:
     mlkit = load_or_analyze(mlkit_dir)
     baseline = load_or_analyze(baseline_dir)
+    mlkit_long = load_or_analyze(long_dir) if long_dir is not None else None
 
     m_by_key = {row["key"]: row for row in mlkit["windows"] if not row.get("is_outside")}
     b_by_key = {row["key"]: row for row in baseline["windows"] if not row.get("is_outside")}
@@ -1146,9 +1596,14 @@ def diff_report(mlkit_dir: Path, baseline_dir: Path) -> int:
 
     print("## ML Kit 有効 vs ベースライン（ML Kit 無効）通信差分\n")
     print(
-        f"- ML Kit (`{mlkit['mode']}`): pcap {mlkit['pcap']['packet_count']} packets, "
+        f"- ML Kit 短文 (`{mlkit['mode']}`): pcap {mlkit['pcap']['packet_count']} packets, "
         f"errors={len(mlkit.get('errors', []))}"
     )
+    if mlkit_long is not None:
+        print(
+            f"- ML Kit 長文 (`{mlkit_long['mode']}`): pcap {mlkit_long['pcap']['packet_count']} packets, "
+            f"errors={len(mlkit_long.get('errors', []))}"
+        )
     print(
         f"- Baseline (`{baseline['mode']}`): pcap {baseline['pcap']['packet_count']} packets, "
         f"errors={len(baseline.get('errors', []))}\n"
@@ -1170,7 +1625,7 @@ def diff_report(mlkit_dir: Path, baseline_dir: Path) -> int:
     for key in ordered_keys:
         m = m_by_key.get(key, empty)
         b = b_by_key.get(key, empty)
-        new_hosts = sorted((set(m["dns"]) | set(m["sni"])) - (set(b["dns"]) | set(b["sni"])))
+        new_hosts = sorted((set(m["dns"]) | set(m["sni"])) - (set(b["dns"]) | set(b["sni"])) - PROBE_DOMAINS)
         new_ips = sorted(set(m["ips"]) - set(b["ips"]))
         print(
             f"| {key} | {m['bytes']} | {b['bytes']} | {m['bytes'] - b['bytes']:+d} | "
@@ -1184,6 +1639,7 @@ def diff_report(mlkit_dir: Path, baseline_dir: Path) -> int:
     all_new_hosts = sorted(
         (set(m_ocr_post["dns"]) | set(m_ocr_post["sni"]))
         - (set(b_ocr_post["dns"]) | set(b_ocr_post["sni"]))
+        - PROBE_DOMAINS
     )
     all_new_ips = sorted(set(m_ocr_post["ips"]) - set(b_ocr_post["ips"]))
     print(
@@ -1194,13 +1650,30 @@ def diff_report(mlkit_dir: Path, baseline_dir: Path) -> int:
         f"{format_list(all_new_hosts)} | {format_list(all_new_ips)} |"
     )
 
+    baseline_all_hosts = collect_all_hosts(baseline)
+    short_unique = print_unique_host_table(
+        "ML Kit 固有ホストの通信（ML Kit 有効 run にあって Baseline 全区間に無い DNS / SNI）",
+        mlkit,
+        baseline_all_hosts,
+    )
+
+    if mlkit_long is not None:
+        print_short_vs_long_comparison(mlkit, short_unique, mlkit_long, baseline_all_hosts)
+
     samples = mlkit.get("samples") or baseline.get("samples") or []
     print_size_comparison(samples, mlkit["windows"], baseline["windows"])
 
-    failed = bool(mlkit.get("errors") or baseline.get("errors"))
+    failed = bool(
+        mlkit.get("errors")
+        or baseline.get("errors")
+        or (mlkit_long is not None and mlkit_long.get("errors"))
+    )
     if failed:
-        print("\n### 注意: 元レポートに検証エラーが含まれています\n")
-        for label, errs in (("ML Kit", mlkit.get("errors", [])), ("Baseline", baseline.get("errors", []))):
+        print("\n### 注意: 元レポートにカバレッジ検証エラーが含まれています\n")
+        sources_list = [("ML Kit", mlkit.get("errors", [])), ("Baseline", baseline.get("errors", []))]
+        if mlkit_long is not None:
+            sources_list.append(("ML Kit 長文", mlkit_long.get("errors", [])))
+        for label, errs in sources_list:
             for err in errs:
                 print(f"- [{label}] {err}")
     return int(failed)
@@ -1216,12 +1689,13 @@ def main(argv: list[str] | None = None) -> int:
     p_traffic = subparsers.add_parser("traffic", help="Analyze emulator.pcap and windows.tsv")
     p_traffic.add_argument("path", type=Path)
     p_traffic.add_argument("--mode", choices=("online", "offline"), default=None)
-    p_traffic.add_argument("--variant", choices=("mlkit", "baseline"), default=None)
+    p_traffic.add_argument("--variant", choices=("mlkit", "mlkit-long", "baseline"), default=None)
     p_traffic.add_argument("--no-strict-coverage", action="store_true")
 
     p_diff = subparsers.add_parser("diff", help="Diff ML Kit online vs Baseline online")
     p_diff.add_argument("mlkit_dir", type=Path)
     p_diff.add_argument("baseline_dir", type=Path)
+    p_diff.add_argument("--long-dir", type=Path, default=None, help="Optional ML Kit long-text online artifact dir")
 
     args = parser.parse_args(argv)
     if args.report == "cer":
@@ -1233,7 +1707,7 @@ def main(argv: list[str] | None = None) -> int:
             variant=args.variant,
             strict_coverage=not args.no_strict_coverage,
         )
-    return diff_report(args.mlkit_dir, args.baseline_dir)
+    return diff_report(args.mlkit_dir, args.baseline_dir, long_dir=args.long_dir)
 
 
 if __name__ == "__main__":

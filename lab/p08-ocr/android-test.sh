@@ -109,8 +109,11 @@ adb shell dumpsys jobscheduler > "$out/jobs-before.txt" 2>&1 || true
 
 if [[ "$mode" == online ]]; then
   start=$(date +%s.%N)
-  adb shell ping -c 2 -W 2 10.0.2.2 > "$out/capture-probe-start.txt" 2>&1 || true
-  sleep 1
+  {
+    adb shell ping -c 1 -W 2 probe-start.example.invalid 2>&1 || true
+    adb shell ping -c 1 -W 2 8.8.8.8 2>&1 || true
+  } > "$out/capture-probe-start.txt"
+  sleep 2
   printf 'capture-probe-start\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 
   start=$(date +%s.%N)
@@ -139,7 +142,7 @@ if [[ "$variant" == "baseline" ]]; then
     status=1
   fi
 else
-  if ! grep -q 'OCR_POC_SAMPLE ' "$out/test.log"; then
+  if ! grep -qE 'OCR_POC_SAMPLE(_CHUNK)? ' "$out/test.log"; then
     echo "Expected OCR_POC_SAMPLE in $out/test.log (dart-define check failed)" >&2
     status=1
   fi
@@ -166,9 +169,15 @@ if [[ "$mode" == online ]]; then
   sleep 60
   printf 'post-force-stop\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 
+  # Separate end probe from post-force-stop so emulator clock skew (~1-2s)
+  # does not attribute probe packets to post-force-stop.
+  sleep 3
   start=$(date +%s.%N)
-  adb shell ping -c 2 -W 2 10.0.2.2 > "$out/capture-probe-end.txt" 2>&1 || true
-  sleep 1
+  {
+    adb shell ping -c 1 -W 2 probe-end.example.invalid 2>&1 || true
+    adb shell ping -c 1 -W 2 8.8.8.8 2>&1 || true
+  } > "$out/capture-probe-end.txt"
+  sleep 2
   printf 'capture-probe-end\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
 else
   start=$(date +%s.%N)

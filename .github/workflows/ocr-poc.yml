@@ -49,11 +49,11 @@ jobs:
             --dart-define=OCR_BASELINE=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/baseline/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/baseline/app-debug-androidTest.apk"
-      - name: Build ML Kit enabled debug and androidTest APKs
+      - name: Build ML Kit enabled debug and androidTest APKs (short and long)
         working-directory: app
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/apks/mlkit"
+          mkdir -p "$RUNNER_TEMP/apks/mlkit" "$RUNNER_TEMP/apks/mlkit-long"
           PDFNOAPP_OCR_POC=1 flutter build apk --debug --config-only \
             --target integration_test/ocr_poc_test.dart \
             --dart-define=OCR_POC=true
@@ -63,7 +63,13 @@ jobs:
             --dart-define=OCR_POC=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/mlkit/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/mlkit/app-debug-androidTest.apk"
-          ls -lh "$RUNNER_TEMP/apks/baseline/" "$RUNNER_TEMP/apks/mlkit/"
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_LONG_TEXT=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/mlkit-long/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/mlkit-long/app-debug-androidTest.apk"
+          ls -lh "$RUNNER_TEMP/apks/baseline/" "$RUNNER_TEMP/apks/mlkit/" "$RUNNER_TEMP/apks/mlkit-long/"
       - uses: actions/upload-artifact@v4
         with:
           name: android-ocr-apks
@@ -82,6 +88,8 @@ jobs:
           - variant: mlkit
             network: offline
           - variant: mlkit
+            network: online
+          - variant: mlkit-long
             network: online
           - variant: baseline
             network: online
@@ -126,15 +134,18 @@ jobs:
           fi
           pcap="$RUNNER_TEMP/ocr/emulator.pcap"
           test -f "$pcap"
+          sudo chmod a+rx "$RUNNER_TEMP" "$RUNNER_TEMP/ocr" || true
+          sudo chmod a+r "$pcap"
           size=$(stat -c%s "$pcap")
           echo "emulator.pcap size: ${size} bytes"
           test "$size" -ge 24
       - name: Report CER
-        if: always() && matrix.variant == 'mlkit'
+        if: always() && (matrix.variant == 'mlkit' || matrix.variant == 'mlkit-long')
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ocr"
           mkdir -p "$out"
+          echo "## Android CER (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Report emulator traffic and verify pcap coverage
         if: always()
@@ -167,15 +178,20 @@ jobs:
           path: ${{ runner.temp }}/mlkit-online
       - uses: actions/download-artifact@v4
         with:
+          name: android-ocr-mlkit-long-online
+          path: ${{ runner.temp }}/mlkit-long-online
+      - uses: actions/download-artifact@v4
+        with:
           name: android-ocr-baseline-online
           path: ${{ runner.temp }}/baseline-online
-      - name: Compare ML Kit online vs Baseline online traffic
+      - name: Compare ML Kit online (short & long) vs Baseline online traffic
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ocr-diff"
           python3 lab/p08-ocr/report.py diff \
             "$RUNNER_TEMP/mlkit-online" \
             "$RUNNER_TEMP/baseline-online" \
+            --long-dir "$RUNNER_TEMP/mlkit-long-online" \
             | tee "$RUNNER_TEMP/ocr-diff/diff.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
