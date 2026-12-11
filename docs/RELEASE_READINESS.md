@@ -16,7 +16,8 @@
 | iPhone のパスワード入力 | PR 中（実機成功） | 開発 | 実機テストの入力が届かず空パスワードが送られた。[#79](https://github.com/yukinuma-cpu/pdf-no-app/pull/79) の CI・Test Lab 結果に加え、正しいパスワードと誤ったパスワードの両方を実機で手入力する。#38、[入力 UI](../app/lib/ui/pdf_password.dart) |
 | 必須 RD の実機受入 | 未 | 開発 | 下記の必須 RD と差別化要素の操作を、候補ビルドで確認する。端末・OS・日付・結果を記録し、残る不具合を修正する。[実機検証](#実機検証) |
 | ホームのバナー広告 | 未 | 開発 | D-002。P13 の暫定案は AppBar 直下に余白・区切りを設ける固定アダプティブバナー。Notion の「タイトル横を優先」は PROGRESS に記録。狭幅・タブレット・回転時の誤タップ防止を比較して位置案を作り、SDK、配信地域、同意・ATT の要否を確認してオーナー承認に反映する。テスト ID でホーム限定・無通信時の動作を確認（RD-08）。[P13 調査](research/2026-12-09-ads-policy-agy.md)・[進捗](PROGRESS.md)・[依存関係](../app/pubspec.yaml) |
-| 広告削除課金 | 未 | 開発 | D-002。P13 の買い切り・非消費型案で、購入・取消・復元・再起動時の権利反映と購入済み時の広告 SDK 初期化停止を検証する（RD-09）。[P13 調査](research/2026-12-09-ads-policy-agy.md)・[依存関係](../app/pubspec.yaml) |
+| 広告削除課金（永久・買い切り 100 円） | 未 | 開発 | D-016。非消費型。購入・取消・**購入復元**（「購入を復元」と起動時の権利確認）・再起動時の権利反映、購入済み時の広告 SDK 初期化停止を検証する（RD-09）。`in_app_purchase` で実装、テストはストアのテスト環境。[P13 応援課金の方式比較](research/p13-support-payments.md) |
+| 応援課金（任意・複数回） | 未 | 開発 | D-016。各ストアのアプリ内課金の消費型（Apple IAP / Google Play Billing）。機能解放・特典なし、表記は「応援（チップ）」、外部支援サービスへは誘導しない。広告削除と同じ購入基盤を共用。[方式比較](research/p13-support-payments.md) |
 | 掲載文の確定・スクリーンショット撮影 | 未 | 開発 | R1 搭載機能と動作を照合し、Android/iOS のスマホ・タブレットで合成 PDF を使って撮影する。[掲載文案 §7](store/listing-ja.md#7-スクリーンショット-6-枚の構成案)・[ロードマップ](ROADMAP.md) |
 | プライバシーポリシー・ストア開示案 | 未 | 開発 | #56 に草案。[草案の確認箇所](#プライバシーポリシー草案の確認箇所)を解消し、実際の SDK・通信、バックアップ、配布ビルドの権限と Privacy Manifest に合わせる。署名データのバックアップ除外は Android の XML と iOS の処理を確認済み。端末移行での検証は RD-23。公開 URL へのアプリ内導線も確認する。[ポリシー案](store/privacy-policy-ja.md)・[開示案](store/privacy-data-safety-ja.md)・[Android ルール](../app/android/app/src/main/res/xml/data_extraction_rules.xml)・[iOS 実装](../app/ios/Runner/AppDelegate.swift) |
 | 暗号化の輸出申告に向けた技術資料 | 未 | 開発 | #38 のパスワード付き PDF 閲覧と #57 の AES-256 R6 保存を含め、出荷物の暗号化用途・実装元・配布国を整理する。申告結果に合わせて [Info.plist](../app/ios/Runner/Info.plist) を設定する。[暗号化実装](../core/crates/engine_lopdf/src/password_protection.rs)・[Apple の輸出コンプライアンス案内](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance) |
@@ -55,12 +56,22 @@
 | 完全な墨消し | 未 | 開発 | 情報の復元を防ぐ安全性の検証が必要。[機能監査](FEATURES.md#セキュリティ署名) |
 | クラウド個別 API | 未 | 開発 | OS ファイルプロバイダ経由を先行し、個別の認証・規約確認は後続。[ファイルアクセス](../app/lib/platform/file_access.dart)・[要件](REQUIREMENTS.md) |
 
+## 公開後の確認（D-016）
+
+| 項目 | 確認方法 |
+|---|---|
+| 広告収益 | 広告配信サービスの管理画面（表示回数・eCPM・収益） |
+| 広告削除の購入率 | ストアの売上レポートの購入数とアクティブ端末数から概算 |
+| 応援課金の利用状況 | ストアの売上レポートの消費型アイテムの件数・金額 |
+
+アプリ内に外部送信の解析 SDK は入れない（D-004）。
+
 ## ユーザーの判断・操作が必要
 
 | 項目 | 状態 | 担当 | 根拠・残作業 |
 |---|---|---|---|
 | ストアアカウント・識別子・配布署名 | オーナー作業 | オーナー | Apple Developer Program／Play Console のアカウント、契約と署名を管理し、暫定の `jp.pdfnoapp.app` の登録可否を両ストアで確認して初回登録前に確定。[ADR-0006](adr/0006-app-identifier.md)・[進捗](PROGRESS.md) |
-| 広告・課金の本番設定 | オーナー作業 | オーナー | 本番広告アカウントと ID、ストア商品（形態・価格）、購入テスター・支払いを設定。配信地域と SDK・同意方針も承認する。[D-002](DECISIONS.md)・[P13 調査](research/2026-12-09-ads-policy-agy.md)、RD-08/09 |
+| 広告・課金の本番設定 | オーナー作業 | オーナー | 本番広告アカウントと ID、ストア商品の登録（広告削除 = 非消費型 100 円または最も近い価格、応援 = 消費型の複数価格）、価格帯で 100 円が選べるかの確認、税務・口座、購入テスター、Small Business Program 等の手数料軽減の申請（無料）。手数料率は各コンソールで最新を確認 |
 | ホームのバナー位置 | オーナー作業 | オーナー | タイトル横と AppBar 直下を比較し、狭幅・タブレット・回転時の誤タップ防止を踏まえて最終判断する。[進捗](PROGRESS.md)・[P13 調査](research/2026-12-09-ads-policy-agy.md)、RD-08 |
 | プライバシーポリシー・ストア開示の確定と掲載 | オーナー作業 | オーナー | 下表の 41 件（40 行）を確認し、公開事業者名・問い合わせ先・掲載 URL・配信地域・対象年齢・データ取扱いを確定する。承認後に掲載し、App Privacy／データ セーフティを入力する。独自ドメインの要否と費用はオーナー判断。[ポリシー案](store/privacy-policy-ja.md)・[開示案](store/privacy-data-safety-ja.md) |
 | 暗号化の輸出申告 | オーナー作業 | オーナー | 技術資料と配布国に基づき App Store Connect の質問に回答し、必要な資料を提出する。[Apple の申告手順](https://developer.apple.com/help/app-store-connect/manage-app-information/determine-and-upload-app-encryption-documentation) |
