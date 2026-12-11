@@ -32,6 +32,6 @@ class HomeLibraryButton extends StatelessWidget {
   Widget build(BuildContext context) => OutlinedButton.icon(
     onPressed: enabled ? () => _browse(context) : null,
     icon: const Icon(Icons.folder_outlined),
-    label: const Text('ライブラリ'),
+    label: const Text('ライブラリ', maxLines: 1, overflow: TextOverflow.ellipsis),
   );
 }

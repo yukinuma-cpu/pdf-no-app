@@ -22,7 +22,7 @@ void main() {
           title: 'test.pdf',
           history: history,
           thumbnail: (_) => const SizedBox.shrink(),
-          onSaveAs: (name) async => saved = name,
+          onSaveAs: (options) async => saved = options.name,
           onExtract: (pages, name) async => extracted = pages,
         ),
       ),

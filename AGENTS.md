@@ -26,7 +26,7 @@
 
 ## 3. 絶対禁止
 - 秘密鍵・APIキー・署名証明書・`google-services.json`・個人情報・**利用者の実PDF**のコミット。
-- LICENSE（Apache-2.0 原文）・NOTICE の無断変更、既存 OSS の著作権表示・ライセンス文の削除や改変（D-005、ADR-0008）。依存を追加・更新したら `python tool/gen_third_party_licenses.py` を実行して同梱ライセンス一覧を更新する。
+- LICENSE（Apache-2.0 原文）・NOTICE の無断変更、既存 OSS の著作権表示・ライセンス文の削除や改変（D-005、ADR-0008）。
 - GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
 - 外部ソースのコピーで出典・ライセンス記録を省くこと。
 - PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。
@@ -38,11 +38,18 @@
 - Dart: `dart format`、`flutter analyze` 警告 0、`flutter test`。
 - エラーで panic しない（ライブラリコードで `unwrap()` 禁止、テストは可）。
 - 外部ライブラリは adapter 層の後ろに置き、アプリ固有の trait/interface 経由で使う。
-- 依存を追加したら [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md) の台帳と `deny.toml` を更新する。
+- 依存を追加したら [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md) への反映内容を変更断片に記録する。許可ライセンス一覧の変更が必要な場合は `deny.toml` を更新する。
 
 ## 5. 進捗記録
-- 作業の区切りごとに [docs/PROGRESS.md](docs/PROGRESS.md) の「完了」「次の作業」「問題」を更新し、コミットする。
+- ADR-0011 に従い、機能 PR の共有 docs 更新は [変更断片](docs/changes/README.md) に記録する。実機項目の RD 番号はマージ後に採番する。
+- CI とリリースの準備で FRB バインディングと同梱ライセンス一覧を生成する。生成物はコミット対象外とし、CI の `frb-generated` artifact から参照する。
 - 重要な判断は ADR、レビュー結果は `docs/reviews/YYYY-MM-DD-<対象>-<レビュアー>.md`。
 
 ## 6. 作業割当（並行作業の衝突防止）
 並行作業中のタスクは `docs/PROGRESS.md` の「進行中タスク」表に、ブランチ・担当・触るディレクトリを書く。表にあるディレクトリを別タスクが同時に変更しない。
+
+## 7. Git 操作の失敗を隠さない（2026-12-11 の事故から。[記録](docs/incidents/2026-12-11-git-fetch-stray-refs.md)）
+- Git 操作が失敗したら、その結果に依存する後続処理（マージ・push・PR 作成・CI 起動）を実行しない。`&&` でつなぐか終了コードを確認する。
+- develop との同期は `sha=$(bash scripts/git_sync_develop.sh) || exit 1; git merge "$sha"` の形で行う。fetch の成功と、取得した `origin/develop` がリモートの先頭（`git ls-remote`）と一致することを確かめてからマージする。
+- エラー出力を `2>/dev/null` や `-q` で捨てない。失敗の原因は `docs/incidents/` か PR 本文に記録する。
+- 生成コードやライセンスの生成を変えたときは、キャッシュなしの `clean-build` ワークフローが通ることを確認する（ADR-0011）。

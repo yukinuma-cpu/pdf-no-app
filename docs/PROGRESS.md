@@ -28,12 +28,12 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - [x] **P11 ファイルアクセス**（Android SAF 永続 URI・/proc/self/fd 読み取り・SHA-256 照合付き書き戻しと中断復旧 / iOS ブックマーク・NSFileCoordinator）。CI の file:// 経路統合テスト緑。ピッカー経由は RD-04/05
 - [x] 識別子 `jp.pdfnoapp.app`・表示名「PDFのアプリ」（`tool/set_app_id.py` で変更可能）
 - [x] **履歴画面**（タイムライン・カレンダー・検索・お気に入り・削除・記録停止・保存期間）と **ホーム実UI**（複数選択→タブ一括オープン、最近のファイル、カスタマイズ画面）。履歴から開くと前回ページ復元。履歴 DB が開けない場合はメモリ履歴で継続。CI（widget/統合テスト）緑
-- [x] **ライセンス: Apache-2.0 採用**（オーナー決定、ADR-0008）。LICENSE・NOTICE・TRADEMARKS.md、サードパーティ一覧の自動生成（`tool/gen_third_party_licenses.py`、CI で最新性検査）、アプリ内「ライセンス」画面。独自ライセンス案・CLA は不採用として記録
+- [x] **ライセンス: Apache-2.0 採用**（オーナー決定、ADR-0008）。LICENSE・NOTICE・TRADEMARKS.md、サードパーティ一覧の自動生成（`tool/gen_third_party_licenses.py`、CI の生成後に照合）、アプリ内「ライセンス」画面。独自ライセンス案・CLA は不採用として記録
 
 - [x] **M1 閲覧ツール**（ページジャンプ・テキスト検索・目次/PDF内リンク・サムネイル・テキスト選択コピー・全画面・テーマ システム/ライト/ダーク・ページ色反転）、閲覧位置の2秒デバウンス保存、**P04 非表示タブの休眠**。CI（widget/エミュレータ/シミュレータ統合テスト）緑
 - [x] **ワークスペースの保存・復元**（タブ・分割・フローティング・ページ/倍率・フォーカス。workspace.json に原子的保存、開けない文書は除外して通知、ホームに「続きから」、設定で自動復元。復元文書の履歴記録は実際に開いた時点）。CI 緑
 - [x] **M2 ページ編集 Rust 層**: `PdfEditor` trait（pdfapp_core）と `engine_lopdf`（lopdf 0.48.0）。回転・削除・並べ替え・白紙挿入・抽出・結合・原子的保存。削除等で Catalog/Info/AcroForm/しおり/注釈を保持し削除ページへの参照を除去。rust-core CI 緑（3 OS・deny・cross-mobile）
-- [x] **M2 ページ整理 UI**（選択・回転・削除・並べ替え・白紙挿入・抽出・Undo/Redo、原本変更検知つき上書き、別名保存、書き出し、PDF 結合）。FRB コード生成はクラウド（`.github/workflows/frb-codegen.yml`、作業ブランチで app/rust/src/api を変えて push すると生成物をコミット）。CI 緑
+- [x] **M2 ページ整理 UI**（選択・回転・削除・並べ替え・白紙挿入・抽出・Undo/Redo、原本変更検知つき上書き、別名保存、書き出し、PDF 結合）。当時の CI は緑
 
 - [x] **C6 ライブラリのファイル操作と画面**（PR #9）: アプリ専用領域でフォルダ整理、PDF のストリーミングコピー、移動失敗時の逆順ロールバック、確認付き削除。CI 緑
 - [x] **印刷**（PR #1 A1）: 閲覧中 PDF を OS の印刷ダイアログへ。CI 緑。実機の印刷は未検証
@@ -69,6 +69,7 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
   - #46 W1 ページ番号・テキスト透かし（新 crate `page_overlays`、RD-21）
 
 ## 未検証（完了扱いにしない）
+- ADR-0011 の生成物移行を実装。CI の Linux/macOS で生成、バイナリのキャッシュ、ジョブ時間、artifact を確認する。
 - 原点ずれ・回転ページでの注釈配置（RD-17）
 - 共有（RD-20）、ページ番号・透かしの外部ビューア表示（RD-21）
 - CI 改善前後の比較（`tool/ci_metrics.py`、2026-12-18 頃に ADR-0010 へ）

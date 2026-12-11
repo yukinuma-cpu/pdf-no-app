@@ -45,6 +45,14 @@ app.*.symbols
 app.*.map.json
 *.g.dart.tmp
 
+# ---- アプリの生成物（ADR-0011） ----
+/app/lib/src/rust/
+/app/rust/src/frb_generated.rs
+/app/assets/licenses/LICENSE.txt
+/app/assets/licenses/NOTICE.txt
+/app/assets/licenses/pdfium.txt
+/app/assets/licenses/rust.txt
+
 # ---- Rust ----
 target/
 **/target/

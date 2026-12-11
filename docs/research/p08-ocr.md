@@ -348,3 +348,24 @@ Flutter (Dart)
 | ocrs | `robertknight/ocrs` / `ocrs-models` / `kent-tokyo/ocrs-cjk` | https://github.com/robertknight/ocrs https://github.com/robertknight/ocrs-models https://github.com/kent-tokyo/ocrs-cjk | 既定重みの CC-BY-SA-4.0（HierText 由来）、CJK 対応状況 |
 | 公開データセット | `ndl-lab/pdmocrdataset-part1` / `part2` | https://github.com/ndl-lab/pdmocrdataset-part1 https://github.com/ndl-lab/pdmocrdataset-part2 | 日本語 OCR 評価データ（パブリック・ドメイン・マーク [PDM]） |
 | PDF 仕様 | PDF Association Specification Index | https://pdfa.org/resource/pdf-specification-index/ | ISO 32000-1 / PDF 1.7（`3 Tr`、`ToUnicode`、`Identity-H/V`、`CropBox`/`Rotate`） |
+
+## PoC O0 の結果（2026-12-11、バンドル版 ML Kit 日本語 16.0.1、CI run 48729626993）
+
+確認方法: Android エミュレータ（Google Play 開発者サービス入り）で `-tcpdump` を取り、ML Kit 有効の短文（3 枚・44 文字）・長文（3 枚・2,035 文字）と、同じ手順の ML Kit 無効（baseline）を比較。OCR 後に JobScheduler の強制実行と 3 分の待機、アプリ停止後 1 分まで採取。生データと集計は CI の artifact（`android-ocr-diff` ほか、保持 7 日）。
+
+| 項目 | 結果 |
+|---|---|
+| オフラインでの認識 | 成功（ネットワーク無効で 3 枚とも CER 0%） |
+| ML Kit 有効時だけに現れる送信先（DNS/SNI） | `firebaselogging.googleapis.com` のみ |
+| 同ホストへの TLS アプリケーションデータ（OCR 後の合計） | 短文 1,926 B／長文 1,998 B（1.04 倍） |
+| 認識テキスト量 | 短文 132 B／長文 6,128 B（46 倍、gzip でも 24 倍） |
+| テスト画像（PNG 合計） | 短文 63,705 B／長文 1,486,806 B |
+| マニフェストに追加される項目 | `INTERNET`、`ACCESS_NETWORK_STATE`、`MlKitInitProvider`、datatransport（CCT バックエンド、JobScheduler/AlarmManager） |
+| APK 増分（バンドル版） | armeabi-v7a +10.0 MB／arm64-v8a +14.3 MB／x86_64 +14.8 MB |
+| 精度（合成の横書き 3 枚） | CER 0%（Android・iOS Vision とも。実用精度の評価ではない） |
+
+解釈（断定しない）:
+- 認識テキストを 46 倍にしても ML Kit 固有ホストへの送信量はほぼ一定で、画像はサイズ上入りえない。公式のデータ開示（https://developers.google.com/ml-kit/android-data-disclosure 、確認日 2026-12-11）の「画像・認識結果は端末内で処理し、利用統計（端末・アプリ情報、性能メトリクス）を送信する」と整合する。
+- ただし TLS で暗号化されており中身は確認していないため、通信量の比較は補助証拠にとどまる（D-012）。利用統計の送信を止める公式の手段は確認できない（[比較調査](p08-ocr-ondemand.md)）。
+- `play.googleapis.com` への送信（JobScheduler 強制時）も ML Kit 有効時に増えたが、baseline でも別区間に現れるため Google Play 開発者サービス自体の通信と区別できていない。非バンドル版の PoC（O2）で UID 別の通信量を取って切り分ける。
+- オーナー方針（D-012）に従い、次は初回利用時にモデルをダウンロードする非バンドル版（O2）で同じ確認を行う。精度は [評価データセット](../../lab/p08-ocr/dataset/README.md)（縦書き・低解像度・傾き・段組み・表・国立国会図書館の保護期間満了スキャン）で測る（ブランチ `lab/ocr-eval`）。
