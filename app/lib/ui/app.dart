@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
+import '../conversion/blank_pdf_dialog.dart';
 import '../conversion/image_pdf_page.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
@@ -242,6 +243,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _createImagePdf(ImagePickerApi picker) => _open(() async {
     final result = await pickAndCreateImagePdf(context, picker);
     return [?result];
+  }, restore: false);
+
+  Future<void> _createBlankPdf() => _open(() async {
+    try {
+      final result = await chooseAndCreateBlankPdf(context);
+      return [?result];
+    } catch (error) {
+      debugPrint('白紙PDFの作成: $error');
+      if (mounted) {
+        _notice('白紙のPDFを作成できませんでした。');
+      }
+      return [];
+    }
   }, restore: false);
 
   Future<void> _merge() => _open(() async {
@@ -526,6 +540,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ? null
                   : () => _createImagePdf(picker),
             ),
+          IconButton(
+            tooltip: '白紙の PDF を作成',
+            icon: const Icon(Icons.note_add_outlined),
+            onPressed: _opening || _restoring ? null : _createBlankPdf,
+          ),
           IconButton(
             tooltip: '履歴',
             onPressed: _restoring ? null : _showHistory,
