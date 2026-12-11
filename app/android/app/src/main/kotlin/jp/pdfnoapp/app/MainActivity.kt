@@ -63,7 +63,12 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     private fun receiveIncomingIntent(intent: Intent?) {
-        if (intent == null || intent.action !in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND)) return
+        if (intent == null || intent.action !in setOf(
+                Intent.ACTION_VIEW,
+                Intent.ACTION_SEND,
+                Intent.ACTION_SEND_MULTIPLE,
+            )
+        ) return
         setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
         // The resolved MIME type can be missing or generic (application/octet-stream).
         // The %PDF- header check in FileAccessChannel decides; only reject explicit non-PDF types.
@@ -74,22 +79,44 @@ class MainActivity : FlutterActivity() {
             fileAccess?.rejectIncoming("not_pdf")
             return
         }
-        val uri = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
+        val uris = linkedSetOf<Uri>()
+        var limitExceeded = false
+        fun addUri(uri: Uri?) {
+            if (uri == null || uri in uris) return
+            if (uris.size == FileAccessChannel.MAX_INCOMING_DOCUMENTS) {
+                limitExceeded = true
+            } else {
+                uris.add(uri)
+            }
+        }
+        when (intent.action) {
+            Intent.ACTION_VIEW -> addUri(intent.data)
             Intent.ACTION_SEND -> {
                 val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
                 }
-                stream ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                addUri(stream)
             }
-            else -> null
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val streams = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                streams?.forEach { uri -> addUri(uri) }
+            }
         }
-        if (uri == null) {
+        intent.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                addUri(clip.getItemAt(index).uri)
+            }
+        }
+        if (uris.isEmpty()) {
             fileAccess?.rejectIncoming("invalid_pdf")
         } else {
-            fileAccess?.receiveIncomingUri(uri, intent.flags)
+            fileAccess?.receiveIncomingUris(uris.toList(), intent.flags, limitExceeded)
         }
     }
 

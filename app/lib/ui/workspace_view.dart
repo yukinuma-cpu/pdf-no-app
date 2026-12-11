@@ -174,7 +174,10 @@ class WorkspacePageState extends State<WorkspacePage> {
     _set(next);
   }
 
-  Future<bool> openIncoming(PickedDocument document) async {
+  Future<bool> openIncoming(
+    PickedDocument document, {
+    bool showNotice = true,
+  }) async {
     if (!mounted) return false;
     try {
       final next = await widget.documents.open(
@@ -194,18 +197,20 @@ class WorkspacePageState extends State<WorkspacePage> {
         return false;
       }
       _set(next);
-      if (document.readOnly) {
+      if (showNotice && document.readOnly) {
         _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
       }
       return true;
     } on PlatformException catch (error) {
-      _notice(
-        error.code == 'permission_lost' || error.code == 'not_found'
-            ? '共有されたファイルにアクセスできません。もう一度共有してください。'
-            : 'PDFを開けませんでした。',
-      );
+      if (showNotice) {
+        _notice(
+          error.code == 'permission_lost' || error.code == 'not_found'
+              ? '共有されたファイルにアクセスできません。もう一度共有してください。'
+              : 'PDFを開けませんでした。',
+        );
+      }
     } catch (_) {
-      _notice('PDFを開けませんでした。');
+      if (showNotice) _notice('PDFを開けませんでした。');
     }
     return false;
   }

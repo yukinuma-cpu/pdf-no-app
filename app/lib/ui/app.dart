@@ -301,18 +301,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _takePendingIncoming() async {
     try {
-      for (final document
-          in await widget.services.incomingDocuments.takePending()) {
-        _incomingQueue.add(document);
-      }
+      _incomingQueue.addAll(
+        await widget.services.incomingDocuments.takePending(),
+      );
       unawaited(_drainIncoming());
     } catch (_) {
       _notice('共有されたファイルを受け取れませんでした。');
     }
   }
 
-  Future<void> _receiveIncoming(IncomingDocument document) async {
-    _incomingQueue.add(document);
+  Future<void> _receiveIncoming(List<IncomingDocument> documents) async {
+    _incomingQueue.addAll(documents);
     unawaited(_drainIncoming());
   }
 
@@ -327,24 +326,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     _drainingIncoming = true;
     try {
-      final incoming = List<IncomingDocument>.of(_incomingQueue);
+      final queued = List<IncomingDocument>.of(_incomingQueue);
       _incomingQueue.clear();
+      final limitExceeded =
+          queued.length > maxIncomingDocuments ||
+          queued.any((item) => item.errorCode == 'limit_exceeded');
+      final incoming = queued
+          .where((item) => item.errorCode != 'limit_exceeded')
+          .take(maxIncomingDocuments)
+          .toList();
       final documents = <PickedDocument>[];
+      final failureCodes = <String>[];
       for (final item in incoming) {
         final errorCode = item.errorCode;
         final documentKey = item.documentKey;
         if (errorCode != null) {
-          _notice(switch (errorCode) {
-            'not_pdf' => 'PDF以外のファイルは開けません。',
-            'permission_lost' ||
-            'not_found' => '共有されたファイルにアクセスできません。もう一度共有してください。',
-            'invalid_pdf' => 'PDFファイルを読み込めませんでした。',
-            _ => '共有されたファイルを開けませんでした。',
-          });
+          failureCodes.add(errorCode);
         } else if (item.mimeType.toLowerCase() != 'application/pdf') {
-          _notice('PDF以外のファイルは開けません。');
+          failureCodes.add('not_pdf');
         } else if (documentKey == null || documentKey.isEmpty) {
-          _notice('共有されたファイルを開けませんでした。');
+          failureCodes.add('invalid_pdf');
         } else {
           documents.add(
             PickedDocument(
@@ -357,19 +358,60 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           );
         }
       }
-      if (documents.isEmpty) return;
+      var openedReadOnly = false;
       final workspacePage = _workspacePageKey.currentState;
       if (workspacePage != null) {
         for (final document in documents) {
-          await workspacePage.openIncoming(document);
+          final opened = await workspacePage.openIncoming(
+            document,
+            showNotice: false,
+          );
+          if (opened) {
+            openedReadOnly = openedReadOnly || document.readOnly;
+          } else {
+            failureCodes.add('open_failed');
+          }
         }
-      } else {
+      } else if (documents.isNotEmpty) {
         await _open(
           () async => documents,
           restore: false,
           incoming: true,
           waitForWorkspace: false,
+          onIncomingResult: (opened, document) {
+            if (opened) {
+              openedReadOnly = openedReadOnly || document.readOnly;
+            } else {
+              failureCodes.add('open_failed');
+            }
+          },
         );
+      }
+      final failures = failureCodes.length;
+      if (limitExceeded || failures > 0 || openedReadOnly) {
+        final messages = <String>[];
+        if (limitExceeded) messages.add('最初の20件を開きました。');
+        if (failures > 0) {
+          messages.add('${incoming.length} 件中 $failures 件を開けませんでした。');
+          if (failureCodes.contains('insufficient_storage')) {
+            messages.add('空き容量を確保してください。');
+          }
+          if (failureCodes.any(
+            (code) => const {
+              'permission_lost',
+              'not_found',
+              'provider_timeout',
+              'shared_copy_failed',
+              'open_failed',
+            }.contains(code),
+          )) {
+            messages.add('もう一度共有してください。');
+          }
+        }
+        if (openedReadOnly) {
+          messages.add('共有PDFは読み取り専用で、元ファイルへ上書き保存できません。');
+        }
+        _notice(messages.join('\n'));
       }
     } finally {
       _drainingIncoming = false;
@@ -386,6 +428,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     required bool restore,
     bool incoming = false,
     bool waitForWorkspace = true,
+    void Function(bool opened, PickedDocument document)? onIncomingResult,
   }) async {
     if (_opening || _restoring) return;
     setState(() => _opening = true);
@@ -399,9 +442,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ? _workspacePageKey.currentState
               : null;
           if (activeWorkspace != null) {
-            final added = await activeWorkspace.openIncoming(document);
+            final added = await activeWorkspace.openIncoming(
+              document,
+              showNotice: onIncomingResult == null,
+            );
             opened = added || opened;
             alreadyInWorkspace = added || alreadyInWorkspace;
+            onIncomingResult?.call(added, document);
             continue;
           }
           final next = await _documents.open(
@@ -424,13 +471,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           _workspaceChanged(next);
           opened = true;
-          if (document.readOnly) {
+          if (document.readOnly && onIncomingResult == null) {
             _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
           }
+          onIncomingResult?.call(true, document);
         } on PlatformException catch (error) {
-          _fileError(error);
+          if (onIncomingResult != null) {
+            onIncomingResult(false, document);
+          } else {
+            _fileError(error);
+          }
         } catch (_) {
-          _notice('PDFを開けませんでした。');
+          if (onIncomingResult != null) {
+            onIncomingResult(false, document);
+          } else {
+            _notice('PDFを開けませんでした。');
+          }
         }
       }
       if (opened && mounted && !alreadyInWorkspace) {

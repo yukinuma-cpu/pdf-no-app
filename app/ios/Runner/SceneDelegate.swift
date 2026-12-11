@@ -18,8 +18,6 @@ class SceneDelegate: FlutterSceneDelegate {
 
   private func forward(_ contexts: Set<UIOpenURLContext>) {
     guard let app = UIApplication.shared.delegate as? AppDelegate else { return }
-    for context in contexts {
-      app.receiveIncomingURL(context.url)
-    }
+    app.receiveIncomingURLs(contexts.map(\.url))
   }
 }

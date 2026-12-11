@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+const maxIncomingDocuments = 20;
+
 class IncomingDocument {
   const IncomingDocument({
     this.documentKey,
@@ -18,7 +20,9 @@ class IncomingDocument {
 
 abstract interface class IncomingDocumentsApi {
   Future<List<IncomingDocument>> takePending();
-  void setIncomingHandler(Future<void> Function(IncomingDocument) handler);
+  void setIncomingHandler(
+    Future<void> Function(List<IncomingDocument>) handler,
+  );
   void clearIncomingHandler();
 }
 
@@ -36,12 +40,19 @@ class IncomingDocuments implements IncomingDocumentsApi {
   }
 
   @override
-  void setIncomingHandler(Future<void> Function(IncomingDocument) handler) {
+  void setIncomingHandler(
+    Future<void> Function(List<IncomingDocument>) handler,
+  ) {
     _channel.setMethodCallHandler((call) async {
       if (call.method != 'incoming') return;
       final arguments = call.arguments;
-      if (arguments is Map<Object?, Object?>) {
-        await handler(_decode(arguments));
+      if (arguments is List<Object?>) {
+        await handler([
+          for (final value in arguments)
+            if (value is Map<Object?, Object?>) _decode(value),
+        ]);
+      } else if (arguments is Map<Object?, Object?>) {
+        await handler([_decode(arguments)]);
       }
     });
   }
