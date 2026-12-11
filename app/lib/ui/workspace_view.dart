@@ -13,6 +13,7 @@ import '../forms/form_flow.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
+import '../share/pdf_sharer.dart';
 import '../src/rust/api/core_api.dart' as core;
 import '../workspace/workspace.dart';
 import 'page_layout.dart';
@@ -510,6 +511,15 @@ class _WorkspacePageState extends State<WorkspacePage> {
                               documentKey: focused.documentKey,
                               name: widget.documents.title(focused.documentKey),
                             ),
+                      shareDocument: ShareDocumentSource.fromFileAccess(
+                        fileAccess: widget.documents.services.fileAccess,
+                        documentKey: focused.documentKey,
+                        name: widget.documents.title(focused.documentKey),
+                        isPasswordProtected: reader.isProtected,
+                      ),
+                      shareService: PdfShareService(
+                        sharer: widget.documents.services.pdfSharer,
+                      ),
                     ),
                   ),
                 Expanded(
