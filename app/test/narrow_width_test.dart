@@ -454,6 +454,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('home app bar actions fit a 320dp phone (#152)', (tester) async {
+    _setViewport(tester, _narrowSize);
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+    await tester.pumpWidget(
+      _wrapApp(
+        HomePage(
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            settings: InMemorySettingsStore(),
+            fileAccess: FakeFileAccess(),
+          ),
+          display: display,
+          onDisplayChanged: (_) async {},
+        ),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    final bar = tester.getRect(find.byType(AppBar));
+    final actions = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is IconButton || widget is PopupMenuButton,
+      ),
+    );
+    expect(actions, findsWidgets);
+    for (final element in actions.evaluate()) {
+      final rect = tester.getRect(find.byWidget(element.widget));
+      expect(rect.right, lessThanOrEqualTo(bar.right));
+      expect(rect.left, greaterThanOrEqualTo(bar.left));
+    }
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('その他'));
+    await _pumpFrames(tester);
+    expect(find.text('広告を削除・応援'), findsOneWidget);
+    expect(find.text('ライセンス'), findsOneWidget);
+  });
+
   testWidgets(
     'LicensePage renders and navigates back at 320x480 with textScaler 1.3',
     (tester) async {

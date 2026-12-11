@@ -92,7 +92,7 @@ void main() {
       tester.pumpWidget(_app(InMemorySettingsStore())),
       'mount home',
     );
-    await tap(tester, find.byTooltip('ライセンス'));
+    await chooseMenuItem(tester, find.byTooltip('その他'), 'ライセンス');
     await waitFor(tester, find.byType(LicensePage));
     final list = find.descendant(
       of: find.byType(LicensePage),

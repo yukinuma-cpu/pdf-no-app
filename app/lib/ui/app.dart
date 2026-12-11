@@ -762,19 +762,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             icon: const Icon(Icons.history),
           ),
           IconButton(
-            tooltip: '広告を削除・応援',
-            onPressed: _restoring ? null : () => unawaited(_openPurchases()),
-            icon: const Icon(Icons.favorite_border),
-          ),
-          IconButton(
             tooltip: 'ホームをカスタマイズ',
             onPressed: _restoring ? null : _customize,
             icon: const Icon(Icons.tune),
           ),
-          IconButton(
-            tooltip: 'ライセンス',
-            onPressed: _restoring ? null : _showLicenses,
-            icon: const Icon(Icons.info_outline),
+          // Less frequent entries share one menu so the actions still fit a
+          // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
+          PopupMenuButton<_HomeMenu>(
+            tooltip: 'その他',
+            enabled: !_restoring,
+            icon: const Icon(Icons.more_vert),
+            onSelected: (item) => switch (item) {
+              _HomeMenu.purchases => unawaited(_openPurchases()),
+              _HomeMenu.licenses => _showLicenses(),
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _HomeMenu.purchases,
+                child: ListTile(
+                  leading: Icon(Icons.favorite_border),
+                  title: Text('広告を削除・応援'),
+                ),
+              ),
+              PopupMenuItem(
+                value: _HomeMenu.licenses,
+                child: ListTile(
+                  leading: Icon(Icons.info_outline),
+                  title: Text('ライセンス'),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -823,3 +840,5 @@ class HomeAdSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const SizedBox.shrink();
 }
+
+enum _HomeMenu { purchases, licenses }
