@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/annotations/annotation_text.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
+import 'package:pdf_no_app/signature/signature.dart';
+import 'package:pdf_no_app/signature/signature_store.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
 
 const _canvas = ValueKey('annotation-canvas');
@@ -29,6 +31,7 @@ class _Store implements AnnotationStore {
   final listedPages = <int>[];
   final _undoStack = <Map<String, AnnotationDto>>[];
   final _redoStack = <Map<String, AnnotationDto>>[];
+  bool? lastSimplifyInk;
   int _nextId = 0;
 
   @override
@@ -38,7 +41,11 @@ class _Store implements AnnotationStore {
   }
 
   @override
-  Future<String> add(AnnotationDto annotation) async {
+  Future<String> add(
+    AnnotationDto annotation, {
+    bool simplifyInk = false,
+  }) async {
+    lastSimplifyInk = simplifyInk;
     _undoStack.add(Map<String, AnnotationDto>.of(rows));
     _redoStack.clear();
     final id = _nextId == 0 ? 'added' : 'added-${_nextId + 1}';
@@ -127,6 +134,7 @@ Future<void> _open(
   WidgetTester tester,
   _Store store, {
   bool rotated = false,
+  SignatureStore? signatureStore,
   PageGeometry? geometry,
   AnnotationTextSource? textSource,
   TransformationController? transformationController,
@@ -162,6 +170,7 @@ Future<void> _open(
                   ],
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
+                  signatureStore: signatureStore,
                   textSource: textSource,
                   transformationController: transformationController,
                   refreshPreview: refreshPreview,
@@ -248,7 +257,85 @@ Future<void> _zoomAtPageCenter(
   await tester.pump();
 }
 
+class _SignatureStore extends SignatureStore {
+  _SignatureStore()
+    : super(() => throw StateError('No file in this widget test'));
+
+  bool seen = false;
+
+  @override
+  Future<SignatureLibrary> load() async => SignatureLibrary(
+    explanationSeen: seen,
+    entries: [
+      HandwrittenSignature(
+        color: SignatureColor.navy,
+        aspectRatio: 2,
+        strokes: const [
+          [SignaturePoint(0.1, 0.2, 0.5), SignaturePoint(0.9, 0.8, 0.5)],
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Future<void> markExplanationSeen() async {
+    seen = true;
+  }
+}
+
 void main() {
+  testWidgets('署名の配置・移動・拡大・確定と Undo / Redo', (tester) async {
+    final store = _Store();
+    final signatures = _SignatureStore();
+    await _open(tester, store, rotated: true, signatureStore: signatures);
+    await tester.tap(_button('署名'));
+    await _showRoute(tester);
+    await tester.tap(find.text('署名 1 · 紺'));
+    await _showRoute(tester);
+    expect(find.text('これは見た目の署名で、電子証明書による署名（改ざん検知）ではありません'), findsOneWidget);
+    await tester.tap(find.text('確認'));
+    await _showRoute(tester);
+    expect(signatures.seen, isTrue);
+
+    final canvas = tester.getRect(find.byKey(_canvas));
+    final pageScale = canvas.width / 300;
+    await tester.tapAt(canvas.center);
+    await tester.pump();
+    final move = Offset(12, 8) * pageScale;
+    await tester.dragFrom(canvas.center, move, touchSlopX: 0, touchSlopY: 0);
+    await tester.pump();
+    await tester.dragFrom(
+      canvas.center + move + const Offset(72, 36) * pageScale,
+      const Offset(24, 12) * pageScale,
+      touchSlopX: 0,
+      touchSlopY: 0,
+    );
+    await tester.pump();
+    expect(store.rows, isEmpty);
+    await tester.tap(find.text('署名を確定'));
+    await tester.pumpAndSettle();
+    final ink = store.rows.values.single;
+    expect(ink.author, '');
+    expect(ink.contents, '手書き署名');
+    expect(store.lastSimplifyInk, isTrue);
+    expect(ink.strokes.single.first.x, closeTo(188.8, 0.1));
+    expect(ink.strokes.single.first.y, closeTo(294.8, 0.1));
+    expect(ink.strokes.single.last.y, closeTo(429.2, 0.1));
+    await tester.tap(_button('元に戻す'));
+    await tester.pumpAndSettle();
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('やり直す'));
+    await tester.pumpAndSettle();
+    expect(store.rows.values.single.id, ink.id);
+
+    await tester.tap(_button('署名'));
+    await _showRoute(tester);
+    await tester.tap(find.text('署名 1 · 紺'));
+    await _showRoute(tester);
+    expect(find.text('手書き署名について'), findsNothing);
+    expect(find.text('署名を確定'), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   for (final (rotation, x, y) in [
     (0, .4, .55),
     (90, .45, .4),

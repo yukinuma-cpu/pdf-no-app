@@ -57,6 +57,10 @@ class FileAccess implements FileAccessApi {
 
   static const _channel = MethodChannel('pdfnoapp/file_access');
 
+  /// Set the iOS backup exclusion flag on an app-local file.
+  Future<void> excludeFromBackup(String path) =>
+      _channel.invokeMethod<void>('excludeFromBackup', {'path': path});
+
   @override
   Future<List<PickedDocument>> pickPdfs({bool multiple = true}) async {
     final documents = await _channel.invokeListMethod<Map<Object?, Object?>>(
