@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/annotations/annotation_text.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
+import 'package:pdf_no_app/annotations/pen_presets.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/signature/signature.dart';
 import 'package:pdf_no_app/signature/signature_store.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
@@ -139,9 +141,16 @@ Future<void> _open(
   AnnotationTextSource? textSource,
   TransformationController? transformationController,
   Future<void> Function()? refreshPreview,
+  SettingsStore? settings,
+  double textScale = 1,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(
@@ -170,6 +179,7 @@ Future<void> _open(
                   ],
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
+                  settings: settings,
                   signatureStore: signatureStore,
                   textSource: textSource,
                   transformationController: transformationController,
@@ -660,14 +670,112 @@ void main() {
     expect(note.rect.y2 - note.rect.y1, closeTo(20, .001));
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  testWidgets('manages and restores pen presets on a narrow screen', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final settings = InMemorySettingsStore();
+    final store = _Store();
+    const custom = 'ピンク、太さ 8 pt、不透明度 60%';
+
+    await _open(tester, store, settings: settings, textScale: 1.3);
+    await tester.tap(_button('手書き'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('プリセットを管理'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('プリセットを追加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('プリセットを追加'));
+    await tester.pumpAndSettle();
+
+    for (final (current, target) in [
+      ('黒', 'ピンク'),
+      ('2 pt', '8 pt'),
+      ('100%', '60%'),
+    ]) {
+      await tester.tap(find.text(current));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(target).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('追加'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_button('4 番目を上へ'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('4 番目を上へ'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_button('2 番目を削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('2 番目を削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(_button(custom)).isSelected, isTrue);
+    expect(_button('青、太さ 2 pt、不透明度 100%'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(_button('黒、太さ 2 pt、不透明度 100%'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button(custom));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('手書き'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(_button(custom)).isSelected, isTrue);
+
+    final saved = await settings.loadPenPresets();
+    expect(saved.ink.items.map((preset) => preset.color), [
+      PenColor.black,
+      PenColor.pink,
+      PenColor.red,
+    ]);
+    final start = _at(tester, .25, .25);
+    await tester.dragFrom(start, _at(tester, .75, .75) - start);
+    await tester.pump();
+    final ink = store.rows.values.single;
+    expect(ink.color?.r, 1);
+    expect(ink.opacity, .6);
+    expect(ink.borderWidth, 8);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('applies the selected highlight preset to the saved quad', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('ハイライト'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('ピンク、太さ（追加幅） 4 pt、不透明度 50%'));
+    await tester.pumpAndSettle();
+    final start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .26, .29) - start);
+    await tester.pump();
+    final highlight = store.rows.values.single;
+    expect(highlight.subtype, AnnotationSubtype.highlight);
+    expect(highlight.color?.g, closeTo(105 / 255, .0001));
+    expect(highlight.opacity, .5);
+    expect(highlight.rect, const RectDto(x1: 20, y1: 138, x2: 40, y2: 162));
+    expect(highlight.quadPoints.single.points.first.y, 162);
+  });
+
   testWidgets('maps the pen gesture to a PDF ink stroke', (tester) async {
     final store = _Store();
     await _open(tester, store);
     await tester.tap(_button('手書き'));
     await tester.pump();
-    await tester.tap(find.text('黒'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('青').last);
+    await tester.tap(_button('青、太さ 2 pt、不透明度 100%'));
     await tester.pumpAndSettle();
 
     final start = _at(tester, .25, .25);
