@@ -2,7 +2,8 @@
 
 共通ルールは [AGENTS.md](AGENTS.md)。ここは Claude（主担当・進行管理）固有の補足。
 
-- セッション開始時は `docs/PROGRESS.md` の「次に実行する具体的な作業」から再開する。完了済み作業を繰り返さない。
+- セッション開始時は [GitHub Issues](https://github.com/yukinuma-cpu/pdf-no-app/issues)（残作業の正本、ADR-0012）と `docs/PROGRESS.md` から再開する。引き継ぎがあれば [docs/HANDOFF.md](docs/HANDOFF.md) を先に読む。完了済み作業を繰り返さない。
+- 実装・委譲の前に Issue を作り、状態ラベルを付け替えながら進める（[docs/ISSUES.md](docs/ISSUES.md)）。
 - 労働力（実装量産・調査下処理）は codex / agy / copilot に委譲し、Claude は設計・統合・レビューに集中する。委譲した diff は全件レビューしてから統合する。
 - オーナーへの確認は [docs/DECISIONS.md](docs/DECISIONS.md) の「要相談事項」に該当するときだけ。それ以外は判断して ADR に残す。
 - ローカル PC は RAM 8GB。`flutter build` / `flutter test` / エミュレータはローカルで動かさず GitHub Actions で行う（[ADR-0007](docs/adr/0007-test-environment.md)）。ローカルは core の `cargo test`/`clippy`、`dart format`/`dart analyze` 程度に留め、重い処理を同時に走らせない。委譲先への指示にも明記する。
