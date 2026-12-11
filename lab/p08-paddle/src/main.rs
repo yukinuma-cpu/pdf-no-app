@@ -136,7 +136,21 @@ impl Engine {
             anyhow::bail!("unexpected detection shape {:?}", view.shape());
         };
         let areas = detect_areas(&view.to_vec(), width, height);
-        let vertical = match sample.writing_direction.as_deref() {
+        // Layout hints come from the dataset labels, which the standard OCR
+        // engines never see. They are off by default so the comparison is fair;
+        // P08_LAYOUT_HINTS=1 gives a labelled upper-bound reference only.
+        let hints = env::var("P08_LAYOUT_HINTS").is_ok_and(|value| value == "1");
+        let direction = if hints {
+            sample.writing_direction.as_deref()
+        } else {
+            None
+        };
+        let category = if hints {
+            sample.category.as_str()
+        } else {
+            "unknown"
+        };
+        let vertical = match direction {
             Some("vertical-rtl") => true,
             Some(_) => false,
             None => {
@@ -157,7 +171,7 @@ impl Engine {
                 lines.push(Line { area, text });
             }
         }
-        Ok(arrange(lines, vertical, &sample.category))
+        Ok(arrange(lines, vertical, category))
     }
 }
 

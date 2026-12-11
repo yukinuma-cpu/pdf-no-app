@@ -24,8 +24,12 @@ jobs:
       fail-fast: false
       matrix:
         variant: [mobile, server]
+        # auto: no dataset labels (fair comparison with ML Kit / Vision).
+        # hinted: writing direction and category from labels (reference only).
+        layout: [auto, hinted]
     env:
       VARIANT: ${{ matrix.variant }}
+      P08_LAYOUT_HINTS: ${{ matrix.layout == 'hinted' && '1' || '0' }}
       RTEN_NUM_THREADS: '2'
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +58,7 @@ jobs:
           models="$RUNNER_TEMP/models"
           manifest="$PWD/lab/p08-ocr/dataset/out/manifest.json"
           {
-            echo "## PP-OCRv5 $VARIANT / RTen"
+            echo "## PP-OCRv5 $VARIANT / RTen / layout=${{ matrix.layout }}"
             echo
             echo '| File | Bytes |'
             echo '| --- | ---: |'
@@ -67,7 +71,7 @@ jobs:
 
           host_net=$(readlink /proc/self/ns/net)
           sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" \
-            env LC_ALL=C RTEN_NUM_THREADS="$RTEN_NUM_THREADS" bash -euc '
+            env LC_ALL=C RTEN_NUM_THREADS="$RTEN_NUM_THREADS" P08_LAYOUT_HINTS="$P08_LAYOUT_HINTS" bash -euc '
               test "$(readlink /proc/self/ns/net)" != "$1"
               test "$(ip -o link show | cut -d: -f2)" = " lo"
               test -z "$(ip -o link show up)"
@@ -88,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: paddle-ocr-${{ matrix.variant }}
+          name: paddle-ocr-${{ matrix.variant }}-${{ matrix.layout }}
           path: ${{ runner.temp }}/report
           if-no-files-found: ignore
           retention-days: 7

@@ -16,7 +16,6 @@
 worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/wt-bookmarks/wt-ci-cache/wt-annot/wt-folders/wt-settle は統合済みで削除可。
 
 ## 完了
-- [x] **P08 PaddleOCR 独立検証（lab/ocr-paddle）**: PP-OCRv5 mobile/server の Rust CLI、既存採点による CI、[調査・結果欄](research/p08-ocr-paddle.md)を追加。
 - [x] リポジトリ・ドキュメント一式・ADR 0001〜0007
 - [x] OSS 調査（[OSS_RESEARCH](OSS_RESEARCH.md)、[research/](research/)）
 - [x] core/pdfapp_core: 安全保存（故障注入）・DocumentSession 共有・**SQLite 閲覧履歴ストア**（タイムライン・カレンダー・検索・お気に入り・削除・保持期間・読書位置。17 テスト）
@@ -82,7 +81,6 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 - iOS シミュレータ統合テストが「Xcode build done」後にアプリ接続待ちでハングすることがある（2026-12-09 に3回）。CI に起動完了待ち・15分打ち切り・シミュレータ再起動して再試行を入れて回避（再試行で緑）。根本原因は未特定
 
 ## 次に実行する具体的な作業
-- P08 PaddleOCR は Claude のレビュー・push 後、CI で両構成の全件処理とオフライン実行を確認し、標準 OCR の共通 ID と比較する。
 並行作業の担当と状態は [DELEGATION.md](DELEGATION.md)（正本）。
 1. I1 画像↔PDF 変換（M4。Codex 上限解除 2026-12-12 13:35 後に Codex へ）
 2. 手書き署名（M4）、圧縮・画質調整（M4）
@@ -90,7 +88,6 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
 4. （R1 前）主要画面のスクリーンショット取得
 
 ## 問題・未解決
-- P08 PaddleOCR の公式グラフ実行、Android/iOS の容量・実機動作は未確認。
 - 識別子 `jp.pdfnoapp.app`: ストア初回登録前にオーナーが最終確定（App Store Connect / Play Console での登録可否はオーナーのアカウントでのみ確認可能）
 - ドメイン `pdfnoapp.jp` は未登録の模様（取得するかはオーナー判断・費用発生）
 - APK に `libVkLayer_khronos_validation.so`（15MB, debug 用）。release ビルドでの有無を確認
