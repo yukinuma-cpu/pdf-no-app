@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/annotation_api.dart';
+import 'api/compress_api.dart';
 import 'api/convert_api.dart';
 import 'api/core_api.dart';
 import 'api/editor_api.dart';
@@ -159,6 +160,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorDto dco_decode_color_dto(dynamic raw);
 
   @protected
+  CompressResult dco_decode_compress_result(dynamic raw);
+
+  @protected
+  CompressionPreset dco_decode_compression_preset(dynamic raw);
+
+  @protected
+  CompressionSkip dco_decode_compression_skip(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
@@ -193,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CalendarDay> dco_decode_list_calendar_day(dynamic raw);
+
+  @protected
+  List<CompressionSkip> dco_decode_list_compression_skip(dynamic raw);
 
   @protected
   List<FormFieldDto> dco_decode_list_form_field_dto(dynamic raw);
@@ -412,6 +425,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColorDto sse_decode_color_dto(SseDeserializer deserializer);
 
   @protected
+  CompressResult sse_decode_compress_result(SseDeserializer deserializer);
+
+  @protected
+  CompressionPreset sse_decode_compression_preset(SseDeserializer deserializer);
+
+  @protected
+  CompressionSkip sse_decode_compression_skip(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
@@ -448,6 +470,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CalendarDay> sse_decode_list_calendar_day(SseDeserializer deserializer);
+
+  @protected
+  List<CompressionSkip> sse_decode_list_compression_skip(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FormFieldDto> sse_decode_list_form_field_dto(
@@ -707,6 +734,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_color_dto(ColorDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_compress_result(
+    CompressResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_compression_preset(
+    CompressionPreset self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_compression_skip(
+    CompressionSkip self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -751,6 +796,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_calendar_day(
     List<CalendarDay> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_compression_skip(
+    List<CompressionSkip> self,
     SseSerializer serializer,
   );
 
