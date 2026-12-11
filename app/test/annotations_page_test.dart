@@ -833,20 +833,20 @@ void main() {
     // fixed pumps instead of pumpAndSettle.
     await tester.tap(find.byKey(const ValueKey('annotation-color-added')));
     await _showRoute(tester);
-    await tester.tap(find.text('青').last);
+    await tester.tap(find.text('赤').last);
     await _showRoute(tester);
-    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
+    expect(store.rows['added']?.color, const ColorDto(r: 1, g: 0, b: 0));
     await tester.binding.handlePopRoute();
     await _showRoute(tester);
 
     await tester.tap(_button('元に戻す'));
     await tester.pump();
     await tester.pump();
-    expect(store.rows['added']?.color?.g, closeTo(105 / 255, .0001));
+    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
     await tester.tap(_button('やり直す'));
     await tester.pump();
     await tester.pump();
-    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
+    expect(store.rows['added']?.color, const ColorDto(r: 1, g: 0, b: 0));
 
     await tester.tap(_button('注釈一覧'));
     await _showRoute(tester);
