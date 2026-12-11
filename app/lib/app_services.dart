@@ -1,3 +1,4 @@
+import 'ads/ads_controller.dart';
 import 'bookmarks/bookmark_repository.dart';
 import 'bookmarks/rust_bookmark_repository.dart';
 import 'documents/document_opener.dart';
@@ -20,6 +21,7 @@ class AppServices {
     this.libraryStore,
     this.workspaceStore,
     this.purchases,
+    this.ads,
     this.incomingDocuments = const IncomingDocuments(),
     DateTime Function()? clock,
     DocumentOpener? opener,
@@ -39,6 +41,7 @@ class AppServices {
   final LibraryStore? libraryStore;
   final JsonWorkspaceStore? workspaceStore;
   final PurchaseController? purchases;
+  final AdsController? ads;
   final IncomingDocumentsApi incomingDocuments;
   final DateTime Function() clock;
   final DocumentOpener opener;

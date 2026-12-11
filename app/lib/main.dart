@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'ads/ads_controller.dart';
+import 'ads/google_mobile_ads_gateway.dart';
 import 'app_services.dart';
 import 'bookmarks/bookmark_repository.dart';
 import 'bookmarks/rust_bookmark_repository.dart';
@@ -45,6 +47,10 @@ Future<void> main() async {
     settings: settings,
   );
   unawaited(purchases.initialize());
+  final ads = AdsController(
+    purchases: purchases,
+    gateway: GoogleMobileAdsGateway(),
+  );
   final services = AppServices(
     history: history,
     bookmarks: bookmarks,
@@ -54,6 +60,7 @@ Future<void> main() async {
     ),
     settings: settings,
     purchases: purchases,
+    ads: ads,
     workspaceStore: JsonWorkspaceStore(File('${support.path}/workspace.json')),
   );
   runApp(PdfNoApp(services: services));

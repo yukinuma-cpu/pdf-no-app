@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ads/ad_gateway.dart';
+import '../ads/ads_controller.dart';
 import '../app_services.dart';
 import '../conversion/blank_pdf_dialog.dart';
 import '../conversion/image_pdf_page.dart';
@@ -600,6 +602,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     ),
   );
 
+  Future<void> _showAdPrivacyOptions(AdsController ads) async {
+    try {
+      await ads.showPrivacyOptions();
+    } catch (error, stack) {
+      debugPrint('ad privacy options failed: $error\n$stack');
+      if (mounted) _notice('広告のプライバシー設定を開けませんでした。');
+    }
+  }
+
   void _showLicenses() => showLicensePage(
     context: context,
     applicationName: 'PDFのアプリ',
@@ -746,111 +757,340 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final count = _workspace.allViews.length;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('PDFのアプリ'),
-        actions: [
-          IconButton(
-            tooltip: 'PDFを結合',
-            icon: const Icon(Icons.merge_type),
-            onPressed: _opening || _restoring ? null : _merge,
-          ),
-          if (widget.services.fileAccess case final ImagePickerApi picker)
-            IconButton(
-              tooltip: '画像から PDF を作成',
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              onPressed: _opening || _restoring
-                  ? null
-                  : () => _createImagePdf(picker),
-            ),
-          IconButton(
-            tooltip: '白紙の PDF を作成',
-            icon: const Icon(Icons.note_add_outlined),
-            onPressed: _opening || _restoring ? null : _createBlankPdf,
-          ),
-          IconButton(
-            tooltip: '履歴',
-            onPressed: _restoring ? null : _showHistory,
-            icon: const Icon(Icons.history),
-          ),
-          IconButton(
-            tooltip: 'ホームをカスタマイズ',
-            onPressed: _restoring ? null : _customize,
-            icon: const Icon(Icons.tune),
-          ),
-          // Less frequent entries share one menu so the actions still fit a
-          // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
-          PopupMenuButton<_HomeMenu>(
-            tooltip: 'その他',
-            enabled: !_restoring,
-            icon: const Icon(Icons.more_vert),
-            onSelected: (item) => switch (item) {
-              _HomeMenu.purchases => unawaited(_openPurchases()),
-              _HomeMenu.licenses => _showLicenses(),
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: _HomeMenu.purchases,
-                child: ListTile(
-                  leading: Icon(Icons.favorite_border),
-                  title: Text('広告を削除・応援'),
-                ),
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          HomeAdSlot(controller: widget.services.ads),
+          Expanded(
+            child: Scaffold(
+              appBar: AppBar(
+                title: const Text('PDFのアプリ'),
+                actions: [
+                  IconButton(
+                    tooltip: 'PDFを結合',
+                    icon: const Icon(Icons.merge_type),
+                    onPressed: _opening || _restoring ? null : _merge,
+                  ),
+                  if (widget.services.fileAccess
+                      case final ImagePickerApi picker)
+                    IconButton(
+                      tooltip: '画像から PDF を作成',
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      onPressed: _opening || _restoring
+                          ? null
+                          : () => _createImagePdf(picker),
+                    ),
+                  IconButton(
+                    tooltip: '白紙の PDF を作成',
+                    icon: const Icon(Icons.note_add_outlined),
+                    onPressed: _opening || _restoring ? null : _createBlankPdf,
+                  ),
+                  IconButton(
+                    tooltip: '履歴',
+                    onPressed: _restoring ? null : _showHistory,
+                    icon: const Icon(Icons.history),
+                  ),
+                  IconButton(
+                    tooltip: 'ホームをカスタマイズ',
+                    onPressed: _restoring ? null : _customize,
+                    icon: const Icon(Icons.tune),
+                  ),
+                  // Less frequent entries share one menu so the actions still fit a
+                  // 320dp phone (a seventh icon made the phone CI emulator crash, #152).
+                  PopupMenuButton<_HomeMenu>(
+                    tooltip: 'その他',
+                    enabled: !_restoring,
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (item) => switch (item) {
+                      _HomeMenu.purchases => unawaited(_openPurchases()),
+                      _HomeMenu.licenses => _showLicenses(),
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: _HomeMenu.purchases,
+                        child: ListTile(
+                          leading: Icon(Icons.favorite_border),
+                          title: Text('広告を削除・応援'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: _HomeMenu.licenses,
+                        child: ListTile(
+                          leading: Icon(Icons.info_outline),
+                          title: Text('ライセンス'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              PopupMenuItem(
-                value: _HomeMenu.licenses,
-                child: ListTile(
-                  leading: Icon(Icons.info_outline),
-                  title: Text('ライセンス'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      bottomNavigationBar: const HomeAdSlot(),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: FutureBuilder<HomeLayout>(
-              future: _layout,
-              builder: (context, snapshot) => ListView(
-                padding: const EdgeInsets.all(16),
+              body: Column(
                 children: [
-                  if (count > 0)
-                    OutlinedButton.icon(
-                      onPressed: _opening ? null : _showWorkspace,
-                      icon: const Icon(Icons.tab),
-                      label: Text(
-                        _canResume
-                            ? '続きから（$count タブ）'
-                            : 'ワークスペースに戻る（$count タブ）',
+                  Expanded(
+                    child: SafeArea(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 720),
+                          child: FutureBuilder<HomeLayout>(
+                            future: _layout,
+                            builder: (context, snapshot) => ListView(
+                              padding: const EdgeInsets.all(16),
+                              children: [
+                                if (count > 0)
+                                  OutlinedButton.icon(
+                                    onPressed: _opening ? null : _showWorkspace,
+                                    icon: const Icon(Icons.tab),
+                                    label: Text(
+                                      _canResume
+                                          ? '続きから（$count タブ）'
+                                          : 'ワークスペースに戻る（$count タブ）',
+                                    ),
+                                  ),
+                                for (final item
+                                    in (snapshot.data ?? HomeLayout.defaults)
+                                        .items
+                                        .where(homeItemLabels.containsKey))
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _item(item),
+                                  ),
+                                if (widget.services.ads case final ads?)
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: ads.privacyOptionsRequired,
+                                    builder: (context, required, _) =>
+                                        ValueListenableBuilder<bool>(
+                                          valueListenable:
+                                              ads.purchases.adsRemoved,
+                                          builder: (context, removed, _) =>
+                                              required && !removed
+                                              ? TextButton.icon(
+                                                  onPressed: () => unawaited(
+                                                    _showAdPrivacyOptions(ads),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.privacy_tip_outlined,
+                                                  ),
+                                                  label: const Text(
+                                                    '広告のプライバシー設定',
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  for (final item
-                      in (snapshot.data ?? HomeLayout.defaults).items.where(
-                        homeItemLabels.containsKey,
-                      ))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _item(item),
-                    ),
+                  ),
                 ],
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-/// R1 のホーム専用広告枠。実装時もホーム項目の並べ替えから独立させる。
+/// ホーム専用。カスタマイズ対象のホーム項目とは独立して配置する。
 class HomeAdSlot extends StatelessWidget {
-  const HomeAdSlot({super.key});
+  const HomeAdSlot({super.key, required this.controller});
+
+  final AdsController? controller;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final ads = controller;
+    if (ads == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: ads.purchases.adsRemoved,
+      builder: (context, removed, _) {
+        if (removed) return const SizedBox.shrink();
+        return _HomeAdSlotGate(controller: ads);
+      },
+    );
+  }
+}
+
+class _HomeAdSlotGate extends StatefulWidget {
+  const _HomeAdSlotGate({required this.controller});
+
+  final AdsController controller;
+
+  @override
+  State<_HomeAdSlotGate> createState() => _HomeAdSlotGateState();
+}
+
+class _HomeAdSlotGateState extends State<_HomeAdSlotGate> {
+  int _reservedHeight = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_prepare());
+  }
+
+  Future<void> _prepare() async {
+    try {
+      await widget.controller.prepare();
+    } catch (error, stack) {
+      debugPrint('ad consent or initialization failed: $error\n$stack');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.controller.canRequestAds,
+    builder: (context, canRequest, _) {
+      if (!canRequest) return const SizedBox.shrink();
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth.truncate();
+          final orientation = MediaQuery.orientationOf(context);
+          return _HomeAdBanner(
+            key: ValueKey('$width:$orientation'),
+            controller: widget.controller,
+            width: width,
+            initialReservedHeight: _reservedHeight,
+            onReservedHeightChanged: (height) {
+              _reservedHeight = height;
+            },
+          );
+        },
+      );
+    },
+  );
+}
+
+class _HomeAdBanner extends StatefulWidget {
+  const _HomeAdBanner({
+    super.key,
+    required this.controller,
+    required this.width,
+    required this.initialReservedHeight,
+    required this.onReservedHeightChanged,
+  });
+
+  final AdsController controller;
+  final int width;
+  final int initialReservedHeight;
+  final ValueChanged<int> onReservedHeightChanged;
+
+  @override
+  State<_HomeAdBanner> createState() => _HomeAdBannerState();
+}
+
+class _HomeAdBannerState extends State<_HomeAdBanner> {
+  late int _reservedHeight = widget.initialReservedHeight;
+  LoadedAdBanner? _banner;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.adsReady.addListener(_onAdsReadyChanged);
+    unawaited(_measureAndLoad());
+  }
+
+  Future<void> _measureAndLoad() async {
+    try {
+      final height = await widget.controller.getAnchoredAdaptiveBannerHeight(
+        widget.width,
+      );
+      if (!mounted || !widget.controller.canRequestAds.value) return;
+      if (height == null || height <= 0) return;
+      setState(() => _reservedHeight = height);
+      widget.onReservedHeightChanged(height);
+      unawaited(_loadBanner());
+    } catch (error, stack) {
+      debugPrint('banner size request failed: $error\n$stack');
+    }
+  }
+
+  void _onAdsReadyChanged() {
+    if (!widget.controller.adsReady.value) {
+      final banner = _banner;
+      if (banner != null) {
+        setState(() => _banner = null);
+        banner.dispose();
+      }
+      return;
+    }
+    unawaited(_loadBanner());
+  }
+
+  Future<void> _loadBanner() async {
+    if (_loading ||
+        _reservedHeight <= 0 ||
+        !widget.controller.adsReady.value ||
+        !widget.controller.canRequestAds.value) {
+      return;
+    }
+    _loading = true;
+    try {
+      final banner = await widget.controller.loadAdaptiveBanner(widget.width);
+      if (!mounted ||
+          widget.controller.purchases.adsRemoved.value ||
+          !widget.controller.adsReady.value ||
+          !widget.controller.canRequestAds.value) {
+        banner?.dispose();
+        return;
+      }
+      if (banner != null) {
+        if (banner.height != _reservedHeight) {
+          debugPrint(
+            'banner height mismatch: reserved=$_reservedHeight loaded=${banner.height}',
+          );
+          banner.dispose();
+          return;
+        }
+        setState(() => _banner = banner);
+      }
+    } catch (error, stack) {
+      debugPrint('banner request failed: $error\n$stack');
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.adsReady.removeListener(_onAdsReadyChanged);
+    _banner?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_reservedHeight <= 0) return const SizedBox.shrink();
+    final banner = _banner;
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: _reservedHeight.toDouble(),
+            width: double.infinity,
+            child: banner == null
+                ? null
+                : Center(
+                    child: SizedBox(
+                      width: banner.width.toDouble(),
+                      height: banner.height.toDouble(),
+                      child: banner.widget,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
 }
 
 enum _HomeMenu { purchases, licenses }
