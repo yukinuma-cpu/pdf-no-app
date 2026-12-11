@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1828099824;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1241877883;
 
 // Section: executor
 
@@ -2257,6 +2257,61 @@ fn wire__crate__api__editor_api__discard_recovered_pdf_impl(
         },
     )
 }
+fn wire__crate__api__password_api__encrypt_pdf_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "encrypt_pdf",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_input = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_user_password = <String>::sse_decode(&mut deserializer);
+            let api_owner_password = <Option<String>>::sse_decode(&mut deserializer);
+            let api_print = <bool>::sse_decode(&mut deserializer);
+            let api_copy = <bool>::sse_decode(&mut deserializer);
+            let api_modify = <bool>::sse_decode(&mut deserializer);
+            let api_annotate = <bool>::sse_decode(&mut deserializer);
+            let api_fill_forms = <bool>::sse_decode(&mut deserializer);
+            let api_extract_accessibility = <bool>::sse_decode(&mut deserializer);
+            let api_assemble = <bool>::sse_decode(&mut deserializer);
+            let api_print_high = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::password_api::encrypt_pdf(
+                        api_input,
+                        api_user_password,
+                        api_owner_password,
+                        api_print,
+                        api_copy,
+                        api_modify,
+                        api_annotate,
+                        api_fill_forms,
+                        api_extract_accessibility,
+                        api_assemble,
+                        api_print_high,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__history_api__history_apply_retention_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4296,144 +4351,145 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__history_api__history_apply_retention_impl(
+        46 => wire__crate__api__password_api__encrypt_pdf_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__history_api__history_apply_retention_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__history_api__history_calendar_month_impl(
+        48 => wire__crate__api__history_api__history_calendar_month_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => {
+        49 => {
             wire__crate__api__history_api__history_clear_all_impl(port, ptr, rust_vec_len, data_len)
         }
-        49 => wire__crate__api__history_api__history_delete_document_impl(
+        50 => wire__crate__api__history_api__history_delete_document_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__history_api__history_delete_open_impl(
+        51 => wire__crate__api__history_api__history_delete_open_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__history_api__history_delete_range_impl(
+        52 => wire__crate__api__history_api__history_delete_range_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__history_api__history_entries_on_day_impl(
+        53 => wire__crate__api__history_api__history_entries_on_day_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__history_api__history_open_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__history_api__history_reading_position_impl(
+        54 => wire__crate__api__history_api__history_open_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__history_api__history_reading_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__history_api__history_recent_documents_impl(
+        56 => wire__crate__api__history_api__history_recent_documents_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => wire__crate__api__history_api__history_record_close_impl(
+        57 => wire__crate__api__history_api__history_record_close_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__history_api__history_record_open_impl(
+        58 => wire__crate__api__history_api__history_record_open_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__history_api__history_recording_enabled_impl(
+        59 => wire__crate__api__history_api__history_recording_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__history_api__history_retention_days_impl(
+        60 => wire__crate__api__history_api__history_retention_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => wire__crate__api__history_api__history_save_position_impl(
+        61 => wire__crate__api__history_api__history_save_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__history_api__history_search_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__history_api__history_set_favorite_impl(
+        62 => wire__crate__api__history_api__history_search_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__history_api__history_set_favorite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__history_api__history_set_recording_enabled_impl(
+        64 => wire__crate__api__history_api__history_set_recording_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__history_api__history_set_retention_days_impl(
+        65 => wire__crate__api__history_api__history_set_retention_days_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => {
+        66 => {
             wire__crate__api__history_api__history_timeline_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => wire__crate__api__history_api__history_timeline_after_impl(
+        67 => wire__crate__api__history_api__history_timeline_after_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__core_api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__editor_api__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__editor_api__pdf_has_digital_signature_impl(
+        68 => wire__crate__api__core_api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__editor_api__merge_pdfs_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__editor_api__pdf_has_digital_signature_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__core_api__pdf_reading_direction_impl(
+        71 => wire__crate__api__core_api__pdf_reading_direction_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__core_api__recover_interrupted_save_impl(
+        72 => wire__crate__api__core_api__recover_interrupted_save_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => {
+        73 => {
             wire__crate__api__editor_api__recover_pdf_saves_impl(port, ptr, rust_vec_len, data_len)
         }
-        73 => {
+        74 => {
             wire__crate__api__core_api__render_test_pattern_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__core_api__safe_write_file_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__editor_api__validate_pdf_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__core_api__safe_write_file_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__editor_api__validate_pdf_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

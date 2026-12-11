@@ -5,6 +5,7 @@ import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
 import 'page_history.dart';
 import 'page_ranges.dart';
+import 'pdf_save_options.dart';
 
 enum _PageAction { duplicate, split, crop, resize, pageNumbers, watermark }
 
@@ -76,9 +77,11 @@ class PageOrganizer extends StatefulWidget {
   final PageHistory history;
   final Widget Function(OrganizedPage) thumbnail;
   final Future<void> Function()? onOverwrite;
-  final Future<void> Function(String name) onSaveAs;
-  final Future<void> Function(List<int> pages, String name) onExtract;
-  final Future<void> Function(List<PageRange> ranges, String name)? onSplit;
+  final Future<void> Function(PdfSaveOptions options) onSaveAs;
+  final Future<void> Function(List<int> pages, PdfSaveOptions options)
+  onExtract;
+  final Future<void> Function(List<PageRange> ranges, PdfSaveOptions options)?
+  onSplit;
   final Future<CropChoice?> Function(BuildContext context, int page)? onCrop;
 
   @override
@@ -149,9 +152,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
         if (ranges == null || !mounted) {
           return;
         }
-        final name = await askPdfName(context, widget.title);
-        if (name != null && mounted) {
-          await widget.onSplit?.call(ranges, name);
+        final options = await askPdfSaveOptions(context, widget.title);
+        if (options != null && mounted) {
+          await widget.onSplit?.call(ranges, options);
         }
       case _PageAction.crop:
         final choice = await widget.onCrop?.call(context, selected.first);
@@ -221,12 +224,12 @@ class _PageOrganizerState extends State<PageOrganizer> {
                     await widget.onOverwrite?.call();
                   }
                 } else {
-                  final name = await askPdfName(
+                  final options = await askPdfSaveOptions(
                     context,
                     '編集済み_${widget.title}',
                   );
-                  if (name != null && mounted) {
-                    await widget.onSaveAs(name);
+                  if (options != null && mounted) {
+                    await widget.onSaveAs(options);
                   }
                 }
               }),
@@ -332,12 +335,12 @@ class _PageOrganizerState extends State<PageOrganizer> {
                     Icons.file_download_outlined,
                     hasSelection
                         ? () => _run(() async {
-                            final name = await askPdfName(
+                            final options = await askPdfSaveOptions(
                               context,
                               '抽出_${widget.title}',
                             );
-                            if (name != null && mounted) {
-                              await widget.onExtract(selected, name);
+                            if (options != null && mounted) {
+                              await widget.onExtract(selected, options);
                             }
                           })
                         : null,
