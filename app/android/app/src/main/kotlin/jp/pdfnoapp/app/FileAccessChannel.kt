@@ -2,6 +2,10 @@ package jp.pdfnoapp.app
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +21,9 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -39,6 +45,39 @@ internal class FileAccessChannel(
 
         // Serialize access even across activity/engine recreation.
         private val io = Executors.newSingleThreadExecutor()
+
+        private fun imageTooLarge() = AccessError("image_limit", "画像が大きすぎます。")
+
+        private fun checkImageDimensions(width: Int, height: Int) {
+            if (width <= 0 || height <= 0) throw AccessError("image_decode", "画像を読み込めませんでした。")
+            if (width.toLong() * height > 12_582_912) throw imageTooLarge()
+        }
+
+        internal fun normalizeImage(bytes: ByteArray): ByteArray {
+            if (bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()) return bytes
+            val png = byteArrayOf(0x89.toByte(), 80, 78, 71, 13, 10, 26, 10)
+            if (bytes.size >= png.size && png.indices.all { bytes[it] == png[it] }) return bytes
+            val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                    checkImageDimensions(info.size.width, info.size.height)
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                checkImageDimensions(bounds.outWidth, bounds.outHeight)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } ?: throw AccessError("image_decode", "画像を読み込めませんでした。")
+            try {
+                val output = ByteArrayOutputStream()
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) {
+                    throw AccessError("image_decode", "画像をJPEGに変換できませんでした。")
+                }
+                return output.toByteArray()
+            } finally {
+                bitmap.recycle()
+            }
+        }
     }
 
     private class AccessError(val code: String, message: String) : IOException(message)
@@ -59,6 +98,7 @@ internal class FileAccessChannel(
     private val channel = MethodChannel(messenger, "pdfnoapp/file_access")
     private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
     private var pendingPicker: MethodChannel.Result? = null
+    private var pickingImages = false
     private var exportSource: File? = null
 
     init {
@@ -76,8 +116,9 @@ internal class FileAccessChannel(
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method == "pickPdfs") {
-            pick(call.argument<Boolean>("multiple") ?: true, result)
+        if (call.method == "pickPdfs" || call.method == "pickImages") {
+            val images = call.method == "pickImages"
+            pick(images || (call.argument<Boolean>("multiple") ?: true), images, result)
             return
         }
         if (call.method == "exportPdf") {
@@ -145,18 +186,19 @@ internal class FileAccessChannel(
     }
 
     @Suppress("DEPRECATION")
-    private fun pick(multiple: Boolean, result: MethodChannel.Result) {
+    private fun pick(multiple: Boolean, images: Boolean, result: MethodChannel.Result) {
         if (pendingPicker != null) {
             result.error("io_error", "A picker is already open", null)
             return
         }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/pdf"
+            type = if (images) "image/*" else "application/pdf"
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
-            addFlags(READ or WRITE or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            addFlags(if (images) READ else READ or WRITE or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         pendingPicker = result
+        pickingImages = images
         try {
             activity.startActivityForResult(intent, PICK_REQUEST)
         } catch (error: Exception) {
@@ -205,6 +247,8 @@ internal class FileAccessChannel(
     fun picked(accepted: Boolean, data: Intent?) {
         val result = pendingPicker ?: return
         pendingPicker = null
+        val images = pickingImages
+        pickingImages = false
         if (!accepted || data == null) {
             result.error("cancelled", "No PDF selected", null)
             return
@@ -219,6 +263,7 @@ internal class FileAccessChannel(
         }
         runIo(result) {
             if (uris.isEmpty()) throw AccessError("cancelled", "No PDF selected")
+            if (images) return@runIo readImages(uris)
             val documents = uris.map { uri -> metadata(uri) }
             val previous = resolver.persistedUriPermissions.associateBy { it.uri }
             try {
@@ -241,6 +286,30 @@ internal class FileAccessChannel(
                 throw error
             }
             documents
+        }
+    }
+
+    private fun readImages(uris: Set<Uri>): List<Map<String, Any>> {
+        if (uris.size > 50) throw AccessError("image_limit", "画像は50枚まで選択できます。")
+        var inputRemaining = 64 * 1024 * 1024
+        var outputRemaining = inputRemaining
+        return uris.map { uri ->
+            val bytes = input(uri).use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    inputRemaining -= count
+                    if (inputRemaining < 0) throw imageTooLarge()
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            val normalized = normalizeImage(bytes)
+            outputRemaining -= normalized.size
+            if (outputRemaining < 0) throw imageTooLarge()
+            mapOf("displayName" to (metadata(uri)["displayName"] ?: "画像"), "bytes" to normalized)
         }
     }
 

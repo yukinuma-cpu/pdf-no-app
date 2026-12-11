@@ -240,10 +240,157 @@ async function checkForms(directory, manifestFile) {
     return results;
 }
 
+function overlayTextPattern(expected) {
+    const parts = expected.trim().split(/\s+/).filter(Boolean);
+    let body = parts
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("\\s*");
+    if (parts.length > 0 && /^\d/.test(parts[0])) {
+        body = "(?<!\\d)" + body;
+    }
+    if (parts.length > 0 && /\d$/.test(parts[parts.length - 1])) {
+        body = body + "(?!\\d)";
+    }
+    return new RegExp(body);
+}
+
+function verifyOverlayText(pageText, entry, errors) {
+    let ok = true;
+    const normalized = pageText.replace(/\s+/g, " ");
+    for (const expected of entry.expected_texts ?? []) {
+        if (!overlayTextPattern(expected).test(normalized)) {
+            ok = false;
+            errors.push(`expected text ${JSON.stringify(expected)} not found in ${JSON.stringify(normalized)}`);
+        }
+    }
+    for (const forbidden of entry.forbidden_texts ?? []) {
+        if (overlayTextPattern(forbidden).test(normalized)) {
+            ok = false;
+            errors.push(`unexpected text ${JSON.stringify(forbidden)} found`);
+        }
+    }
+    if (entry.watermark_text) {
+        const minOccurrences = entry.min_occurrences ?? 1;
+        const pageChars = Array.from(pageText);
+        const seen = new Set();
+        for (const ch of Array.from(entry.watermark_text)) {
+            if (/\s/.test(ch) || seen.has(ch)) {
+                continue;
+            }
+            seen.add(ch);
+            const count = pageChars.filter((c) => c === ch).length;
+            if (count < minOccurrences) {
+                ok = false;
+                errors.push(`watermark char ${JSON.stringify(ch)} appeared ${count} times (expected >= ${minOccurrences})`);
+            }
+        }
+    }
+    return ok;
+}
+
+async function checkOverlays(directory, manifestFile) {
+    const manifest = JSON.parse(await readFile(join(directory, manifestFile), "utf8"));
+    const results = {};
+    const task = getDocument({
+        data: new Uint8Array(await readFile(join(directory, manifest.pdf))),
+        stopAtErrors: true,
+        useSystemFonts: false,
+        isEvalSupported: false,
+    });
+    try {
+        const doc = await task.promise;
+        const pageCache = new Map();
+        for (const entry of manifest.overlays) {
+            if (!pageCache.has(entry.page)) {
+                const page = await doc.getPage(entry.page);
+                const textContent = await page.getTextContent();
+                const pageText = textContent.items
+                    .map((item) => (typeof item.str === "string" ? item.str : ""))
+                    .join("\n");
+                const { fnArray, argsArray } = await page.getOperatorList({
+                    intent: "display",
+                });
+                const alphaStack = [1.0];
+                const textAlphas = [];
+                for (const [index, op] of fnArray.entries()) {
+                    if (op === OPS.save) {
+                        alphaStack.push(alphaStack[alphaStack.length - 1]);
+                    } else if (op === OPS.restore) {
+                        if (alphaStack.length > 1) {
+                            alphaStack.pop();
+                        }
+                    } else if (op === OPS.setGState) {
+                        const pairs = argsArray[index]?.[0];
+                        if (Array.isArray(pairs)) {
+                            for (const pair of pairs) {
+                                if (Array.isArray(pair) && pair[0] === "ca" && typeof pair[1] === "number") {
+                                    alphaStack[alphaStack.length - 1] = pair[1];
+                                }
+                            }
+                        }
+                    } else if (op === OPS.showText || op === OPS.showSpacedText) {
+                        textAlphas.push(alphaStack[alphaStack.length - 1]);
+                    }
+                }
+                pageCache.set(entry.page, { pageText, textAlphas });
+            }
+        }
+
+        for (const entry of manifest.overlays) {
+            const errors = [];
+            const { pageText, textAlphas } = pageCache.get(entry.page);
+            const textOk = verifyOverlayText(pageText, entry, errors);
+            const minDraws = entry.watermark_text ? (entry.min_occurrences ?? 1) : 1;
+            const drawOk = textAlphas.length >= minDraws;
+            if (!drawOk) {
+                errors.push(`expected >= ${minDraws} showText ops, found ${textAlphas.length}`);
+            }
+
+            const itemResult = {
+                open: true,
+                text: textOk,
+                draw: drawOk,
+            };
+            if (entry.opacity != null) {
+                const matching = textAlphas.filter((a) => Math.abs(a - entry.opacity) < 0.01).length;
+                const alphaOk = matching >= minDraws;
+                if (!alphaOk) {
+                    errors.push(
+                        `expected >= ${minDraws} semi-transparent showText ops at ca=${entry.opacity}, ` +
+                        `found ${matching} (alphas=${JSON.stringify(textAlphas)})`
+                    );
+                }
+                itemResult.alpha = alphaOk;
+            }
+            if (errors.length > 0) {
+                itemResult.error = errors.join("; ");
+            }
+            results[entry.sample] = itemResult;
+        }
+    } catch (error) {
+        for (const entry of manifest.overlays) {
+            results[entry.sample] = {
+                open: false,
+                text: false,
+                draw: false,
+                ...(entry.opacity != null ? { alpha: false } : {}),
+                error: String(error),
+            };
+        }
+    } finally {
+        await task.destroy();
+    }
+    return results;
+}
+
 if (process.argv[2] === "--forms") {
     const directory = process.argv[3];
     const manifestFile = process.argv[4] ?? "forms_manifest.json";
     console.log("COMPAT_JSON " + JSON.stringify(await checkForms(directory, manifestFile)));
+} else if (process.argv[2] === "--overlays") {
+    const directory = process.argv[3];
+    const manifestFile = process.argv[4] ?? "overlays_manifest.json";
+    console.log("COMPAT_JSON " + JSON.stringify(await checkOverlays(directory, manifestFile)));
 } else {
     const directory = process.argv[2];
     const manifestFile = process.argv[3] ?? "manifest.json";

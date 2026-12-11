@@ -138,6 +138,52 @@ if (scriptArgs[0] === "--forms") {
         need_appearances: needAppearances,
         widgets: widgets
     }));
+} else if (scriptArgs[0] === "--overlays") {
+    var doc = new PDFDocument(scriptArgs[1]);
+    var pages = [];
+    var pageCount = doc.countPages();
+    for (var p = 0; p < pageCount; ++p) {
+        var page = doc.loadPage(p);
+        var text = page.toStructuredText().asText();
+        var pageDict = doc.findPage(p);
+        var res = pageDict ? inherited(pageDict, "Resources") : null;
+        var hasEmbeddedToUnicode = false;
+        var extGStates = [];
+        if (res && res.isDictionary()) {
+            if (res.Font && res.Font.isDictionary()) {
+                res.Font.forEach(function (font) {
+                    if (font && font.isDictionary() && font.DescendantFonts &&
+                        font.DescendantFonts.isArray() && font.DescendantFonts.length > 0) {
+                        var desc = font.DescendantFonts[0];
+                        var embedded = desc && desc.FontDescriptor ? desc.FontDescriptor.FontFile3 : null;
+                        if (embedded && embedded.isStream() && font.ToUnicode && font.ToUnicode.isStream()) {
+                            hasEmbeddedToUnicode = true;
+                        }
+                    }
+                });
+            }
+            if (res.ExtGState && res.ExtGState.isDictionary()) {
+                res.ExtGState.forEach(function (gs, key) {
+                    if (gs && gs.isDictionary()) {
+                        var ca = gs.ca && gs.ca.isNumber() ? gs.ca.asNumber() : null;
+                        var strokeCa = gs.CA && gs.CA.isNumber() ? gs.CA.asNumber() : null;
+                        extGStates.push({
+                            name: key,
+                            ca: ca,
+                            CA: strokeCa
+                        });
+                    }
+                });
+            }
+        }
+        pages.push({
+            page: p + 1,
+            text: text,
+            has_embedded_tounicode: hasEmbeddedToUnicode,
+            ext_gstates: extGStates
+        });
+    }
+    print("COMPAT_JSON " + JSON.stringify({ pages: pages }));
 } else {
     var document = new PDFDocument(scriptArgs[0]);
     var annotations = document.findPage(Number(scriptArgs[1]) - 1).Annots;

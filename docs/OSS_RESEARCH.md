@@ -114,3 +114,11 @@
   - **iOS**: `Printing.layoutPdf` → `PrintJob`（`UIPrintPageRenderer` / `UIPrintInteractionControllerDelegate`）が `CGPDFDocument` で PDF を読み込み、`UIPrintInteractionController.shared` で OS 印刷ダイアログを表示して描画する（`drawPage`）。`ios/printing.podspec` / `ios/printing/Package.swift` に外部ネイティブ依存はなく、PDFium は使用しない。
   - ※ デスクトップ向け実装（Windows / Linux / macOS）は本アプリの対象外。Rust 側クレート依存の追加もない。
 
+
+### M4 画像変換の Rust 依存
+
+| クレート | ライセンス | 用途 |
+|---|---|---|
+| `png` 0.18.1 | MIT OR Apache-2.0 | PNG の展開。パレット、透過、16 bit、Adam7 に対応 |
+| `zune-jpeg` 0.5.15 / `zune-core` 0.5.4 | MIT OR Apache-2.0 OR Zlib | JPEG の寸法・EXIF 取得とデータ検証。PDF には元の JPEG を格納 |
+| `flate2` 1.x | MIT OR Apache-2.0 | PDF の画像・ソフトマスクを zlib 圧縮。既存の lopdf の依存も使用 |

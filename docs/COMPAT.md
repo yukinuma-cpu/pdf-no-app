@@ -66,3 +66,40 @@ python3 tool/compat/check.py "$forms" --manifest forms_manifest.json
 ### フォームの既知の差異・制約
 - pdf.js は `tool/compat/package.json` の追加依存（ネイティブ canvas 等）を増やさない方針のため、Node.js 上ではピクセルラスタライズではなく `getOperatorList` による描画命令検査を行う。ピクセル単位のラスタライズ照合は Poppler と MuPDF で実施する。
 - CI 上での初回実測および Acrobat・iOS プレビュー・Chrome（PDFium）での目視確認は未検証（CI 実行後に差異が見つかればここに追記する）。
+
+## ページ番号・透かし（page_overlays）の外部ビューア互換性
+
+同じ `annotation-compat` ワークフロー内で、`core/crates/page_overlays/examples/compat_overlays.rs` が生成したオーバーレイ付き PDF（`overlays.pdf`）と比較用の元 PDF（`overlays-baseline.pdf`）、および `overlays_manifest.json` を Poppler・MuPDF・pdf.js・qpdf で検証する。
+
+対象は以下の 7 ページ（6 種の条件を網羅）。ページ番号は 1・2・3・4・7 ページ目へ `"{n} / {total}"`（`1 / 5` 〜 `5 / 5`）を表示上の下中央（14 pt・余白 24 pt）に配置する。
+
+- 1 ページ目（`/Rotate 0`）: 通常ページにページ番号 `1 / 5`（下中央）
+- 2 ページ目（`/Rotate 90`）: 90 度回転ページにページ番号 `2 / 5`（表示上の下中央）
+- 3 ページ目（`/Rotate 270`）: 270 度回転ページにページ番号 `3 / 5`（表示上の下中央）
+- 4 ページ目（`CropBox [80 100 480 620]`）: CropBox 原点ずれページにページ番号 `4 / 5`（表示上の下中央）
+- 5 ページ目（`/Rotate 0`）: 日本語透かし「社外秘」（中央・不透明度 0.3・45°・56 pt）。背景に青色の矩形を配置し、半透明合成で下地が完全に塗りつぶされないことも確認する
+- 6 ページ目（`/Rotate 0`）: タイル透かし「社外秘」（不透明度 0.3・30°・28 pt）。4 象限すべてで描画と半透明性を確認する
+- 7 ページ目（`/Rotate 0`）: 既存 `/Contents` が 2 ストリームの配列かつ `/Resources` を親 `/Pages` から継承するページにページ番号 `5 / 5`（下中央）。既存の本文（`ArrayPart1` / `ArrayPart2`）の保持と `q ... Q` による描画状態分離を確認する
+
+| 実装 | 自動確認する項目 |
+|---|---|
+| Poppler / qpdf | `pdfinfo` で開けること、`qpdf --check` でエラー・警告がないこと、`pdftotext` で各ページの正しいページ番号・既存本文・日本語透かし文字（`ToUnicode`）が抽出できること、`pdftoppm`（72 dpi）の描画差分で期待領域（回転・CropBox 考慮）に 12 画素以上の変化があり、透かし領域の推定実効不透明度が半透明範囲（不透明度 0.3 に対し 0.10〜0.55、完全不透明でないこと）に収まること |
+| MuPDF | `mutool run` による `toStructuredText()` テキスト抽出・埋め込み Type0 フォントの `ToUnicode` 確認・`/ExtGState` の `ca`/`CA` 照合、`mutool draw`（72 dpi）の描画差分と半透明性（Poppler と同条件） |
+| pdf.js | `getTextContent()` によるページ番号・既存本文・日本語透かし文字の抽出、`getOperatorList()` による `showText` 検出および透かし描画時の `setGState`（`ca`）の照合 |
+
+### ページ番号・透かし検証の実行方法
+
+Ubuntu では `poppler-utils`・`mupdf-tools`・`qpdf` を導入する。
+
+```sh
+sudo apt-get install poppler-utils mupdf-tools qpdf
+npm ci --prefix tool/compat --omit=optional --ignore-scripts
+overlays="$(mktemp -d)"
+cargo run --offline --locked --manifest-path core/Cargo.toml -p page_overlays --example compat_overlays -- "$overlays"
+python3 tool/compat/check.py "$overlays" --manifest overlays_manifest.json
+```
+
+### ページ番号・透かしの既知の差異・制約
+- Poppler の `pdftotext`（デフォルトのレイアウト解析）は Noto Sans JP の狭い空白グリフを `/` の前後で詰めるため、`"1 / 5"` が `"1/5"` として抽出されることがある（`-raw` では `"1 / 5"` として抽出される）。検証では空白の有無を許容しつつ数字境界で厳密に照合する。
+- pdf.js はネイティブ canvas 依存を追加しない方針のため、ピクセルラスタライズではなく `getTextContent` と `getOperatorList`（`setGState` / `showText`）で検査し、ピクセル単位の配置・半透明性照合は Poppler と MuPDF で実施する。
+- CI 上での Poppler（`pdftoppm`/`pdfinfo`）・MuPDF・pdf.js・qpdf による初回実測、および Acrobat・iOS プレビュー・Chrome（PDFium）での目視確認は未検証（CI 実行後に差異が見つかればここに追記する）。

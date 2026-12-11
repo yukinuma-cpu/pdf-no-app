@@ -5,6 +5,7 @@ on:
     paths:
       - core/crates/annotations/**
       - core/crates/forms/**
+      - core/crates/page_overlays/**
       - app/rust/assets/fonts/**
       - tool/compat/**
       - .github/workflows/compat.yml
@@ -13,6 +14,7 @@ on:
     paths:
       - core/crates/annotations/**
       - core/crates/forms/**
+      - core/crates/page_overlays/**
       - app/rust/assets/fonts/**
       - tool/compat/**
       - .github/workflows/compat.yml
@@ -51,3 +53,7 @@ jobs:
         run: cargo run --locked --manifest-path core/Cargo.toml -p forms --example compat_forms -- "$RUNNER_TEMP/pdf-forms-compat"
       - name: Verify forms
         run: python3 tool/compat/check.py "$RUNNER_TEMP/pdf-forms-compat" --manifest forms_manifest.json --report "$GITHUB_STEP_SUMMARY" --append
+      - name: Generate overlay fixtures
+        run: cargo run --locked --manifest-path core/Cargo.toml -p page_overlays --example compat_overlays -- "$RUNNER_TEMP/pdf-overlays-compat"
+      - name: Verify overlays
+        run: python3 tool/compat/check.py "$RUNNER_TEMP/pdf-overlays-compat" --manifest overlays_manifest.json --report "$GITHUB_STEP_SUMMARY" --append

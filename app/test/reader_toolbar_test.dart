@@ -148,6 +148,33 @@ void main() {
     }, timeout: const Timeout(Duration(seconds: 60)));
   }
 
+  testWidgets('page indicator stays visible at 375 x 667 during search', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    reader.pageCount = 3;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderToolbar(reader: reader, onPageLayoutChanged: (_) {}),
+        ),
+      ),
+    );
+
+    expect(find.text('1 / 3').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('テキスト検索'));
+    await tester.pumpAndSettle();
+
+    await reader.goToPage(2);
+    await tester.pump();
+    expect(find.text('2 / 3').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('検索を閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3').hitTestable(), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   testWidgets('page jump validates input and updates the indicator', (
     tester,
   ) async {
