@@ -17,9 +17,9 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 - 1 タスク = 1 ブランチ = 1 PR。ベースは `develop`。`main` へは Claude が受入判定後にだけマージする。
 - 同じファイルを複数のエージェントに同時に割り当てない。下の「所有範囲」に載ったファイルは、PR がマージされるまで他タスクで変更しない。
 - 相互レビュー: Codex の PR は Antigravity が、Antigravity の PR は Codex がレビューする。最後に Claude が全 diff をレビューしてからマージする。
-- CI（rust-core / flutter-app / frb-codegen）が緑であることがマージ条件。`flutter build`・エミュレータは GitHub Actions に任せる。
+- CI（rust-core / flutter-app）が緑であることがマージ条件。`flutter build`・エミュレータは GitHub Actions に任せる。
 - 秘密鍵・API キー・署名証明書・個人情報・実利用者の PDF をコミットしない。テスト用 PDF はコードで生成する。
-- 実機でしか確認できない項目は `docs/REAL_DEVICE_CHECKLIST.md` に追記し、シミュレータ成功を実機確認済みと扱わない。
+- 実機でしか確認できない項目は [変更断片](changes/README.md) に記録し、シミュレータ成功を実機確認済みと扱わない。
 
 ## 並行開発のルール（ADR-0010、2026-12-11）
 
@@ -27,12 +27,11 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 - Codex は複数を並行してよい。Antigravity は 1 本ずつ（同時に動かすと出力が混ざる）。
 - PR を出したら CI の完了を待たずに、次の独立タスクを割り当てる。待ち時間はレビュー・設計・テスト追加・実機確認の準備に使う。
 - CI は PR の最新コミットの結果だけで判断する。必要なチェックがすべて成功するまで統合しない。基盤起因（ネットワーク・シミュレータ）の失敗は再実行、コード起因は修正。
-- `app/rust/src/api/**` を変える場合は、FRB 生成コミットが入ってから PR を作る。
+- Rust API の変更を含む PR でも各 CI ジョブが FRB を生成する。生成結果は `analyze-test` の `frb-generated` artifact に保存する。
 - **CI の同時実行を抑える**（オーナー指示 2026-12-11）: CI を走らせる PR は同時に 3 本まで（1 PR で macOS ジョブが最大 5 本＝ios・ios-integration×2・rust の macOS 2 本。無料枠の macOS 同時実行上限 5 に当たると待ち行列が伸びる）。4 本目以降はローカルで完成させてから、空きが出たら PR を作る。
 - **CI の監視は 1 本に集約**: `../ci-watch.sh`（開いている PR を毎回取り直し、新しい結果が出たら報告して終了。報告済みの結果は記録して二重に報告しない）。終了のたびに 1 本だけ起動し直す。
 - **統合時の回帰に注意**: 同じ領域（同じディレクトリ）を触る PR は 1 本ずつ統合し、先に統合した PR で develop が進んだ後は、後続 PR を develop に追従させて（merge）CI を通し直してから統合する。統合後は develop の push CI の結果を確認する。
-- **docs の衝突を避ける**: 機能 PR では `docs/FEATURES.md` の状態欄を変更しない（並行 PR が同じ表を書き換えて毎回衝突し、CI の再実行が増えたため。2026-12-11）。状態はマージ後に docs PR でまとめて更新する。`docs/REAL_DEVICE_CHECKLIST.md` の RD 番号は PR 作成時に develop の最大番号＋1 を採り、末尾に追記する。
-- **FRB 生成コードの衝突**: `app/rust/src/frb_generated.rs` と `app/lib/src/rust/frb_generated.dart` が develop との merge で衝突したら、自分側（ours）を採ってコミット・push し、クラウドの frb-codegen に作り直させる。生成コミットは GITHUB_TOKEN のため CI が走らないので、PR が既にある場合は空コミットを push して CI を起動する（2026-12-11 #36）。
+- 機能 PR の共有 docs 更新は [変更断片](changes/README.md) に記録する。マージ後の一括 PR で反映し、RD 番号を採番する（ADR-0011）。
 - **AI の利用上限と担当の切り替え**: 上限に達したら追加購入はせず（費用はオーナー承認事項）、解除まで実装は Antigravity、軽い修正は Copilot に振り、レビューは Claude が全 diff で行う。2026-12-11 に Codex が上限に達したが、同日オーナーがリセットし利用可能に戻った（現在: Codex・Antigravity・Copilot すべて利用可）。以後も各 AI の利用状況に応じて担当を柔軟に変える。
 - **効果測定**: `python tool/ci_metrics.py 2026-12-11T00:00:00Z` で改善前後の所要時間・失敗率・再実行・消費時間を比較し、1 週間後に ADR-0010 に追記する。
 

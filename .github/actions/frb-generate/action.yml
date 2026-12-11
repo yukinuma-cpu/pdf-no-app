@@ -1,0 +1,39 @@
+name: Generate Flutter Rust Bridge code
+description: Generate Flutter and Rust bindings and optionally the bundled license assets.
+inputs:
+  generate-licenses:
+    description: Generate the license assets bundled with the app.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Cache FRB code generator and cargo-expand
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/flutter_rust_bridge_codegen
+          ~/.cargo/bin/cargo-expand
+        key: frb-codegen-2.13.0-${{ runner.os }}-${{ runner.arch }}
+    - name: Install FRB code generator
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: app
+      run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+    - name: Resolve Flutter dependencies
+      shell: bash
+      working-directory: app
+      run: flutter pub get
+    - name: Generate and format FRB bindings
+      shell: bash
+      working-directory: app
+      run: |
+        # cargo expand resolves the generated Rust module on a clean checkout.
+        touch rust/src/frb_generated.rs
+        flutter_rust_bridge_codegen generate
+        dart format lib/src/rust
+    - name: Generate bundled licenses
+      if: inputs.generate-licenses == 'true'
+      shell: bash
+      working-directory: app
+      run: python3 ../tool/gen_third_party_licenses.py

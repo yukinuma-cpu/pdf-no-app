@@ -36,3 +36,7 @@
 - 1 コミットあたりの flutter-app 実行回数: 作業ブランチで約 2 回 → 1 回
 - PR の CI 所要時間: 約 40 分 → 約 20 分（ios 単独と ios-integration の長い方）
 - 同時に走る macOS ジョブが 1 → 3 に増える（パブリックリポジトリの標準ランナーは無料。同時実行の上限に当たる場合は待ち時間が延びる）
+
+## 運用補足（ADR-0011）
+
+決定 6 の生成コミット方式は廃止した。PR の各 Flutter ジョブで [共通 action](../../.github/actions/frb-generate/action.yml) を使って生成する。

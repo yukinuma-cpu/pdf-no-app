@@ -2,7 +2,7 @@
 
 最終更新: 2026-12-09
 
-前提: 広告・課金を伴う商用利用、App Store / Google Play での配布。プロジェクト自体のライセンスは **Apache-2.0**（D-005、[ADR-0008](adr/0008-project-license.md)）。既存 OSS のライセンスと著作権表示は変更せず維持し、NOTICE とアプリ内ライセンス画面（`tool/gen_third_party_licenses.py` で生成、CI で最新性を検査）で表示する。
+前提: 広告・課金を伴う商用利用、App Store / Google Play での配布。プロジェクト自体のライセンスは **Apache-2.0**（D-005、[ADR-0008](adr/0008-project-license.md)）。既存 OSS のライセンスと著作権表示は変更せず維持し、NOTICE とアプリ内ライセンス画面（CI とリリースビルドで `tool/gen_third_party_licenses.py` を実行して生成）で表示する。
 
 ## 1. 採用区分
 
