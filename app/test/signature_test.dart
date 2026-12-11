@@ -36,21 +36,6 @@ class _UncheckedSignature implements HandwrittenSignature {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _PlacementCanvas implements Canvas {
-  double scaleX = 1;
-  final pathWidths = <double>[];
-
-  @override
-  void scale(double sx, [double? sy]) => scaleX = sx;
-
-  @override
-  void drawPath(Path path, Paint paint) =>
-      pathWidths.add(paint.strokeWidth * scaleX);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) {}
-}
-
 void main() {
   test('保存後にバックアップ除外を呼び、除外失敗時も保存は成功する', () async {
     final dir = await Directory.systemTemp.createTemp('signature-backup-test-');

@@ -20,10 +20,7 @@ class SignatureLibrary {
 }
 
 class SignatureStore {
-  SignatureStore(
-    this._openFile, {
-    Future<void> Function(String)? excludeFromBackup,
-  }) : _excludeFromBackup = excludeFromBackup;
+  SignatureStore(this._openFile, {this._excludeFromBackup});
 
   static final local = SignatureStore(
     () async {

@@ -138,8 +138,9 @@ class _SignaturePadState extends State<SignaturePad> {
   void _record(PointerEvent event, Size display) {
     final stroke = _strokes.last;
     if (stroke.length >= HandwrittenSignature.maxStrokePoints ||
-        _count >= HandwrittenSignature.maxPoints)
+        _count >= HandwrittenSignature.maxPoints) {
       return;
+    }
     final reference = _referenceSize!;
     final x =
         (event.localPosition.dx / display.width).clamp(0.0, 1.0).toDouble() *
@@ -167,8 +168,9 @@ class _SignaturePadState extends State<SignaturePad> {
     if (_pointer != null ||
         (event.buttons & kPrimaryButton) == 0 ||
         _count >= HandwrittenSignature.maxPoints ||
-        size.isEmpty)
+        size.isEmpty) {
       return;
+    }
     _referenceSize ??= size;
     setState(() {
       _pointer = event.pointer;
@@ -265,8 +267,9 @@ class _SignaturePadState extends State<SignaturePad> {
                       behavior: HitTestBehavior.opaque,
                       onPointerDown: (event) => _start(event, size),
                       onPointerMove: (event) {
-                        if (event.pointer == _pointer && !size.isEmpty)
+                        if (event.pointer == _pointer && !size.isEmpty) {
                           _record(event, size);
+                        }
                       },
                       onPointerUp: (event) => _end(event.pointer),
                       onPointerCancel: (event) =>
