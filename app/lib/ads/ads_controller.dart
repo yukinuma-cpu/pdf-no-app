@@ -11,6 +11,7 @@ class AdsController {
   final PurchaseController purchases;
   final AdsGateway gateway;
   final ValueNotifier<bool> adsReady = ValueNotifier(false);
+  final ValueNotifier<bool> canRequestAds = ValueNotifier(false);
   final ValueNotifier<bool> privacyOptionsRequired = ValueNotifier(false);
   Future<bool>? _preparing;
   bool _sdkInitialized = false;
@@ -30,7 +31,8 @@ class AdsController {
   Future<bool> _prepare() async {
     final consent = await gateway.requestConsent();
     privacyOptionsRequired.value = consent.privacyOptionsRequired;
-    if (!consent.canRequestAds || purchases.adsRemoved.value) return false;
+    canRequestAds.value = consent.canRequestAds && !purchases.adsRemoved.value;
+    if (!canRequestAds.value) return false;
     await _initializeIfNeeded();
     if (purchases.adsRemoved.value) return false;
     adsReady.value = true;
@@ -43,7 +45,12 @@ class AdsController {
     gateway.cancelBannerRequests();
     final consent = await gateway.showPrivacyOptions();
     privacyOptionsRequired.value = consent.privacyOptionsRequired;
-    if (!consent.canRequestAds || purchases.adsRemoved.value) return;
+    canRequestAds.value = consent.canRequestAds && !purchases.adsRemoved.value;
+    if (!canRequestAds.value) {
+      adsReady.value = false;
+      gateway.cancelBannerRequests();
+      return;
+    }
     await _initializeIfNeeded();
     if (!purchases.adsRemoved.value) adsReady.value = true;
   }
@@ -61,9 +68,17 @@ class AdsController {
     return gateway.loadAdaptiveBanner(width);
   }
 
+  Future<int?> getAnchoredAdaptiveBannerHeight(int width) {
+    if (width <= 0 || !canRequestAds.value || purchases.adsRemoved.value) {
+      return Future.value(null);
+    }
+    return gateway.getAnchoredAdaptiveBannerHeight(width);
+  }
+
   void _onPurchaseChanged() {
     if (purchases.adsRemoved.value) {
       adsReady.value = false;
+      canRequestAds.value = false;
       gateway.cancelBannerRequests();
     }
   }
@@ -71,6 +86,7 @@ class AdsController {
   void dispose() {
     purchases.adsRemoved.removeListener(_onPurchaseChanged);
     adsReady.dispose();
+    canRequestAds.dispose();
     privacyOptionsRequired.dispose();
   }
 }

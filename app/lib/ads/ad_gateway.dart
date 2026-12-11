@@ -22,5 +22,6 @@ abstract interface class AdsGateway {
   Future<AdsConsentResult> showPrivacyOptions();
   Future<void> initialize();
   void cancelBannerRequests();
+  Future<int?> getAnchoredAdaptiveBannerHeight(int width);
   Future<LoadedAdBanner?> loadAdaptiveBanner(int width);
 }

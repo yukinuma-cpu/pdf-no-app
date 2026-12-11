@@ -72,9 +72,22 @@ class GoogleMobileAdsGateway implements AdsGateway {
   }
 
   @override
+  Future<int?> getAnchoredAdaptiveBannerHeight(int width) async {
+    // The owner-selected API is deprecated but required for current-orientation sizing.
+    // ignore: deprecated_member_use
+    final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+      width,
+    );
+    return size?.height;
+  }
+
+  @override
   Future<LoadedAdBanner?> loadAdaptiveBanner(int width) async {
     final generation = _bannerRequestGeneration;
-    final size = await AdSize.getLargeAnchoredAdaptiveBannerAdSize(width);
+    // ignore: deprecated_member_use
+    final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+      width,
+    );
     if (size == null || generation != _bannerRequestGeneration) return null;
 
     final loaded = Completer<LoadedAdBanner?>();
