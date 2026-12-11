@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use annotations::{
-    Annotation, AnnotationDocument, AnnotationError, AnnotationKind, Point, QuadPoints, Rect,
-    RgbColor, TextIcon,
+    Annotation, AnnotationDocument, AnnotationError, AnnotationKind, LineEnding, Point, QuadPoints,
+    Rect, RgbColor, StampPreset, TextIcon,
 };
 use flutter_rust_bridge::frb;
 
@@ -180,6 +180,10 @@ pub enum AnnotationSubtype {
     Text,
     /// Read-only: subtypes not editable via this API (see `unsupported_subtype`).
     Unsupported,
+    Square,
+    Circle,
+    Line,
+    Stamp,
 }
 
 /// Flat annotation DTO for FRB transfer. Fields not used by `subtype` are empty/default.
@@ -197,7 +201,7 @@ pub struct AnnotationDto {
     pub quad_points: Vec<QuadDto>,
     /// Ink.
     pub strokes: Vec<Vec<PointDto>>,
-    /// Underline / StrikeOut / Ink / FreeText.
+    /// Underline / StrikeOut / Ink / FreeText / Square / Circle / Line.
     pub border_width: f32,
     /// FreeText.
     pub text: Option<String>,
@@ -208,6 +212,16 @@ pub struct AnnotationDto {
     pub icon: Option<String>,
     /// PDF subtype name when `subtype` is `Unsupported`.
     pub unsupported_subtype: Option<String>,
+    /// Square / Circle / Line fill color.
+    pub interior_color: Option<ColorDto>,
+    /// Line endpoints, in drawing order.
+    pub line_start: Option<PointDto>,
+    pub line_end: Option<PointDto>,
+    /// PDF line ending names, e.g. "OpenArrow". Omitted entries default to "None".
+    pub line_start_ending: Option<String>,
+    pub line_end_ending: Option<String>,
+    /// Built-in StampPreset label, e.g. "確認済".
+    pub stamp_preset: Option<String>,
 }
 
 impl AnnotationDto {
@@ -230,6 +244,12 @@ impl AnnotationDto {
             border_color: None,
             icon: None,
             unsupported_subtype: None,
+            interior_color: None,
+            line_start: None,
+            line_end: None,
+            line_start_ending: None,
+            line_end_ending: None,
+            stamp_preset: None,
         }
     }
 }
@@ -357,8 +377,46 @@ impl From<Annotation> for AnnotationDto {
                 icon: Some(icon.as_pdf_name().to_owned()),
                 ..Self::base(&value, AnnotationSubtype::Text)
             },
-            other => Self {
-                unsupported_subtype: Some(other.subtype_name().to_owned()),
+            AnnotationKind::Square {
+                border_width,
+                interior_color,
+            }
+            | AnnotationKind::Circle {
+                border_width,
+                interior_color,
+            } => Self {
+                border_width: *border_width,
+                interior_color: interior_color.map(ColorDto::from),
+                ..Self::base(
+                    &value,
+                    if matches!(&value.kind, AnnotationKind::Square { .. }) {
+                        AnnotationSubtype::Square
+                    } else {
+                        AnnotationSubtype::Circle
+                    },
+                )
+            },
+            AnnotationKind::Line {
+                start,
+                end,
+                line_endings,
+                border_width,
+                interior_color,
+            } => Self {
+                border_width: *border_width,
+                interior_color: interior_color.map(ColorDto::from),
+                line_start: Some((*start).into()),
+                line_end: Some((*end).into()),
+                line_start_ending: Some(line_endings.0.as_pdf_name().to_owned()),
+                line_end_ending: Some(line_endings.1.as_pdf_name().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Line)
+            },
+            AnnotationKind::Stamp { preset } => Self {
+                stamp_preset: Some(preset.label().to_owned()),
+                ..Self::base(&value, AnnotationSubtype::Stamp)
+            },
+            AnnotationKind::Unsupported { subtype } => Self {
+                unsupported_subtype: Some(subtype.clone()),
                 ..Self::base(&value, AnnotationSubtype::Unsupported)
             },
         }
@@ -403,6 +461,44 @@ impl TryFrom<AnnotationDto> for Annotation {
             AnnotationSubtype::Text => AnnotationKind::Text {
                 icon: TextIcon::from_pdf_name(value.icon.as_deref().unwrap_or("Note")),
                 open: false,
+            },
+            AnnotationSubtype::Square => AnnotationKind::Square {
+                border_width: value.border_width,
+                interior_color: value.interior_color.map(RgbColor::from),
+            },
+            AnnotationSubtype::Circle => AnnotationKind::Circle {
+                border_width: value.border_width,
+                interior_color: value.interior_color.map(RgbColor::from),
+            },
+            AnnotationSubtype::Line => AnnotationKind::Line {
+                start: value
+                    .line_start
+                    .ok_or_else(|| {
+                        AnnotationError::InvalidGeometry("Line requires a start point".to_owned())
+                    })?
+                    .into(),
+                end: value
+                    .line_end
+                    .ok_or_else(|| {
+                        AnnotationError::InvalidGeometry("Line requires an end point".to_owned())
+                    })?
+                    .into(),
+                line_endings: (
+                    LineEnding::from_pdf_name(value.line_start_ending.as_deref().unwrap_or("None")),
+                    LineEnding::from_pdf_name(value.line_end_ending.as_deref().unwrap_or("None")),
+                ),
+                border_width: value.border_width,
+                interior_color: value.interior_color.map(RgbColor::from),
+            },
+            AnnotationSubtype::Stamp => AnnotationKind::Stamp {
+                preset: StampPreset::ALL
+                    .into_iter()
+                    .find(|preset| Some(preset.label()) == value.stamp_preset.as_deref())
+                    .ok_or_else(|| {
+                        AnnotationError::InvalidProperty(
+                            "Stamp requires a built-in preset label".to_owned(),
+                        )
+                    })?,
             },
             AnnotationSubtype::Unsupported => {
                 return Err(AnnotationError::UnsupportedKind(
@@ -453,7 +549,7 @@ fn annotation_error(error: AnnotationError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::{Document, Object, Stream, dictionary};
+    use lopdf::{dictionary, Document, Object, Stream};
     use tempfile::tempdir;
 
     fn create_one_page_pdf(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -511,6 +607,50 @@ mod tests {
                 },
             })
         }
+    }
+
+    #[test]
+    fn shapes_and_stamps_roundtrip_through_dto() -> Result<(), AnnotationError> {
+        let cases = [
+            (
+                AnnotationSubtype::Square,
+                AnnotationKind::Square {
+                    border_width: 2.0,
+                    interior_color: Some(RgbColor::GREEN),
+                },
+            ),
+            (
+                AnnotationSubtype::Circle,
+                AnnotationKind::Circle {
+                    border_width: 3.0,
+                    interior_color: None,
+                },
+            ),
+            (
+                AnnotationSubtype::Line,
+                AnnotationKind::Line {
+                    start: Point::new(80.0, 710.0),
+                    end: Point::new(20.0, 700.0),
+                    line_endings: (LineEnding::OpenArrow, LineEnding::ClosedArrow),
+                    border_width: 4.0,
+                    interior_color: Some(RgbColor::BLUE),
+                },
+            ),
+        ]
+        .into_iter()
+        .chain(
+            StampPreset::ALL
+                .into_iter()
+                .map(|preset| (AnnotationSubtype::Stamp, AnnotationKind::Stamp { preset })),
+        );
+        for (subtype, kind) in cases {
+            let mut annotation = Annotation::try_from(sample_highlight("sample".to_owned(), None))?;
+            annotation.kind = kind;
+            let dto = AnnotationDto::from(annotation.clone());
+            assert_eq!(dto.subtype, subtype);
+            assert_eq!(Annotation::try_from(dto)?, annotation);
+        }
+        Ok(())
     }
 
     #[test]
