@@ -19,6 +19,7 @@ Future<bool> confirmPageAction(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(message),
+        scrollable: true,
         content: detail == null ? null : Text(detail),
         actions: [
           TextButton(
@@ -40,6 +41,7 @@ Future<String?> askPdfName(BuildContext context, String suggested) async {
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('ファイル名'),
+      scrollable: true,
       content: TextFormField(
         initialValue: suggested,
         autofocus: true,

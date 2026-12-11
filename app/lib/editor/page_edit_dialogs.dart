@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'page_history.dart';
@@ -229,8 +231,10 @@ Future<CropChoice?> askPageCrop(
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
         title: const Text('トリミング'),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        scrollable: true,
         content: SizedBox(
-          width: 460,
+          width: math.min(460.0, MediaQuery.sizeOf(context).width - 80),
           height: MediaQuery.sizeOf(context).height * 0.48,
           child: Center(
             child: AspectRatio(
@@ -422,12 +426,16 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButtonFormField<String>(
+              isExpanded: true,
               key: const ValueKey('page-number-format'),
               initialValue: format,
               decoration: const InputDecoration(labelText: '書式'),
               items: [
                 for (final entry in _pageNumberFormats.entries)
-                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  ),
               ],
               onChanged: (value) {
                 setState(() {
@@ -437,12 +445,16 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
               },
             ),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               key: const ValueKey('page-number-position'),
               initialValue: position,
               decoration: const InputDecoration(labelText: '位置'),
               items: [
                 for (final entry in _pageNumberPositions.entries)
-                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  ),
               ],
               onChanged: (value) {
                 setState(() {
@@ -613,6 +625,7 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
               onChanged: (value) => fontSizeText = value,
             ),
             DropdownButtonFormField<_WatermarkColor>(
+              isExpanded: true,
               key: const ValueKey('watermark-color'),
               initialValue: color,
               decoration: const InputDecoration(labelText: '色'),
@@ -647,12 +660,16 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
               onChanged: (value) => angleText = value,
             ),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               key: const ValueKey('watermark-position'),
               initialValue: position,
               decoration: const InputDecoration(labelText: '配置'),
               items: [
                 for (final entry in _watermarkPositions.entries)
-                  DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  ),
               ],
               onChanged: (value) {
                 setState(() {
