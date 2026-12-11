@@ -5,6 +5,7 @@ import 'settings_store.dart';
 
 const homeItemLabels = {
   HomeItemType.openFiles: 'PDFを開く',
+  HomeItemType.folders: 'ライブラリ',
   HomeItemType.recentFiles: '最近のファイル',
   HomeItemType.favorites: 'お気に入り',
   HomeItemType.historyTimeline: '履歴のタイムライン',

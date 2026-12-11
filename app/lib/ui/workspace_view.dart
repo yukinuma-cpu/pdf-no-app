@@ -13,6 +13,7 @@ import '../editor/page_edit_flow.dart';
 import '../editor/pdf_processing_dialogs.dart';
 import '../editor/pdf_processing_flow.dart';
 import '../forms/form_flow.dart';
+import '../home/reader_toolbar_layout.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
@@ -102,7 +103,25 @@ class _WorkspacePageState extends State<WorkspacePage> {
   bool _returningHome = false;
   bool _fullScreen = false;
   bool _fileAction = false;
+  final _toolbarLayout = ValueNotifier(ReaderToolbarLayout.defaults);
+  bool _toolbarLayoutChanged = false;
   Future<void> _systemUiChange = Future.value();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadToolbarLayout());
+  }
+
+  Future<void> _loadToolbarLayout() async {
+    try {
+      final layout = await widget.documents.services.settings
+          .loadReaderToolbarLayout();
+      if (mounted && !_toolbarLayoutChanged) _toolbarLayout.value = layout;
+    } catch (error) {
+      debugPrint('reader toolbar settings: $error');
+    }
+  }
 
   void _toggleFullScreen() {
     FocusScope.of(context).unfocus();
@@ -132,6 +151,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   @override
   void dispose() {
+    _toolbarLayout.dispose();
     if (_fullScreen) _setSystemUi(false);
     if (widget.passwords == null) {
       for (final password in _passwords.values) {
@@ -530,44 +550,65 @@ class _WorkspacePageState extends State<WorkspacePage> {
                   ValueListenableBuilder<DisplaySettings>(
                     key: ValueKey(focused.id),
                     valueListenable: widget.display,
-                    builder: (_, display, _) => ReaderToolbar(
-                      reader: reader,
-                      onAnnotations: () => _annotate(focused, reader.page - 1),
-                      onForms: () => _fillForms(focused, reader.page - 1),
-                      pageLayout: display.pageLayout,
-                      onPageLayoutChanged: _setPageLayout,
-                      bindingDirection:
-                          _bindings[focused.documentKey]?.direction ??
-                          display.bindingDirection,
-                      onBindingDirectionChanged: (direction) =>
-                          _saveDocumentBinding(focused.documentKey, direction),
-                      bookmarks: (
-                        repository: widget.documents.services.bookmarks,
-                        docKey: focused.documentKey,
-                      ),
-                      printDocument: reader.isProtected
-                          ? PrintDocumentSource(
-                              name: widget.documents.title(focused.documentKey),
-                              loadBytes: () async =>
-                                  throw const PdfPrintException(
-                                    PdfPrintFailureReason.passwordProtected,
+                    builder: (_, display, _) =>
+                        ValueListenableBuilder<ReaderToolbarLayout>(
+                          valueListenable: _toolbarLayout,
+                          builder: (_, toolbarLayout, _) => ReaderToolbar(
+                            reader: reader,
+                            toolbarLayout: toolbarLayout,
+                            settings: widget.documents.services.settings,
+                            onToolbarLayoutChanged: (layout) {
+                              _toolbarLayoutChanged = true;
+                              _toolbarLayout.value = layout;
+                            },
+                            onOrganize: () => _organize(focused),
+                            onAnnotations: () =>
+                                _annotate(focused, reader.page - 1),
+                            onForms: () => _fillForms(focused, reader.page - 1),
+                            pageLayout: display.pageLayout,
+                            onPageLayoutChanged: _setPageLayout,
+                            bindingDirection:
+                                _bindings[focused.documentKey]?.direction ??
+                                display.bindingDirection,
+                            onBindingDirectionChanged: (direction) =>
+                                _saveDocumentBinding(
+                                  focused.documentKey,
+                                  direction,
+                                ),
+                            bookmarks: (
+                              repository: widget.documents.services.bookmarks,
+                              docKey: focused.documentKey,
+                            ),
+                            printDocument: reader.isProtected
+                                ? PrintDocumentSource(
+                                    name: widget.documents.title(
+                                      focused.documentKey,
+                                    ),
+                                    loadBytes: () async =>
+                                        throw const PdfPrintException(
+                                          PdfPrintFailureReason
+                                              .passwordProtected,
+                                        ),
+                                  )
+                                : PrintDocumentSource.fromFileAccess(
+                                    fileAccess:
+                                        widget.documents.services.fileAccess,
+                                    documentKey: focused.documentKey,
+                                    name: widget.documents.title(
+                                      focused.documentKey,
+                                    ),
                                   ),
-                            )
-                          : PrintDocumentSource.fromFileAccess(
+                            shareDocument: ShareDocumentSource.fromFileAccess(
                               fileAccess: widget.documents.services.fileAccess,
                               documentKey: focused.documentKey,
                               name: widget.documents.title(focused.documentKey),
+                              isPasswordProtected: reader.isProtected,
                             ),
-                      shareDocument: ShareDocumentSource.fromFileAccess(
-                        fileAccess: widget.documents.services.fileAccess,
-                        documentKey: focused.documentKey,
-                        name: widget.documents.title(focused.documentKey),
-                        isPasswordProtected: reader.isProtected,
-                      ),
-                      shareService: PdfShareService(
-                        sharer: widget.documents.services.pdfSharer,
-                      ),
-                    ),
+                            shareService: PdfShareService(
+                              sharer: widget.documents.services.pdfSharer,
+                            ),
+                          ),
+                        ),
                   ),
                 Expanded(
                   child: LayoutBuilder(

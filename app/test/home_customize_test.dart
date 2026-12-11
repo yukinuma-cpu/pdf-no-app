@@ -22,21 +22,36 @@ void main() {
     expect(find.byKey(const ValueKey('drag-recentFiles')), findsOneWidget);
     tester
         .widget<ReorderableListView>(find.byType(ReorderableListView))
-        .onReorderItem!(1, 0);
+        .onReorderItem!(2, 0);
     await tester.pumpAndSettle();
     expect((await settings.loadHomeLayout()).items, [
       HomeItemType.recentFiles,
       HomeItemType.openFiles,
+      HomeItemType.folders,
     ]);
 
     await tester.tap(find.byTooltip('最近のファイルを削除'));
     await tester.pumpAndSettle();
-    expect((await settings.loadHomeLayout()).items, [HomeItemType.openFiles]);
+    expect((await settings.loadHomeLayout()).items, [
+      HomeItemType.openFiles,
+      HomeItemType.folders,
+    ]);
     expect(find.byTooltip('PDFを開くを削除'), findsNothing);
 
     await tester.tap(find.text('最近のファイル'));
     await tester.pumpAndSettle();
     expect((await settings.loadHomeLayout()).items, HomeLayout.defaults.items);
+
+    await tester.tap(find.byTooltip('ライブラリを削除'));
+    await tester.pumpAndSettle();
+    expect(
+      (await settings.loadHomeLayout()).items,
+      isNot(contains(HomeItemType.folders)),
+    );
+    await tester.ensureVisible(find.text('ライブラリ'));
+    await tester.tap(find.text('ライブラリ'));
+    await tester.pumpAndSettle();
+    expect((await settings.loadHomeLayout()).items.last, HomeItemType.folders);
 
     expect(await settings.loadAutoRestoreWorkspace(), isFalse);
     await tester.tap(find.text('起動時に前回のワークスペースを開く'));
