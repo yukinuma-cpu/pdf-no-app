@@ -7,6 +7,7 @@ confidence-threshold = 0.9
 unused-allowed-license = "allow"
 # lopdf 0.48.0 (MIT, default features disabled) uses the existing allowlist.
 # skrifa 0.42.1 (MIT OR Apache-2.0), shared with subsetter, uses the existing allowlist.
+# png, flate2 and zune-jpeg use the existing MIT / Apache-2.0 / Zlib allowlist.
 allow = [
   "MIT", "MIT-0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "BSL-1.0",

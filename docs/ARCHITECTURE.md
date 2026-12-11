@@ -78,6 +78,12 @@
 - 複数ページ集約（N アップ）・中綴じ冊子・余白調整は `page_imposition` crate に配置する。N アップと冊子は元ページを Form XObject（`/BBox` に表示上の `CropBox`、`/Matrix` に `/Rotate` と `/UserUnit`、継承解決済み `/Resources`）として新規文書へ配置し、リンク・ウィジェット・しおり・名前付き宛先は持ち込まず、その他の可視注釈は `/AP /N` 外観を平坦化する（外観のない注釈は除外）。
 - 余白調整は `LopdfEditor::try_update_document` で原子的に `MediaBox`/`CropBox` を更新し（正値で拡張、負値で `CropBox` を縮小）、ページ内容は移動しない。
 
+### M4 画像変換
+
+- 画像入力は Android SAF / iOS UIDocumentPicker の複数選択を使う。ネイティブ側で JPEG/PNG を保持し、OS が対応するその他の画像形式を JPEG に変換する。
+- `image_pdf` は lopdf で PDF を組み立て、既存の厳密な再読込検証を行う。作成画面は pdfrx でもページ数を確認してからライブラリに保存する。
+- PDF の画像書き出しは pdfrx の描画から PNG を生成する。選択ページを DPI とピクセル上限で検査し、ライブラリ内にまとめて保存する。
+
 ## 6. 悪意のあるPDFへの対策
 - パース・描画はタイムアウト付きワーカーで実行。メモリ上限超過時はジョブを中止。
 - JavaScript は実行しない。外部リンクは確認ダイアログ。埋め込みファイルは自動で開かない。

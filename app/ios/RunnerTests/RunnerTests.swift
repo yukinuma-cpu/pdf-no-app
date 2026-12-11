@@ -22,6 +22,19 @@ final class RunnerTests: XCTestCase {
 }
 
 #if DEBUG
+final class ImageConversionTests: XCTestCase {
+  func testGifConvertsToJpegAndJpegBytesArePreserved() throws {
+    let gif = try XCTUnwrap(Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs="))
+    let jpeg = try FileAccessChannel.normalizeImage(gif)
+    XCTAssertTrue(jpeg.starts(with: [0xff, 0xd8]))
+    XCTAssertEqual(try FileAccessChannel.normalizeImage(jpeg), jpeg)
+  }
+
+  func testInvalidImageIsRejected() {
+    XCTAssertThrowsError(try FileAccessChannel.normalizeImage(Data([0, 1, 2])))
+  }
+}
+
 final class LocalFileAccessTests: XCTestCase {
   func testDeletedContainerFileReportsNotFound() throws {
     let files = FileManager.default
