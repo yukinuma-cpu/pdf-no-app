@@ -363,6 +363,45 @@ impl LineEnding {
     }
 }
 
+/// Built-in Japanese stamp labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StampPreset {
+    Confirmed,
+    Approved,
+    Done,
+    Important,
+    Draft,
+}
+
+impl StampPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Confirmed,
+        Self::Approved,
+        Self::Done,
+        Self::Important,
+        Self::Draft,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Confirmed => "確認済",
+            Self::Approved => "承認",
+            Self::Done => "済",
+            Self::Important => "重要",
+            Self::Draft => "下書き",
+        }
+    }
+
+    /// Only presets with a matching standard PDF stamp name emit /Name.
+    pub const fn pdf_name(self) -> Option<&'static str> {
+        match self {
+            Self::Approved => Some("Approved"),
+            Self::Draft => Some("Draft"),
+            _ => None,
+        }
+    }
+}
+
 /// Subtype-specific annotation properties.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnnotationKind {
@@ -407,6 +446,10 @@ pub enum AnnotationKind {
         border_width: f32,
         interior_color: Option<RgbColor>,
     },
+    /// Built-in stamp drawn as framed text in its appearance stream.
+    Stamp {
+        preset: StampPreset,
+    },
     /// Existing annotation with an unsupported `/Subtype` (preserved on read).
     Unsupported {
         subtype: String,
@@ -425,6 +468,7 @@ impl AnnotationKind {
             Self::Square { .. } => "Square",
             Self::Circle { .. } => "Circle",
             Self::Line { .. } => "Line",
+            Self::Stamp { .. } => "Stamp",
             Self::Unsupported { subtype } => subtype.as_str(),
         }
     }
@@ -501,7 +545,7 @@ impl Annotation {
                 }
                 validate_border_width(*border_width)?;
             }
-            AnnotationKind::Text { .. } => {}
+            AnnotationKind::Text { .. } | AnnotationKind::Stamp { .. } => {}
             AnnotationKind::FreeText {
                 font_size,
                 text_color,

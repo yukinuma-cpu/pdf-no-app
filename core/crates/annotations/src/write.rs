@@ -11,7 +11,7 @@ use crate::encoding::{
 };
 use crate::history::Edit;
 use crate::model::{Annotation, AnnotationError, AnnotationKind, RgbColor};
-use crate::read::{collect_pages, dict_get_deref, read_text_string, safe_deref};
+use crate::read::{collect_pages, dict_get_deref, read_stamp_preset, read_text_string, safe_deref};
 
 /// PDF annotation flag bit 3 (`Print`): display and print the annotation across viewers.
 const ANNOT_FLAG_PRINT: i64 = 4;
@@ -71,7 +71,12 @@ fn ensure_editable_existing_dict(
     let Ok(subtype) = subtype_obj.as_name() else {
         return Err(AnnotationError::UnsupportedKind("<invalid>".to_owned()));
     };
-    if !is_supported_subtype(subtype) {
+    let supported = if subtype == b"Stamp" {
+        read_stamp_preset(document, dict).is_some()
+    } else {
+        is_supported_subtype(subtype)
+    };
+    if !supported {
         return Err(AnnotationError::UnsupportedKind(
             String::from_utf8_lossy(subtype).into_owned(),
         ));
@@ -234,10 +239,19 @@ pub(crate) fn update_annotation_impl(
             .cloned(),
         None => get_inline_annot_dict(document, located.page_id, located.slot_index),
     };
-    let Some(existing_dict) = existing_dict else {
+    let Some(mut existing_dict) = existing_dict else {
         return Err(AnnotationError::NotFound(annotation.id.clone()));
     };
     ensure_editable_existing_dict(document, &existing_dict)?;
+    if dict_get_deref(document, &existing_dict, b"Subtype")
+        .and_then(|(_, value)| value.as_name().ok())
+        == Some(b"Stamp".as_slice())
+    {
+        // The preset is stored in either /Name or /Subj; drop both so the new
+        // preset's key is the only one left (otherwise /Name would win on read).
+        existing_dict.remove(b"Name");
+        existing_dict.remove(b"Subj");
+    }
 
     // Validate destination (and source) /Annots arrays before mutating objects.
     let _ = validate_page_annots_for_write(document, located.page_id)?;
@@ -805,6 +819,13 @@ fn build_annotation_dict(
             dict.set("BS", border_style_dict(*border_width));
             if let Some(ic) = interior_color {
                 dict.set("IC", rgb_object(*ic));
+            }
+        }
+        AnnotationKind::Stamp { preset } => {
+            if let Some(name) = preset.pdf_name() {
+                dict.set("Name", name);
+            } else {
+                dict.set("Subj", encode_pdf_text_string(preset.label()));
             }
         }
         AnnotationKind::Unsupported { .. } => {}

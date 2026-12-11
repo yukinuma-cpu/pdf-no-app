@@ -97,7 +97,7 @@ async function checkAnnotation(directory, sample) {
                 inAppearance = argsArray[index][0] === annotation?.id;
             } else if (op === OPS.endAnnotation) {
                 inAppearance = false;
-            } else if (inAppearance && (sample.freetext ? op === OPS.showText : paintOps.has(op))) {
+            } else if (inAppearance && (sample.appearance_text ? op === OPS.showText : paintOps.has(op))) {
                 result.draw = true;
             }
         }
