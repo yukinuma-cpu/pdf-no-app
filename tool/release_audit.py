@@ -157,7 +157,11 @@ def audit_manifest(path, report):
     if debuggable:
         report.errors.append(f"{path.name}: android:debuggable is true")
     for permission in permissions:
-        if permission != "android.permission.INTERNET":
+        # AndroidX core declares <applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+        # (signature-level, app-internal) for non-exported dynamic receivers.
+        if permission != "android.permission.INTERNET" and not permission.endswith(
+            ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        ):
             report.warnings.append(f"{path.name}: unexpected permission {permission}")
 
 
