@@ -1,0 +1,73 @@
+# Issue の「状態」ラベルを PR の動きに合わせて付け替える（ADR-0012、#143）。
+# - Issue が作られたら、状態ラベルが無ければ「状態: 未着手」を付ける。
+# - PR が開いたら、本文で Closes/Fixes/Resolves/Refs #番号 と書かれた Issue を「状態: レビュー中」にする。
+# - PR がマージされたら、Closes/Fixes/Resolves の Issue を「状態: 確認待ち」にしてコメントする。
+#   develop へのマージでは GitHub が Issue を自動で閉じない。受入条件を確認した担当が閉じる（自動では閉じない）。
+# 「状態: ブロック中」「状態: 確認待ち」の Issue は PR が開いても上書きしない。
+# PR のコードはチェックアウトせず、イベントの本文だけを読む（pull_request_target でも安全）。
+name: issue-sync
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, closed]
+permissions:
+  issues: write
+  pull-requests: read
+concurrency:
+  group: issue-sync-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const STATE = '状態: ';
+            const { owner, repo } = context.repo;
+
+            async function setState(number, next, { keep = [] } = {}) {
+              const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number });
+              if (issue.pull_request || issue.state !== 'open') return false;
+              const states = issue.labels.map(l => l.name).filter(n => n.startsWith(STATE));
+              if (states.some(n => keep.includes(n)) || (states.length === 1 && states[0] === next)) return false;
+              for (const name of states) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name });
+              }
+              await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [next] });
+              return true;
+            }
+
+            function linked(body, keywords) {
+              const re = new RegExp(`\\b(?:${keywords})\\s*:?\\s+#(\\d+)`, 'gi');
+              return [...new Set([...(body || '').matchAll(re)].map(m => Number(m[1])))];
+            }
+
+            if (context.eventName === 'issues') {
+              const issue = context.payload.issue;
+              if (!issue.labels.some(l => l.name.startsWith(STATE))) {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [STATE + '未着手'] });
+              }
+              return;
+            }
+
+            const pr = context.payload.pull_request;
+            const closing = 'close[sd]?|fix(?:e[sd])?|resolve[sd]?';
+            if (context.payload.action === 'closed') {
+              if (!pr.merged) return;
+              for (const number of linked(pr.body, closing)) {
+                if (await setState(number, STATE + '確認待ち')) {
+                  await github.rest.issues.createComment({
+                    owner, repo, issue_number: number,
+                    body: `PR #${pr.number} が \`${pr.base.ref}\` にマージされた（自動記録）。受入条件を確認してから閉じる（ADR-0012）。`,
+                  });
+                }
+              }
+              return;
+            }
+            if (pr.draft) return;
+            for (const number of linked(pr.body, `${closing}|refs?`)) {
+              await setState(number, STATE + 'レビュー中', { keep: [STATE + 'ブロック中', STATE + '確認待ち'] });
+            }
