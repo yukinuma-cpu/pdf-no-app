@@ -78,6 +78,7 @@
 - 既存コンテンツストリームは書き換えず前後に `q`/`Q` の独立ストリームを追加し、`/Resources` は継承・共有辞書をページ専用に複製した上で名前衝突を避けて共有フォントと `ExtGState` を登録する。`/Rotate` と `CropBox` を表示座標へ変換して正立配置する。
 - 複数ページ集約（N アップ）・中綴じ冊子・余白調整は `page_imposition` crate に配置する。N アップと冊子は元ページを Form XObject（`/BBox` に表示上の `CropBox`、`/Matrix` に `/Rotate` と `/UserUnit`、継承解決済み `/Resources`）として新規文書へ配置し、リンク・ウィジェット・しおり・名前付き宛先は持ち込まず、その他の可視注釈は `/AP /N` 外観を平坦化する（外観のない注釈は除外）。
 - 余白調整は `LopdfEditor::try_update_document` で原子的に `MediaBox`/`CropBox` を更新し（正値で拡張、負値で `CropBox` を縮小）、ページ内容は移動しない。
+- 手書き署名は端末のアプリ専用領域に正規化ストロークのバージョン付き JSON として保存する。配置時はページ座標に変換し、書き込み前に 0.25 pt の許容誤差で点列を間引いて、外観付き Ink 注釈として既存の履歴に追加する。
 - 可逆 PDF 圧縮は `pdf_optimize` crate が担い、到達不能オブジェクト削除・Flate 最高圧縮への再圧縮（JPEG/JPX/JBIG2/CCITTFax・`/DecodeParms` 付き・未対応フィルタは不変）・ストリーム/画像/フォントの重複排除・PDF 1.5 オブジェクトストリーム／クロスリファレンスストリーム保存を行う。
 - `pdf_optimize` は暗号化 PDF と `/ByteRange` を持つ署名付き PDF を拒否し、展開サイズ上限で展開爆弾を防御した上で、`engine_lopdf::validate_bytes` とページ数・各ページ `/Contents` デコード結果のバイト一致を検証し、出力が入力より大きい場合は入力をそのまま返す。
 
