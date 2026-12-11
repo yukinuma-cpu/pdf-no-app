@@ -1,0 +1,94 @@
+name: PaddleOCR evaluation
+
+on:
+  push:
+    branches: [lab/ocr-paddle]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ocr-paddle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [mobile, server]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      RTEN_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build isolated CLI
+        working-directory: lab/p08-paddle
+        run: |
+          rustup component add rustfmt clippy
+          rustc --version
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo build --locked --release
+      - name: Prepare the shared dataset and verify model downloads
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ocr-env"
+          source "$RUNNER_TEMP/ocr-env/bin/activate"
+          python -m pip install Pillow==12.0.0 PyYAML==6.0.3
+          bash lab/p08-paddle/fetch-models.sh "$VARIANT" "$RUNNER_TEMP/models"
+          python lab/p08-ocr/dataset/fetch_real_scans.py
+          python lab/p08-ocr/dataset/generate.py
+      - name: Evaluate with no network interfaces available
+        run: |
+          out="$RUNNER_TEMP/report"
+          mkdir -p "$out"
+          binary="$PWD/lab/p08-paddle/target/release/p08-paddle"
+          models="$RUNNER_TEMP/models"
+          manifest="$PWD/lab/p08-ocr/dataset/out/manifest.json"
+          {
+            echo "## PP-OCRv5 $VARIANT / RTen"
+            echo
+            echo '| File | Bytes |'
+            echo '| --- | ---: |'
+            for file in "$binary" "$models/"*; do
+              printf '| %s | %s |\n' "$(basename "$file")" "$(stat -c %s "$file")"
+            done
+            installed=$(stat -c %s "$models/"*.onnx "$models/dictionary.json" | awk '{sum += $1} END {printf "%.0f", sum}')
+            printf '| ONNX weights and runtime dictionary total | %s |\n' "$installed"
+          } | tee "$out/sizes.md" >> "$GITHUB_STEP_SUMMARY"
+
+          host_net=$(readlink /proc/self/ns/net)
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" \
+            env LC_ALL=C RTEN_NUM_THREADS="$RTEN_NUM_THREADS" bash -euc '
+              test "$(readlink /proc/self/ns/net)" != "$1"
+              test "$(ip -o link show | cut -d: -f2)" = " lo"
+              test -z "$(ip -o link show up)"
+              echo "Inference network namespace: only loopback, interface down"
+              exec /usr/bin/time -v -o "$2" "$3" "$4" --manifest "$5" "$6"
+            ' bash "$host_net" "$out/time.txt" "$binary" "$models" "$manifest" \
+              "$RUNNER_TEMP/recognized.json" | tee "$out/offline.txt"
+
+          {
+            echo
+            cat "$out/offline.txt"
+            echo
+            grep 'Maximum resident set size' "$out/time.txt"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 lab/p08-paddle/report.py "$manifest" "$RUNNER_TEMP/recognized.json" "$out" \
+            | tee "$out/scores.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paddle-ocr-${{ matrix.variant }}
+          path: ${{ runner.temp }}/report
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,65 @@
+# P08 追加 OCR モデル検証 — PaddleOCR PP-OCRv5
+
+## 候補モデル
+
+PaddleOCR の公式評価では、mobile/server の両方に日本語の検出・認識と縦書き認識の評価項目がある。縦書き欄のスコアは日本語の縦書きに限定された値ではないため、本検証では現代と歴史資料の縦書きをそれぞれ測る。[PP-OCRv5 公式評価](https://www.paddleocr.ai/v3.3.0/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5.html)
+
+| 構成 | モデル | 公式 ONNX ファイル（bytes） |
+| --- | --- | ---: |
+| mobile | [PP-OCRv5_mobile_det](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/blob/main/inference.onnx) | 4,826,518 |
+| mobile | [PP-OCRv5_mobile_rec](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/blob/main/inference.onnx) | 16,534,782 |
+| server | [PP-OCRv5_server_det](https://huggingface.co/PaddlePaddle/PP-OCRv5_server_det_onnx/blob/main/inference.onnx) | 88,116,791 |
+| server | [PP-OCRv5_server_rec](https://huggingface.co/PaddlePaddle/PP-OCRv5_server_rec_onnx/blob/main/inference.onnx) | 84,503,027 |
+| 共通 | [PP-LCNet_x1_0_textline_ori](https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_textline_ori_onnx/blob/main/inference.onnx) | 6,777,816 |
+
+重みは PaddlePaddle 公式配布の ONNX 版で、各モデルカードのライセンスは Apache-2.0。認識辞書は対応する配布の YAML に含まれる。重みだけの合計は向き分類ありで mobile 28,139,116 bytes、server 179,397,634 bytes。向き分類を省く場合は 21,361,300 / 172,619,818 bytes。より小さい PP-LCNet_x0_25_textline_ori は公式の Paddle 形式で 0.96 MB と案内されている。行向き分類はいずれも 0° / 180° の二値。縦組みの判定には行画像の形状を使う。[向き分類の公式資料](https://www.paddleocr.ai/v3.1.0/en/version3.x/module_usage/textline_orientation_classification.html)
+
+## 推論ランタイムと容量
+
+| 候補 | ライセンスと配布 | Android / iOS の追加容量 |
+| --- | --- | --- |
+| RTen 0.28 | 純 Rust、MIT OR Apache-2.0。公式 ONNX を直接ロードできる。変換が必要な構成では rten-convert で .rten 化できる。[RTen](https://github.com/robertknight/rten) | Android の対象 ABI ごとのネイティブライブラリ増分、iOS arm64 のリンク後増分を測定し、上記モデルと辞書の容量を加算する。Linux CLI バイナリは参考値。 |
+| ort + ONNX Runtime | Rust バインディングは MIT OR Apache-2.0、Microsoft のネイティブランタイムは MIT。Android は AAR の該当 ABI、iOS は対象アーキテクチャのライブラリを使用する。必要演算子に絞ったビルドも可能。[ort](https://github.com/pykeio/ort) / [ONNX Runtime LICENSE](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) / [公式モバイル配布手順](https://onnxruntime.ai/docs/tutorials/mobile/) | 対象 ABI の ORT ライブラリと Rust ラッパーの増分に、同じモデルと辞書の容量を加算する。標準バイナリと必要演算子限定ビルドでは増分が異なる。 |
+
+Android/iOS のアプリ増分は未計測。採用前に同じリリース設定でランタイムあり・なしをビルドし、Android は配布 APK（arm64-v8a）、iOS は arm64 のアプリ本体で差分を測る。配布時の圧縮後サイズと端末上の展開後サイズを記録し、追加モデルのダウンロード量・保存量も表示する。RTen で公式グラフの読み込みや実行に失敗した場合は、まず未対応演算子を記録し、同じ ONNX で ort を比較する。
+
+Android の参考値として、公式 ONNX Runtime 1.23.2 AAR の arm64-v8a 用 `libonnxruntime.so` は 19,347,616 bytes（AAR 内では 6,974,611 bytes）。向き分類を含む重みとの合計は展開後で mobile 約 47.5 MB / server 約 198.7 MB。辞書と OCR アダプターの容量は別途加算する。[公式 AAR の配布ディレクトリ](https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/)
+
+iOS の参考値として、Microsoft の ONNX Runtime 1.23.2 NuGet に含まれる XCFramework の実機 arm64 バイナリは 38,589,256 bytes（アーカイブ内では 9,254,002 bytes）。向き分類を含む重みとの単純合計は mobile 約 66.7 MB / server 約 218.0 MB。リリースアプリへのリンク後容量は別に計測する。[Microsoft.ML.OnnxRuntime 1.23.2](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.23.2)
+
+## 方法
+
+- [既存セット](../../lab/p08-ocr/dataset/README.md)の固定 seed 合成画像と、台帳・正解がそろった歴史資料を取得・生成する。標準 OCR と比較する際は同じ manifest、画像、正解、除外行、採点スクリプトを使用し、エンジンごとに ID の一致と欠損を確認する。既存の標準 OCR ワークフローのログには別のサンプルもある。共通セット全件の標準 OCR 出力は別途取得する。歴史資料の draft-ai 正解は人手確認まで暫定。
+- 検出は長辺 960・32 の倍数に丸め、DB 出力を閾値 0.3 で連結成分にする。成分平均 0.6、短辺 3 px を下限とし、矩形を面積・周長に応じて拡張する。軸平行の切り出しなので傾斜・台形補正を含む公式パイプラインとは精度条件が異なる。
+- 縦長の切り出しは高さ / 幅が 1.5 以上で反時計回りに 90° 回す。続いて共通モデルの 0° / 180° 分類を適用し、高さ 48 の行入力を公式辞書の CTC で復号する。縦書きページは右列から左列へ、列内は上から下へ並べる。横書きは上の行から下の行へ、行内は左から右へ並べる。[公式切り出し実装](https://github.com/PaddlePaddle/PaddleOCR/blob/bde8cad/tools/infer/utility.py#L608-L640) / [公式認識設定](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/blob/main/inference.yml)
+- バッチモードは manifest の書字方向とカテゴリをレイアウトのヒントに使う。横書き段組みは明瞭な段間がある場合に左段から右段へ、表と申込書は同じ行の矩形をタブで結合する。罫線や欠落セルの復元は対象外。単画像モードは検出矩形の縦横比の多数決で書字方向を推定する。標準 OCR との比較結果にはヒントの有無と改行・表の整形条件を併記する。
+- 画像ごとの ms はデコードからテキスト整列までで、モデルの初回ロードを含まない。CI では CPU 2 スレッド、画像を順番に処理し、モデルロードを含むプロセス全体のピーク RSS を GNU time の Maximum resident set size で記録する。Linux の時間・メモリは実機測定と分けて扱う。
+- CI は公式配布のリビジョンと SHA-256 を固定し、重みと認識設定を照合する。取得後はループバックも停止した別ネットワーク名前空間で全件を処理する。認識 JSON は作業ランナー内で採点し、artifact には本文や画像を含めず、集計・ID 別処理時間・容量・GNU time・オフライン実行記録を保存する。
+
+CI でビルドした CLI は、同じ取得手順で準備したモデルディレクトリを指定して使う。
+
+```bash
+p08-paddle MODEL_DIR --manifest lab/p08-ocr/dataset/out/manifest.json results.json
+p08-paddle MODEL_DIR --image sample.png results.json
+```
+
+`--no-orientation` を末尾に付けると 0° / 180° 分類を省略できる。
+
+## 評価項目と記入欄
+
+| 評価 | ML Kit 日本語 | Apple Vision | Paddle mobile | Paddle server |
+| --- | --- | --- | --- | --- |
+| modern / historical 別の CER と era × category 別の CER（横書き・縦書きを含む） | 未記入 | 未記入 | 未実行 | 未実行 |
+| 読み順の正規化編集距離・行単位 LCS（era 別、該当カテゴリ別） | 未記入 | 未記入 | 未実行 | 未実行 |
+| 表・申込書セル、領収書金額の完全一致率（era 別） | 未記入 | 未記入 | 未実行 | 未実行 |
+| 画像処理時間（ms）・ピーク RSS・測定環境 | 未記入 | 未記入 | 未実行 | 未実行 |
+| アプリ本体の容量差・追加モデルのダウンロード量と保存量 | 未記入 | 未記入 | 実機未計測 | 実機未計測 |
+| オフライン動作と通信観測 | 未記入 | 未記入 | 未実行 | 未実行 |
+
+CI 実行リンク、対象コミット、対象 ID 数・欠損、認識辞書を含む容量、比較時の制約、ライセンス表示確認、採用判断の記入欄は初回実行後に更新する。指標は era をまたいで合算しない。
+
+## 任意ダウンロードの構成案
+
+Android ML Kit 日本語と iOS Vision を既定とする。利用者が追加 OCR を選んだときに、配布元・モデル名と版・ダウンロード容量・保存容量・ライセンスを表示する。明示的に取得を選んだ場合だけ、アプリが許可した HTTPS 配布元からアプリ専用領域の一時ファイルに取得する。アプリが信頼する版と SHA-256 を照合してから確定し、中断・失敗時は再試行と削除を選べるようにする。
+
+追加 OCR の処理は端末内で完結させ、取得リクエストに PDF・ページ画像・認識テキストを含めない。設定でインストール済みの版と容量を表示し、利用者が削除した後は標準 OCR を選べるようにする。採用前には Apache-2.0 の表示・必要な通知を確認し、取得時・推論時の通信を Android/iOS 実機で観測する。
