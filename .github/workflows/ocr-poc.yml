@@ -49,7 +49,7 @@ jobs:
             --dart-define=OCR_BASELINE=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/baseline/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/baseline/app-debug-androidTest.apk"
-      - name: Build ML Kit enabled debug and androidTest APKs (short, long, install, eval)
+      - name: Build ML Kit enabled debug and androidTest APKs
         working-directory: app
         run: |
           set -euo pipefail
@@ -75,12 +75,26 @@ jobs:
             --dart-define=OCR_INSTALL_MODEL=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/install/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/install/app-debug-androidTest.apk"
+          mkdir -p "$RUNNER_TEMP/apks/availability-only" "$RUNNER_TEMP/apks/install-offline"
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_AVAILABILITY_ONLY=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/availability-only/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/availability-only/app-debug-androidTest.apk"
+          PDFNOAPP_OCR_POC=1 flutter build apk --debug \
+            --target integration_test/ocr_poc_test.dart \
+            --dart-define=OCR_POC=true \
+            --dart-define=OCR_INSTALL_MODEL=true \
+            --dart-define=OCR_ALLOW_DEFERRED_MODEL=true
+          cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/install-offline/app-debug.apk"
+          cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/install-offline/app-debug-androidTest.apk"
           PDFNOAPP_OCR_POC=1 flutter build apk --debug \
             --target integration_test/ocr_eval_test.dart \
             --dart-define=OCR_EVAL=true
           cp build/app/outputs/flutter-apk/app-debug.apk "$RUNNER_TEMP/apks/eval/app-debug.apk"
           cp build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/apks/eval/app-debug-androidTest.apk"
-          ls -lh "$RUNNER_TEMP/apks/baseline/" "$RUNNER_TEMP/apks/mlkit/" "$RUNNER_TEMP/apks/mlkit-long/" "$RUNNER_TEMP/apks/install/" "$RUNNER_TEMP/apks/eval/"
+          ls -lh "$RUNNER_TEMP"/apks/*/
       - uses: actions/upload-artifact@v4
         with:
           name: android-ocr-apks
@@ -158,6 +172,13 @@ jobs:
           size=$(stat -c%s "$pcap")
           echo "emulator.pcap size: ${size} bytes"
           test "$size" -ge 24
+      - name: Report Android OCR model observations
+        if: always() && matrix.variant == 'mlkit'
+        run: |
+          summary="$RUNNER_TEMP/ocr/model-summary.md"
+          if [[ -s "$summary" ]]; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Report CER
         if: always() && (matrix.variant == 'mlkit' || matrix.variant == 'mlkit-long')
         run: |

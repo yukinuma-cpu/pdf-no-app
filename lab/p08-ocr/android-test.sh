@@ -6,13 +6,16 @@ variant=$2
 apk_dir=$3
 out=$4
 install_apk_dir=$5
+availability_apk_dir="${install_apk_dir%/*}/availability-only"
+deferred_install_apk_dir="${install_apk_dir%/*}/install-offline"
 app_pkg="jp.pdfnoapp.app"
 test_runner="jp.pdfnoapp.app.test/androidx.test.runner.AndroidJUnitRunner"
 test_class="jp.pdfnoapp.app.MainActivityTest"
 
 mkdir -p "$out"
 save_module_logcat() {
-  adb logcat -d -v time -s 'PdfNoAppOcr:*' 'ModuleInstall:*' 'GmsModuleInstall:*' 'Finsky:*' \
+  adb logcat -d -v time -s 'PdfNoAppOcr:*' 'ModuleInstall:*' 'GmsModuleInstall:*' \
+    'Finsky:*' 'ChimeraConfigurator:*' 'OcrPocPhase:*' \
     > "$out/$1-module-install-logcat.txt" 2>&1 || true
 }
 trap 'save_module_logcat final' EXIT
@@ -114,11 +117,72 @@ instrument() {
   adb logcat -c || true
   timeout 480 adb shell am instrument -w -e class "$test_class" "$test_runner" 2>&1 |
     tee "$out/$log-instrument.log" || status=$?
-  adb logcat -d -v time > "$out/$log-logcat.txt" 2>&1 || true
+  adb logcat -d -v time > "$out/$log-logcat.txt" 2>&1 || return
   cat "$out/$log-instrument.log" "$out/$log-logcat.txt" > "$out/$log.log"
   [[ "$status" == 0 ]] &&
     grep -qE '^OK \([0-9]+ tests?\)' "$out/$log-instrument.log" &&
     ! grep -qE 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/$log-instrument.log"
+}
+
+japanese_delivery_events() {
+  awk '/ChimeraConfigurator|Finsky/ && /mlkit[.]ocr[.]japanese/ &&
+       /urgentFeatures|moduleDelivery/' "$@"
+}
+
+observe_availability_only() {
+  local result=OCR_POC_AVAILABILITY_ONLY_NO_DOWNLOAD
+  instrument availability-only
+  grep -q 'OCR_POC_AVAILABILITY_ONLY_STATE ' "$out/availability-only.log"
+  japanese_delivery_events "$out/availability-only-logcat.txt" > "$out/availability-only-delivery.txt"
+  if grep -q 'OCR_POC_AVAILABILITY_ONLY_STATE ready' "$out/availability-only.log" ||
+      [[ -s "$out/availability-only-delivery.txt" ]]; then
+    result=OCR_POC_AVAILABILITY_ONLY_DOWNLOADED
+  fi
+  {
+    echo "### Availability only (3 minutes online)"
+    echo
+    echo "$result"
+    echo
+    grep -oE 'OCR_POC_AVAILABILITY_ONLY_STATE (notDownloaded|ready)' \
+      "$out/availability-only.log" | sort -u | sed 's/^/- /'
+    echo
+    echo 'Japanese OCR delivery events in logcat (a request can appear before the model is ready):'
+    echo
+    if [[ -s "$out/availability-only-delivery.txt" ]]; then
+      echo '```text'
+      cat "$out/availability-only-delivery.txt"
+      echo '```'
+    else
+      echo 'None observed.'
+    fi
+    echo
+  } | tee -a "$out/model-summary.md"
+}
+
+report_offline_model_timeline() {
+  {
+    echo '### Offline OCR request and model readiness (AVD logcat timestamps)'
+    echo
+    if grep -q 'OCR_POC_MODEL_DEFERRED_READY' "$out/model-install.log"; then
+      echo 'OCR_POC_MODEL_DEFERRED_READY — ready at the first model-install availability check.'
+    elif grep -q 'OCR_POC_MODEL_READY' "$out/model-install.log"; then
+      echo 'Model reached ready during model-install.'
+    else
+      echo 'No model readiness marker was recorded.'
+    fi
+    echo
+    echo '```text'
+    grep -E 'OCR_POC_MODEL_OFFLINE(_REQUEST)?[[:space:]]*$' "$out/offline-no-model-logcat.txt" || true
+    # The pre-install snapshot spans network restoration, before instrument clears logcat.
+    awk '/OCR_POC_RESTORE_NETWORK|OCR_POC_NETWORK_ONLINE|OCR_POC_MODEL_DEFERRED_READY|OCR_POC_MODEL_READY/ ||
+         (/ChimeraConfigurator/ && /mlkit[.]ocr[.]japanese/ && /urgentFeatures/) ||
+         (/Finsky/ && /moduleDelivery/)' \
+      "$out/before-model-install-module-install-logcat.txt" "$out/model-install-logcat.txt"
+    echo '```'
+    echo
+    echo 'Finsky events without a model name are shown for context. The ready timestamp is when the app observed readiness.'
+    echo
+  } | tee -a "$out/model-summary.md"
 }
 
 snapshot_uid_stats() {
@@ -171,13 +235,20 @@ wait_for_gms_settled
 if [[ "$variant" == baseline ]]; then
   install_apks "$apk_dir"
 else
+  if [[ "$variant" == mlkit && "$mode" == online ]]; then
+    install_apks "$availability_apk_dir"
+    observe_availability_only
+  fi
   install_apks "$install_apk_dir"
 fi
 if [[ "$mode" == offline ]]; then
   configure_network offline
   instrument offline-no-model
-  grep -q 'OCR_POC_MODEL_OFFLINE' "$out/offline-no-model.log"
+  grep -qE 'OCR_POC_MODEL_OFFLINE[[:space:]]*$' "$out/offline-no-model.log"
+  adb shell log -t OcrPocPhase OCR_POC_RESTORE_NETWORK
   configure_network online
+  adb shell log -t OcrPocPhase OCR_POC_NETWORK_ONLINE
+  install_apks "$deferred_install_apk_dir"
 fi
 sleep 10
 
@@ -207,6 +278,9 @@ if [[ "$variant" != baseline ]]; then
   instrument model-install || install_status=$?
   printf 'model-install\t%s\t%s\n' "$start" "$(date +%s.%N)" >> "$out/windows.tsv"
   snapshot_uid_stats after
+  if [[ "$mode" == offline ]]; then
+    report_offline_model_timeline
+  fi
   [[ "$install_status" == 0 ]]
   grep -q 'OCR_POC_MODEL_READY' "$out/model-install.log"
   adb shell am force-stop "$app_pkg"

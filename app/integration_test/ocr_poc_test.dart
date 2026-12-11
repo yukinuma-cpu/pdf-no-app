@@ -3,15 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 
 const _enabled = bool.fromEnvironment('OCR_POC');
 const _expectUnavailable = bool.fromEnvironment('OCR_EXPECT_UNAVAILABLE');
 const _installModel = bool.fromEnvironment('OCR_INSTALL_MODEL');
+const _availabilityOnly = bool.fromEnvironment('OCR_AVAILABILITY_ONLY');
+const _allowDeferredModel = bool.fromEnvironment('OCR_ALLOW_DEFERRED_MODEL');
 const _baseline = bool.fromEnvironment('OCR_BASELINE');
 const _longText = bool.fromEnvironment('OCR_LONG_TEXT');
 const _width = 1200;
@@ -266,6 +269,28 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const adapter = PlatformOcrAdapter();
 
+  if (_availabilityOnly) {
+    testWidgets(
+      'Android OCR availability without a download request',
+      (tester) async {
+        for (var sample = 0; sample <= 18; sample++) {
+          if (sample > 0) {
+            await Future<void>.delayed(const Duration(seconds: 10));
+          }
+          final status = await adapter.availability();
+          expect(status.state, anyOf(OcrState.notDownloaded, OcrState.ready));
+          expect(status.reason, isNull);
+          debugPrintSynchronously(
+            'OCR_POC_AVAILABILITY_ONLY_STATE ${status.state.name}',
+          );
+        }
+      },
+      skip: !_enabled,
+      timeout: const Timeout(Duration(minutes: 5)),
+    );
+    return;
+  }
+
   testWidgets(
     'iOS 15 hides the OCR action and shows the reason',
     (tester) async {
@@ -297,6 +322,13 @@ void main() {
       final initial = await adapter.availability();
       await tester.pumpWidget(_verificationScreen(adapter, initial));
 
+      if (_allowDeferredModel && initial.state == OcrState.ready) {
+        expect(find.text('文字認識を利用できます'), findsOneWidget);
+        debugPrintSynchronously('OCR_POC_MODEL_DEFERRED_READY');
+        debugPrintSynchronously('OCR_POC_MODEL_READY');
+        return;
+      }
+
       if (initial.reason == OcrUnavailableReason.noPlayServices) {
         expect(find.text('この端末では文字認識を利用できません'), findsOneWidget);
         expect(find.byType(FilledButton), findsNothing);
@@ -311,7 +343,7 @@ void main() {
             ),
           ),
         );
-        print('OCR_POC_NO_PLAY_SERVICES');
+        debugPrintSynchronously('OCR_POC_NO_PLAY_SERVICES');
         return;
       }
 
@@ -324,8 +356,9 @@ void main() {
       );
       if (initial.reason == OcrUnavailableReason.offline) {
         expect(find.text('インターネットに接続してから再度お試しください'), findsOneWidget);
+        debugPrintSynchronously('OCR_POC_MODEL_OFFLINE_REQUEST');
         expect((await adapter.ensureModel().last).reason, initial.reason);
-        print('OCR_POC_MODEL_OFFLINE');
+        debugPrintSynchronously('OCR_POC_MODEL_OFFLINE');
         return;
       }
       expect(initial.reason, isNull);
@@ -363,7 +396,7 @@ void main() {
         reason:
             'Final availability check failed (errorCode=${installed.errorCode})',
       );
-      print('OCR_POC_MODEL_READY');
+      debugPrintSynchronously('OCR_POC_MODEL_READY');
     },
     skip: !_enabled || !_installModel,
     timeout: const Timeout(Duration(minutes: 7)),
@@ -477,7 +510,9 @@ class _OcrModelSetupState extends State<_OcrModelSetup> {
     _download = widget.adapter.ensureModel().listen(
       (status) {
         if (status.totalBytes case final bytes?) {
-          print('OCR_POC_MODEL_PROGRESS ${status.bytesDownloaded}/$bytes');
+          debugPrintSynchronously(
+            'OCR_POC_MODEL_PROGRESS ${status.bytesDownloaded}/$bytes',
+          );
         }
         setState(() => _status = status);
       },
