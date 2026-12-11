@@ -62,7 +62,9 @@ void main() {
       gateway: gateway,
       settings: InMemorySettingsStore(),
     );
-    await controller.initialize();
+    // initialize() awaits a zero-length timer while restoring; run it on the
+    // real clock, since the widget test's fake clock never fires it on its own.
+    await tester.runAsync(controller.initialize);
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => MediaQuery(
