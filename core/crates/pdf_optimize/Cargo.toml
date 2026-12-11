@@ -13,10 +13,13 @@ workspace = true
 [dependencies]
 engine_lopdf = { version = "0.0.1", path = "../engine_lopdf" }
 flate2 = "1.1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 lopdf = { version = "=0.48.0", default-features = false }
 pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
 sha2 = "0.11"
 thiserror = "2"
+zune-core = "0.5"
+zune-jpeg = "0.5"
 
 [dev-dependencies]
 tempfile = "3"

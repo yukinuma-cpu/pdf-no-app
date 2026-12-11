@@ -14,6 +14,7 @@ engine_lopdf = { path = "../../core/crates/engine_lopdf" }
 flutter_rust_bridge = "=2.13.0"
 forms = { path = "../../core/crates/forms" }
 page_overlays = { path = "../../core/crates/page_overlays" }
+pdf_optimize = { version = "0.0.1", path = "../../core/crates/pdf_optimize" }
 pdfapp_core = { path = "../../core/crates/pdfapp_core" }
 
 [dev-dependencies]

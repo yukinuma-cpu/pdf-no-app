@@ -13,9 +13,13 @@
 //! object graph, including stream payload hashes. The input is returned unchanged if the
 //! verification budget is exhausted or the optimized PDF is larger.
 
+mod compress;
 mod dedup;
+mod placements;
 mod streams;
 mod verify;
+
+pub use compress::{compress, CompressionReport, ImagePreset, ImageSkipReason};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -75,6 +79,8 @@ pub struct Report {
 /// Errors returned by [`optimize`] and [`verify_pdf_equivalence`].
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("image DPI limit must be positive")]
+    InvalidDpi,
     #[error("encrypted PDFs cannot be optimized")]
     Encrypted,
     #[error("digitally signed PDFs cannot be optimized")]
