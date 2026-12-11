@@ -11,6 +11,12 @@ test_runner="jp.pdfnoapp.app.test/androidx.test.runner.AndroidJUnitRunner"
 test_class="jp.pdfnoapp.app.MainActivityTest"
 
 mkdir -p "$out"
+save_module_logcat() {
+  adb logcat -d -v time -s 'PdfNoAppOcr:*' 'ModuleInstall:*' 'GmsModuleInstall:*' 'Finsky:*' \
+    > "$out/$1-module-install-logcat.txt" 2>&1 || true
+}
+trap 'save_module_logcat final' EXIT
+
 : > "$out/windows.tsv"
 : > "$out/jobscheduler-run.log"
 
@@ -103,6 +109,8 @@ install_apks() {
 
 instrument() {
   local log=$1 status=0
+  # Preserve the preceding phase before clearing the buffer for instrumentation.
+  save_module_logcat "before-$log"
   adb logcat -c || true
   timeout 480 adb shell am instrument -w -e class "$test_class" "$test_runner" 2>&1 |
     tee "$out/$log-instrument.log" || status=$?

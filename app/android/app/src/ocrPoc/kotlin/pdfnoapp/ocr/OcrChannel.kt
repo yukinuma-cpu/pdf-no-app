@@ -5,8 +5,10 @@ import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -70,8 +72,26 @@ internal fun registerOcr(context: Context, messenger: BinaryMessenger): () -> Un
 private fun newRecognizer() =
     TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
 
-private fun state(name: String, reason: String? = null): Map<String, Any?> =
-    mapOf("state" to name, "reason" to reason)
+private fun state(name: String, reason: String? = null, errorCode: Int? = null): Map<String, Any?> =
+    mapOf("state" to name, "reason" to reason, "errorCode" to errorCode)
+
+private fun logInstallFailure(
+    operation: String,
+    exception: Exception? = null,
+    installState: Int? = null,
+    moduleErrorCode: Int? = null,
+    message: String = exception?.message ?: "No exception details",
+): Int? {
+    val statusCode = (exception as? ApiException)?.statusCode
+    val errorCode = moduleErrorCode ?: statusCode
+    Log.w(
+        "PdfNoAppOcr",
+        "$operation: errorCode=$errorCode installState=$installState " +
+            "ApiException.statusCode=$statusCode message=$message",
+        exception,
+    )
+    return errorCode
+}
 
 private class OcrModel(private val context: Context) : EventChannel.StreamHandler {
     private val client by lazy { ModuleInstall.getClient(context) }
@@ -100,11 +120,19 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             return
         }
         val recognizer = newRecognizer()
-        client.areModulesAvailable(recognizer).addOnCompleteListener { task ->
+        val availability = try {
+            client.areModulesAvailable(recognizer)
+        } catch (error: Exception) {
+            val code = logInstallFailure("areModulesAvailable", error)
+            recognizer.close()
+            reply(failure(code))
+            return
+        }
+        availability.addOnCompleteListener { task ->
             recognizer.close()
             reply(
                 when {
-                    !task.isSuccessful -> failure()
+                    !task.isSuccessful -> failure(logInstallFailure("areModulesAvailable", task.exception))
                     task.result.areModulesAvailable() -> state("ready")
                     online() -> state("notDownloaded")
                     else -> state("notDownloaded", "offline")
@@ -137,30 +165,46 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
         active?.cancel()
     }
 
-    private fun failure() =
-        if (online()) state("unavailable", "downloadFailed") else state("notDownloaded", "offline")
+    private fun failure(errorCode: Int?) =
+        if (online()) state("unavailable", "downloadFailed", errorCode)
+        else state("notDownloaded", "offline", errorCode)
 
     private inner class Install(private val events: EventChannel.EventSink) {
         var latest = state("downloading")
             private set
         private var recognizer: TextRecognizer? = null
         private var request: Task<ModuleInstallResponse>? = null
+        private var lastInstallState: Int? = null
         val timeout = Runnable {
             if (active === this) {
+                val code = logInstallFailure(
+                    "model setup", installState = lastInstallState, message = "Timed out waiting for the model",
+                )
                 cancel()
-                events.success(failure())
+                events.success(failure(code))
                 events.endOfStream()
             }
         }
         private val listener = InstallStatusListener { update ->
+            val installState = update.installState
+            val errorCode = when (installState) {
+                InstallState.STATE_FAILED, InstallState.STATE_CANCELED -> logInstallFailure(
+                    "InstallStatusListener",
+                    installState = installState,
+                    moduleErrorCode = update.errorCode,
+                    message = if (installState == InstallState.STATE_FAILED) "STATE_FAILED" else "STATE_CANCELED",
+                )
+                else -> null
+            }
             if (active === this) {
-                when (update.installState) {
+                lastInstallState = installState
+                when (installState) {
                     InstallState.STATE_COMPLETED -> {
                         publishProgress(update.progressInfo)
                         finish(state("ready"))
                     }
-                    InstallState.STATE_FAILED -> finish(failure())
-                    InstallState.STATE_CANCELED -> finish(state("notDownloaded"))
+                    InstallState.STATE_FAILED -> finish(failure(errorCode))
+                    InstallState.STATE_CANCELED -> finish(state("notDownloaded", errorCode = errorCode))
                     else -> publishProgress(update.progressInfo)
                 }
             }
@@ -180,15 +224,21 @@ private class OcrModel(private val context: Context) : EventChannel.StreamHandle
             val api = newRecognizer()
             recognizer = api
             events.success(latest)
-            request = client.installModules(
-                ModuleInstallRequest.newBuilder().addApi(api).setListener(listener).build(),
-            ).addOnCompleteListener { task ->
-                if (active === this) {
-                    if (!task.isSuccessful) {
-                        finish(failure())
-                    } else if (task.result.areModulesAlreadyInstalled()) {
-                        finish(state("ready"))
-                    }
+            val installation = try {
+                client.installModules(
+                    ModuleInstallRequest.newBuilder().addApi(api).setListener(listener).build(),
+                )
+            } catch (error: Exception) {
+                finish(failure(logInstallFailure("installModules", error, lastInstallState)))
+                return
+            }
+            request = installation
+            installation.addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    val code = logInstallFailure("installModules", task.exception, lastInstallState)
+                    if (active === this) finish(failure(code))
+                } else if (active === this && task.result.areModulesAlreadyInstalled()) {
+                    finish(state("ready"))
                 }
             }
         }

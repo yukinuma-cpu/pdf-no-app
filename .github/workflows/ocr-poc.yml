@@ -94,16 +94,16 @@ jobs:
         include:
           - variant: mlkit
             network: offline
-            image: google_apis
+            image: google_apis_playstore
           - variant: mlkit
             network: online
-            image: google_apis
+            image: google_apis_playstore
           - variant: mlkit-long
             network: online
-            image: google_apis
+            image: google_apis_playstore
           - variant: baseline
             network: online
-            image: google_apis
+            image: google_apis_playstore
           - variant: install
             network: online
             image: default
@@ -163,7 +163,7 @@ jobs:
           echo "## Android CER (${{ matrix.variant }} / ${{ matrix.network }})" >> "$GITHUB_STEP_SUMMARY"
           python3 lab/p08-ocr/report.py cer "$out/test.log" | tee "$out/cer.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Report emulator traffic and verify pcap coverage
-        if: always() && matrix.image == 'google_apis'
+        if: always() && matrix.image == 'google_apis_playstore'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ocr"

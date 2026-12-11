@@ -318,7 +318,9 @@ void main() {
       expect(
         initial.state,
         OcrState.notDownloaded,
-        reason: 'The model must start absent on a fresh AVD',
+        reason:
+            'The model must start absent on a fresh AVD '
+            '(reason=${initial.reason}, errorCode=${initial.errorCode})',
       );
       if (initial.reason == OcrUnavailableReason.offline) {
         expect(find.text('インターネットに接続してから再度お試しください'), findsOneWidget);
@@ -329,17 +331,38 @@ void main() {
       expect(initial.reason, isNull);
       await tester.tap(find.text('ダウンロード'));
       await tester.pump();
+      final setup = tester.state<_OcrModelSetupState>(
+        find.byType(_OcrModelSetup),
+      );
       final timer = Stopwatch()..start();
       while (find.text('文字認識を利用できます').evaluate().isEmpty &&
           timer.elapsed < const Duration(minutes: 6)) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
         await tester.pump();
-        if (find.text('ダウンロード').evaluate().isNotEmpty) {
-          fail('Model installation ended without reaching ready');
+        final status = setup._status;
+        if (status.state != OcrState.downloading &&
+            status.state != OcrState.ready) {
+          fail(
+            'Model installation ended without reaching ready '
+            '(state=${status.state}, reason=${status.reason}, '
+            'errorCode=${status.errorCode})',
+          );
         }
       }
-      expect(find.text('文字認識を利用できます'), findsOneWidget);
-      expect((await adapter.availability()).state, OcrState.ready);
+      expect(
+        find.text('文字認識を利用できます'),
+        findsOneWidget,
+        reason:
+            'Timed out waiting for the model '
+            '(errorCode=${setup._status.errorCode})',
+      );
+      final installed = await adapter.availability();
+      expect(
+        installed.state,
+        OcrState.ready,
+        reason:
+            'Final availability check failed (errorCode=${installed.errorCode})',
+      );
       print('OCR_POC_MODEL_READY');
     },
     skip: !_enabled || !_installModel,
@@ -459,10 +482,15 @@ class _OcrModelSetupState extends State<_OcrModelSetup> {
         setState(() => _status = status);
       },
       onError: (Object error) {
+        final errorCode = switch (error) {
+          PlatformException(details: {'errorCode': final int code}) => code,
+          _ => null,
+        };
         setState(
-          () => _status = const OcrAvailability(
+          () => _status = OcrAvailability(
             OcrState.unavailable,
             reason: OcrUnavailableReason.downloadFailed,
+            errorCode: errorCode,
           ),
         );
       },

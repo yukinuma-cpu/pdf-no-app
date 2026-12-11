@@ -46,6 +46,7 @@ class OcrAvailability {
     this.reason,
     this.bytesDownloaded,
     this.totalBytes,
+    this.errorCode,
   });
 
   factory OcrAvailability._fromMap(Map<Object?, Object?> map) {
@@ -57,6 +58,7 @@ class OcrAvailability {
           : OcrUnavailableReason.values.byName(reason),
       bytesDownloaded: map['bytesDownloaded'] as int?,
       totalBytes: map['totalBytes'] as int?,
+      errorCode: map['errorCode'] as int?,
     );
   }
 
@@ -64,6 +66,7 @@ class OcrAvailability {
   final OcrUnavailableReason? reason;
   final int? bytesDownloaded;
   final int? totalBytes;
+  final int? errorCode;
 
   double? get progress {
     final total = totalBytes;
