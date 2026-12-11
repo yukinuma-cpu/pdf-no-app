@@ -13,22 +13,25 @@ class GoogleMobileAdsGateway implements AdsGateway {
   @override
   Future<AdsConsentResult> requestConsent() async {
     final information = ConsentInformation.instance;
-    final updated = Completer<void>();
+    final updated = Completer<bool>();
     information.requestConsentInfoUpdate(
-      ConsentRequestParameters(),
-      () => updated.complete(),
-      (error) => updated.completeError(
-        StateError('UMP consent update failed: ${error.message}'),
-      ),
+      // General-audience app: users are not tagged as under the age of consent.
+      ConsentRequestParameters(tagForUnderAgeOfConsent: false),
+      () => updated.complete(true),
+      (error) {
+        // Offline or a transient failure. UMP keeps the consent from the
+        // previous session, so canRequestAds() below still decides (P14).
+        debugPrint('UMP consent update failed: ${error.message}');
+        updated.complete(false);
+      },
     );
-    await updated.future;
-
-    String? formError;
-    await ConsentForm.loadAndShowConsentFormIfRequired((error) {
-      formError = error?.message;
-    });
-    if (formError case final message?) {
-      throw StateError('UMP consent form failed: $message');
+    if (await updated.future) {
+      await ConsentForm.loadAndShowConsentFormIfRequired((error) {
+        // The form can fail without changing a valid stored consent.
+        if (error != null) {
+          debugPrint('UMP consent form failed: ${error.message}');
+        }
+      });
     }
     return AdsConsentResult(
       canRequestAds: await information.canRequestAds(),

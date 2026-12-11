@@ -20,3 +20,8 @@ google_mobile_ads 9.2.0（固定、Apache-2.0）を採用。UMP は同プラグ�
 ## OWNER
 - Android/iOS のアプリ ID とバナー ID は Google 公式テスト用 ID。公開前に本番 AdMob アプリ ID・バナー ID へ差し替え、AdMob アカウントおよび配信・同意設定を登録する。
 - iOS `SKAdNetworkItems` は Google の公式推奨例（Google および掲載済み購入者 ID）を設定済み。ATT を使う場合は別途方針・説明文・同意順序を決める必要があるが、本実装では使わない。
+## 同意（P14 の調査を反映）
+- 起動ごとに UMP の同意情報を更新し、必要な地域（EEA・英国・スイス、米国州のメッセージを AdMob で設定した場合）だけフォームを表示する。一般向けのため `tagForUnderAgeOfConsent: false`。
+- 同意情報の更新に失敗（オフライン等）しても、前回の同意が残っていれば `canRequestAds()` に従う。フォームの失敗は既存の有効な同意を変えない。
+- 「広告のプライバシー設定」は UMP が必要と判定したときだけホームに表示する。
+- ATT は P15 で判定中。CI の iOS ジョブで、ビルドに含まれる SDK の `PrivacyInfo.xcprivacy`（NSPrivacyTracking・トラッキングドメイン・収集データ）を記録する。

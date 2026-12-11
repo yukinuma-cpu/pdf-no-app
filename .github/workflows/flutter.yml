@@ -140,6 +140,14 @@ jobs:
           grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
           tail -40 "$RUNNER_TEMP/xctest.log"
           exit $status
+      # ATT 判断（P15）の根拠: ビルド成果物に含まれる SDK のプライバシーマニフェストを記録する
+      - name: Third-party privacy manifests (ATT evidence)
+        run: |
+          find build/ios/iphonesimulator/Runner.app ios/Pods -name 'PrivacyInfo.xcprivacy' 2>/dev/null | sort -u | while read -r f; do
+            echo "::group::$f"
+            plutil -convert json -o - "$f" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print('NSPrivacyTracking =', d.get('NSPrivacyTracking')); print('NSPrivacyTrackingDomains =', d.get('NSPrivacyTrackingDomains')); print('NSPrivacyCollectedDataTypes =', [(t.get('NSPrivacyCollectedDataType'), t.get('NSPrivacyCollectedDataTypeTracking'), t.get('NSPrivacyCollectedDataTypePurposes')) for t in d.get('NSPrivacyCollectedDataTypes', [])])" || cat "$f"
+            echo "::endgroup::"
+          done
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:
