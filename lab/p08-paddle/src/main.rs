@@ -1,3 +1,4 @@
+mod deskew;
 mod layout;
 
 use anyhow::{Context, Result, ensure};
@@ -131,6 +132,8 @@ impl Engine {
     }
 
     fn page(&self, image: &RgbImage, sample: &Sample) -> Result<String> {
+        let straightened = deskew::deskew(image);
+        let image = straightened.as_ref().unwrap_or(image);
         let scale = 960. / f64::from(image.width().max(image.height()));
         let dimension =
             |length: u32| ((f64::from(length) * scale / 32.).round() as u32).max(1) * 32;

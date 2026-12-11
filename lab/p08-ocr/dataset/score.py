@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,13 @@ import unicodedata
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = ROOT / "out" / "manifest.json"
-AMOUNT = re.compile(r"¥[0-9]+(?:,[0-9]+)*")
+HSPACE = r"[^\S\r\n]"
+YEN_DIGITS = rf"(?:[0-9]{{1,3}}(?:{HSPACE}*,{HSPACE}*[0-9]{{3}})+|[0-9]+)"
+NUMBER = rf"[0-9]+(?:{HSPACE}*[,.]{HSPACE}*[0-9]+)*"
+AMOUNT = re.compile(
+    rf"¥{HSPACE}*(?P<prefix>{NUMBER})(?:{HSPACE}*円)?"
+    rf"|(?<![0-9,.¥+\-/])(?P<suffix>{NUMBER}){HSPACE}*円"
+)
 BAG_METRICS = ("bag_recall", "bag_precision", "bag_f1", "order_gap")
 BAG_HEADER = " | ".join(BAG_METRICS)
 BAG_DIVIDER = " | ".join(["---:"] * len(BAG_METRICS))
@@ -190,23 +197,26 @@ def exclude_lines(text: str, exclusions: list[str]) -> str:
 
 def exact_matches(category: str, expected: str, actual: str, sample: dict) -> tuple[int, int]:
     if category == "receipt":
-        expected_amounts = Counter(AMOUNT.findall(expected))
-        actual_amounts = Counter(AMOUNT.findall(actual))
-        return (
-            sum((expected_amounts & actual_amounts).values()),
-            max(sum(expected_amounts.values()), sum(actual_amounts.values())),
-        )
-    expected_rows = sample.get("cells")
-    if expected_rows is None:
-        expected_rows = [line.split("\t") for line in expected.splitlines()]
-    actual_rows = [line.split("\t") for line in actual.splitlines()]
-    matches = total = 0
-    for index in range(max(len(expected_rows), len(actual_rows))):
-        expected_row = expected_rows[index] if index < len(expected_rows) else []
-        actual_row = actual_rows[index] if index < len(actual_rows) else []
-        matches += sum(left == right for left, right in zip(expected_row, actual_row))
-        total += max(len(expected_row), len(actual_row))
-    return matches, total
+        def amounts(text: str) -> Counter[str]:
+            matches = AMOUNT.finditer(unicodedata.normalize("NFKC", text))
+            tokens = (match["prefix"] or match["suffix"] for match in matches)
+            return Counter(
+                re.sub(r"[^0-9]", "", token)
+                for token in tokens if re.fullmatch(YEN_DIGITS, token)
+            )
+
+        reference, recognized = amounts(expected), amounts(actual)
+    else:
+        def cells(values: Iterable[str]) -> Counter[str]:
+            return Counter(normalized(value) for value in values if value.strip())
+
+        def fragments(text: str) -> list[str]:
+            return [cell for line in text.splitlines() for cell in line.split("\t")]
+
+        rows = sample.get("cells")
+        reference = cells(fragments(expected) if rows is None else (cell for row in rows for cell in row))
+        recognized = cells(fragments(actual))
+    return sum((reference & recognized).values()), max(reference.total(), recognized.total())
 
 
 def print_sample_summary(entries: list[dict | None]) -> str:

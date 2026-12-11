@@ -68,7 +68,10 @@ worktree: p01/p02/p03/history/files/histui/viewer/wsrestore と wt-saf-recovery/
   - #45 S1 OS の共有シートで共有（RD-20）
   - #46 W1 ページ番号・テキスト透かし（新 crate `page_overlays`、RD-21）
 
+- [x] **P08 Paddle 検証**: 共通採点を修正し、保存済みの標準 OCR を各 70 件再採点。Paddle にページの傾き補正を追加し、CI の認識全文・画像別時間の出力を設定
+
 ## 未検証（完了扱いにしない）
+- 次回の P08 Paddle CI で、補正後の画像別認識精度・時間・成果物を確認する。[調査結果](research/p08-ocr-paddle.md)
 - 原点ずれ・回転ページでの注釈配置（RD-17）
 - 共有（RD-20）、ページ番号・透かしの外部ビューア表示（RD-21）
 - CI 改善前後の比較（`tool/ci_metrics.py`、2026-12-18 頃に ADR-0010 へ）

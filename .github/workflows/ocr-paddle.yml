@@ -27,6 +27,9 @@ jobs:
         # auto: no dataset labels (fair comparison with ML Kit / Vision).
         # hinted: writing direction and category from labels (reference only).
         layout: [auto, hinted]
+        exclude:
+          - variant: server
+            layout: hinted
     env:
       VARIANT: ${{ matrix.variant }}
       P08_LAYOUT_HINTS: ${{ matrix.layout == 'hinted' && '1' || '0' }}
@@ -42,6 +45,8 @@ jobs:
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
           cargo build --locked --release
+      - name: Test shared scorer
+        run: python3 -m unittest discover -s lab/p08-ocr/dataset
       - name: Prepare the shared dataset and verify model downloads
         run: |
           python3 -m venv "$RUNNER_TEMP/ocr-env"
@@ -78,17 +83,19 @@ jobs:
               echo "Inference network namespace: only loopback, interface down"
               exec /usr/bin/time -v -o "$2" "$3" "$4" --manifest "$5" "$6"
             ' bash "$host_net" "$out/time.txt" "$binary" "$models" "$manifest" \
-              "$RUNNER_TEMP/recognized.json" | tee "$out/offline.txt"
+              "$out/recognized.json" | tee "$out/offline.txt"
 
           {
             echo
             cat "$out/offline.txt"
             echo
-            grep 'Maximum resident set size' "$out/time.txt"
+            grep -E 'Elapsed \(wall clock\) time|Maximum resident set size' "$out/time.txt"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          python3 lab/p08-paddle/report.py "$manifest" "$RUNNER_TEMP/recognized.json" "$out" \
+          python3 lab/p08-paddle/report.py "$manifest" "$out/recognized.json" "$out" \
             | tee "$out/scores.md" >> "$GITHUB_STEP_SUMMARY"
+          test -s "$out/recognized.json"
+          test -s "$out/timings.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

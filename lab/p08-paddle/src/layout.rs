@@ -79,7 +79,6 @@ pub struct Line {
 }
 
 pub fn arrange(mut lines: Vec<Line>, vertical: bool, category: &str) -> String {
-    let grid = matches!(category, "table" | "form");
     // Horizontal multicolumn pages can be split at a clear vertical gutter.
     if !vertical && category == "multicolumn" {
         lines.sort_by_key(|line| line.area.left);
@@ -135,13 +134,8 @@ pub fn arrange(mut lines: Vec<Line>, vertical: bool, category: &str) -> String {
                 }
             });
             let texts: Vec<_> = group.into_iter().map(|line| line.text).collect();
-            texts.join(if vertical {
-                ""
-            } else if grid {
-                "\t"
-            } else {
-                " "
-            })
+            // Keep detected fragment boundaries available to the shared scorer.
+            texts.join(if vertical { "" } else { "\t" })
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -176,12 +170,12 @@ mod tests {
     }
 
     #[test]
-    fn grid_groups_cells_by_row() {
+    fn auto_groups_fragments_by_row_and_preserves_boundaries() {
         assert_eq!(
             arrange(
                 vec![line(20, 0, "B"), line(1, 2, "A"), line(1, 13, "C")],
                 false,
-                "table"
+                "unknown"
             ),
             "A\tB\nC"
         );
