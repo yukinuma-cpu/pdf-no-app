@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../editor/page_edit_files.dart';
 import '../editor/page_edit_flow.dart';
+import '../home/settings_store.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
@@ -22,6 +23,7 @@ Future<AnnotationEditResult?> editAnnotations(
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  required SettingsStore settings,
   required int initialPage,
   PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
   SavedPdfValidator validateOutput = validateSavedPdf,
@@ -199,6 +201,7 @@ Future<AnnotationEditResult?> editAnnotations(
                 decoration: const BoxDecoration(color: Colors.white),
               ),
               store: _SessionStore(editing),
+              settings: settings,
               textSource: _PdfrxTextSource(current, pages),
               refreshPreview: refreshPreview,
               canOverwrite: writable,

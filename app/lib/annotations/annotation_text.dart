@@ -92,14 +92,23 @@ List<RectDto> highlightLineBounds(Iterable<AnnotationCharacter> characters) {
 HighlightSelection? selectHighlight(
   List<AnnotationCharacter> characters,
   PointDto start,
-  PointDto end,
-) {
+  PointDto end, {
+  double extraWidth = 0,
+}) {
   final range = highlightCharacterRange(characters, start, end);
   if (range == null) {
     return null;
   }
   final selected = characters.getRange(range.first, range.last + 1);
-  final lines = highlightLineBounds(selected);
+  final lines = [
+    for (final line in highlightLineBounds(selected))
+      RectDto(
+        x1: line.x1,
+        y1: line.y1 - extraWidth / 2,
+        x2: line.x2,
+        y2: line.y2 + extraWidth / 2,
+      ),
+  ];
   return (
     contents: selected.map((character) => character.text).join(),
     quads: [
