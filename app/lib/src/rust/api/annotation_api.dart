@@ -15,6 +15,9 @@ abstract class AnnotationSession implements RustOpaqueInterface {
   /// Add an annotation and return its assigned `/NM` identifier.
   Future<String> add({required AnnotationDto annotation});
 
+  /// Add an annotation with Ink centerline simplification enabled.
+  Future<String> addSimplifiedInk({required AnnotationDto annotation});
+
   Future<bool> canRedo();
 
   Future<bool> canUndo();
