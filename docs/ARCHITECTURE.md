@@ -75,6 +75,8 @@
 - FRB に復元・検証・白紙作成・署名検出を公開する。起動時の復元確認 UI と実機での書き戻し確認は後続作業。Windows の任意実行テストでは、P01 の PDFium 8125 で保存結果を開きページ数を照合する。
 - ページ番号とテキスト透かしは、`annotations` が検証用に `engine_lopdf` へ依存する向きと循環させず `annotations::text_font::EmbeddedFont`（Noto Sans JP サブセット）を再利用するため、両者に依存する `page_overlays` crate に配置する。
 - 既存コンテンツストリームは書き換えず前後に `q`/`Q` の独立ストリームを追加し、`/Resources` は継承・共有辞書をページ専用に複製した上で名前衝突を避けて共有フォントと `ExtGState` を登録する。`/Rotate` と `CropBox` を表示座標へ変換して正立配置する。
+- 複数ページ集約（N アップ）・中綴じ冊子・余白調整は `page_imposition` crate に配置する。N アップと冊子は元ページを Form XObject（`/BBox` に表示上の `CropBox`、`/Matrix` に `/Rotate` と `/UserUnit`、継承解決済み `/Resources`）として新規文書へ配置し、リンク・ウィジェット・しおり・名前付き宛先は持ち込まず、その他の可視注釈は `/AP /N` 外観を平坦化する（外観のない注釈は除外）。
+- 余白調整は `LopdfEditor::try_update_document` で原子的に `MediaBox`/`CropBox` を更新し（正値で拡張、負値で `CropBox` を縮小）、ページ内容は移動しない。
 
 - 手書き署名は端末のアプリ専用領域に正規化ストロークのバージョン付き JSON として保存する。配置時はページ座標に変換し、書き込み前に 0.25 pt の許容誤差で点列を間引いて、外観付き Ink 注釈として既存の履歴に追加する。
 

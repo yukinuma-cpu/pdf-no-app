@@ -213,7 +213,28 @@ void main() {
       'mount app',
     );
     await tap(tester, find.byKey(const Key('open-files')));
-    await waitFor(tester, find.text('1 / 3'));
+    PdfViewerController? activeController() =>
+        tester.widget<PdfViewer>(find.byType(PdfViewer)).controller;
+    bool pageIsVisible(int page) {
+      final label = find.text('$page / 3').hitTestable();
+      if (label.evaluate().length != 1) return false;
+      final controller = activeController();
+      return controller != null &&
+          controller.isReady &&
+          controller.pageNumber == page;
+    }
+
+    Future<void> waitForPage(int page) async {
+      expect(
+        await pumpUntil(tester, 'viewer displays page $page / 3', () {
+          return pageIsVisible(page);
+        }),
+        isTrue,
+        reason: 'Expected the viewer and toolbar to display page $page / 3',
+      );
+    }
+
+    await waitForPage(1);
     await settle(tester);
 
     expect(find.widgetWithText(InputChip, 'other.pdf'), findsOneWidget);
@@ -257,23 +278,27 @@ void main() {
       'page 2',
     );
     await waitFor(tester, find.text('1 / 1 件'));
-    await waitFor(tester, find.text('2 / 3'));
+    await waitForPage(2);
     await screenshot('viewer-search');
     await tap(tester, find.byTooltip('検索を閉じる'));
-    await settle(tester);
 
     ReadingPosition? position;
-    final saved = await pumpUntil(tester, 'history page 1', () async {
-      position = await history.readingPosition(docKey: key);
-      return position?.page == 1;
-    }, timeout: const Duration(seconds: 8));
+    final saved = await pumpUntil(
+      tester,
+      'page 2 displayed and saved',
+      () async {
+        position = await history.readingPosition(docKey: key);
+        return position?.page == 1 && pageIsVisible(2);
+      },
+      timeout: const Duration(seconds: 8),
+    );
     if (!saved) {
       debugPrint(
         'Last saved position: page=${position?.page}, zoom=${position?.zoom}',
       );
     }
+    expect(saved, isTrue);
     expect(position?.page, 1);
-    expect(find.text('2 / 3'), findsOneWidget);
     final opens = await bounded(
       history.timeline(limit: 5),
       'read history timeline',
@@ -285,19 +310,17 @@ void main() {
     await waitFor(tester, find.text('Go to page 3').hitTestable());
     await screenshot('viewer-outline');
     await tap(tester, find.text('Go to page 3'));
-    await waitFor(tester, find.text('3 / 3'));
+    await waitForPage(3);
     await tap(tester, find.byTooltip('サムネイル'));
     await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
     await settle(tester);
     expect(find.byType(PdfPageView), findsWidgets);
     await screenshot('viewer-thumbnails');
     await tap(tester, find.text('2'));
-    await waitFor(tester, find.text('2 / 3'));
+    await waitForPage(2);
     await settle(tester);
 
-    PdfViewerController activeController() =>
-        tester.widget<PdfViewer>(find.byType(PdfViewer)).controller!;
-    final firstController = activeController();
+    final firstController = activeController()!;
     final selection = firstController.textSelectionDelegate;
     // ページ移動直後はテキスト層の読み込みが終わっておらず、選択が空になることが
     // ある（Android タブレットのエミュレータで発生）。読み込みを待って取り直す。
@@ -365,7 +388,7 @@ void main() {
     await waitFor(tester, find.text('3 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(activeController(), isNot(same(firstController)));
-    expect(activeController().currentZoom, closeTo(savedZoom, 0.01));
+    expect(activeController()!.currentZoom, closeTo(savedZoom, 0.01));
 
     await tap(tester, find.byTooltip('ワークスペースの表示と操作'));
     await settle(tester);
