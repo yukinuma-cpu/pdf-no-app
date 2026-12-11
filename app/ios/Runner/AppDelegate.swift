@@ -95,7 +95,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       do {
         let path = try string("sourcePath", in: arguments)
         guard path.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-        let source = try appFile(URL(fileURLWithPath: path))
+        let source = try Self.appFile(URL(fileURLWithPath: path))
         try checkFile(source)
         presentPicker(UIDocumentPickerViewController(forExporting: [source], asCopy: true),
                       exporting: true, result: result)
@@ -347,7 +347,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
   }
 
-  private func canonicalAppPath(_ url: URL) throws -> URL {
+  private static func canonicalAppPath(_ url: URL) throws -> URL {
     if let path = realpath(url.path, nil) {
       defer { free(path) }
       return URL(fileURLWithPath: String(cString: path))
@@ -366,11 +366,29 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return try canonicalAppPath(parent).appendingPathComponent(url.lastPathComponent)
   }
 
-  private func appFile(_ url: URL) throws -> URL {
+  static func appFile(_ url: URL) throws -> URL {
     let outsideContainer = AccessError("permission_lost", "Path must be in the app container")
     guard url.isFileURL, (url.host ?? "").isEmpty else { throw outsideContainer }
-    let canonical = try canonicalAppPath(url.standardizedFileURL)
     let home = try canonicalAppPath(URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL)
+    let standardized = url.standardizedFileURL
+    let canonical: URL
+    do {
+      canonical = try canonicalAppPath(standardized)
+    } catch let failure as NSError
+      where failure.domain == NSPOSIXErrorDomain &&
+        (failure.code == Int(EACCES) || failure.code == Int(EPERM)) {
+      // Retry the missing leaf lookup through its canonical container parent.
+      // lstat checks the leaf itself so a symlink cannot be mistaken for absence.
+      if let parent = try? canonicalAppPath(standardized.deletingLastPathComponent()),
+        parent.path == home.path || parent.path.hasPrefix(home.path + "/") {
+        let leaf = parent.appendingPathComponent(standardized.lastPathComponent)
+        var metadata = stat()
+        if lstat(leaf.path, &metadata) != 0 && errno == ENOENT {
+          throw AccessError("not_found", "PDF does not exist")
+        }
+      }
+      throw failure
+    }
     guard canonical.path.hasPrefix(home.path + "/") else {
       throw outsideContainer
     }
@@ -379,7 +397,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func acquire(_ key: String) throws -> Access {
     if key.hasPrefix("file:"), let url = URL(string: key) {
-      return Access(url: try appFile(url), scoped: false)
+      return Access(url: try Self.appFile(url), scoped: false)
     }
     let storedKey = try storageKey(key)
     guard let data = defaults.data(forKey: storedKey) else { throw Self.permissionLost() }
@@ -409,7 +427,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         }
         if let error = readError ?? coordinationError { throw error }
       } else {
-        try checkFile(access.url)
+        try Self.checkLocalFile(access.url)
       }
       return access
     } catch {
@@ -420,6 +438,23 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
 
   private func checkFile(_ url: URL) throws {
     guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+      throw AccessError("not_found", "PDF does not exist")
+    }
+    try FileHandle(forReadingFrom: url).close()
+  }
+
+  static func checkLocalFile(_ url: URL) throws {
+    // appFile has already checked the container boundary. Use the filesystem's
+    // errno here so missing files and denied access remain distinguishable.
+    var metadata = stat()
+    guard stat(url.path, &metadata) == 0 else {
+      let error = errno
+      if error == ENOENT {
+        throw AccessError("not_found", "PDF does not exist")
+      }
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(error), userInfo: nil)
+    }
+    guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
       throw AccessError("not_found", "PDF does not exist")
     }
     try FileHandle(forReadingFrom: url).close()
@@ -487,9 +522,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private func writeBack(_ key: String, sourcePath: String, expectedOriginal: String?) throws {
     try requireResolved(key)
     guard sourcePath.hasPrefix("/") else { throw AccessError("io_error", "Expected an absolute path") }
-    let source = try appFile(URL(fileURLWithPath: sourcePath))
+    let source = try Self.appFile(URL(fileURLWithPath: sourcePath))
     try checkFile(source)
-    let base = try expectedOriginal.map { try appFile(URL(fileURLWithPath: $0)) }
+    let base = try expectedOriginal.map { try Self.appFile(URL(fileURLWithPath: $0)) }
     let expected = try base.map { try Self.fingerprint($0) }
     let candidate = try Self.fingerprint(source)
     let access = try acquire(key)
