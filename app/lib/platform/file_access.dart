@@ -5,11 +5,13 @@ class PickedDocument {
     required this.documentKey,
     required this.displayName,
     this.size,
+    this.readOnly = false,
   });
 
   final String documentKey;
   final String displayName;
   final int? size;
+  final bool readOnly;
 }
 
 class OpenedDocument {

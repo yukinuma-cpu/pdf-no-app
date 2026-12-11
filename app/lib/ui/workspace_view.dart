@@ -91,10 +91,10 @@ class WorkspacePage extends StatefulWidget {
   final OpenViewerPdf openPdf;
 
   @override
-  State<WorkspacePage> createState() => _WorkspacePageState();
+  State<WorkspacePage> createState() => WorkspacePageState();
 }
 
-class _WorkspacePageState extends State<WorkspacePage> {
+class WorkspacePageState extends State<WorkspacePage> {
   late Workspace _w = widget.initial;
   final _readers = <String, _PdfReader>{};
   final _bindings = <String, _DocumentBinding>{};
@@ -172,6 +172,42 @@ class _WorkspacePageState extends State<WorkspacePage> {
       if (!existing.contains(view.id)) widget.documents.addShared(view);
     }
     _set(next);
+  }
+
+  Future<bool> openIncoming(PickedDocument document) async {
+    if (!mounted) return false;
+    try {
+      final next = await widget.documents.open(
+        _w,
+        document,
+        widget.ids,
+        restore: false,
+      );
+      if (!mounted) {
+        final added = next.allViews.firstWhere(
+          (view) => !_w.allViews.any((existing) => existing.id == view.id),
+        );
+        await widget.documents.remove(
+          added,
+          last: !_w.openDocumentKeys.contains(added.documentKey),
+        )();
+        return false;
+      }
+      _set(next);
+      if (document.readOnly) {
+        _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+      }
+      return true;
+    } on PlatformException catch (error) {
+      _notice(
+        error.code == 'permission_lost' || error.code == 'not_found'
+            ? '共有されたファイルにアクセスできません。もう一度共有してください。'
+            : 'PDFを開けませんでした。',
+      );
+    } catch (_) {
+      _notice('PDFを開けませんでした。');
+    }
+    return false;
   }
 
   Future<void> _close(String id) async {

@@ -96,6 +96,9 @@ internal class FileAccessChannel(
     private val resolver = context.contentResolver
     private val main = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(messenger, "pdfnoapp/file_access")
+    private val incomingChannel = MethodChannel(messenger, "pdfnoapp/incoming")
+    private val pendingIncoming = mutableListOf<Map<String, Any?>>()
+    private var incomingListening = false
     private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
     private var pendingPicker: MethodChannel.Result? = null
     private var pickingImages = false
@@ -103,10 +106,49 @@ internal class FileAccessChannel(
 
     init {
         channel.setMethodCallHandler(::handle)
+        incomingChannel.setMethodCallHandler { call, result ->
+            if (call.method != "takePending") {
+                result.notImplemented()
+            } else {
+                incomingListening = true
+                val pending = pendingIncoming.toList()
+                pendingIncoming.clear()
+                result.success(pending)
+            }
+        }
+    }
+
+    fun receiveIncomingUri(uri: Uri, intentFlags: Int) {
+        io.execute {
+            val item = try {
+                incomingDocument(uri, intentFlags)
+            } catch (error: Exception) {
+                mapOf("errorCode" to when (error) {
+                    is AccessError -> error.code
+                    is SecurityException -> "permission_lost"
+                    is FileNotFoundException -> "permission_lost"
+                    else -> "invalid_pdf"
+                })
+            }
+            main.post { publishIncoming(item) }
+        }
+    }
+
+    fun rejectIncoming(errorCode: String) {
+        main.post { publishIncoming(mapOf("errorCode" to errorCode)) }
+    }
+
+    private fun publishIncoming(item: Map<String, Any?>) {
+        if (incomingListening) {
+            incomingChannel.invokeMethod("incoming", item)
+        } else {
+            pendingIncoming.add(item)
+        }
     }
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        incomingChannel.setMethodCallHandler(null)
         pendingPicker?.error("cancelled", "Picker closed", null)
         pendingPicker = null
         io.execute {
@@ -289,6 +331,81 @@ internal class FileAccessChannel(
         }
     }
 
+    private fun incomingDocument(uri: Uri, intentFlags: Int): Map<String, Any?> {
+        if (uri.scheme != "content") throw AccessError("permission_lost", "Invalid shared file")
+        val metadata = metadata(uri)
+        val name = metadata["displayName"] as? String ?: "共有されたPDF"
+        requirePdf(uri)
+        var persisted = resolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        }
+        if (!persisted &&
+            (intentFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
+        ) {
+            persisted = try {
+                resolver.takePersistableUriPermission(uri, READ or WRITE)
+                true
+            } catch (_: Exception) {
+                try {
+                    resolver.takePersistableUriPermission(uri, READ)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        if (!persisted) {
+            val copy = copyIncoming(uri)
+            return mapOf(
+                "documentKey" to Uri.fromFile(copy).toString(),
+                "displayName" to name,
+                "mimeType" to "application/pdf",
+                "readOnly" to true,
+            )
+        }
+        val readOnly = !runCatching { canWrite(uri) }.getOrDefault(false)
+        return mapOf(
+            "documentKey" to uri.toString(),
+            "displayName" to name,
+            "size" to metadata["size"],
+            "mimeType" to "application/pdf",
+            "readOnly" to readOnly,
+        )
+    }
+
+    private fun requirePdf(uri: Uri) {
+        val header = ByteArray(1024)
+        var count = 0
+        input(uri).use { stream ->
+            while (count < header.size) {
+                val read = stream.read(header, count, header.size - count)
+                if (read < 0) break
+                if (read > 0) count += read
+            }
+        }
+        val signature = "%PDF-".toByteArray(Charsets.US_ASCII)
+        val found = (0..count - signature.size).any { start ->
+            signature.indices.all { offset -> header[start + offset] == signature[offset] }
+        }
+        if (!found) throw AccessError("not_pdf", "Shared file is not a PDF")
+    }
+
+    private fun copyIncoming(uri: Uri): File {
+        val directory = File(context.cacheDir, "shared-in").apply { mkdirs() }
+        if (!directory.isDirectory) throw IOException("Could not create shared file cache")
+        val target = File.createTempFile("shared-", ".pdf", directory)
+        try {
+            target.outputStream().use { output -> input(uri).use { it.copyTo(output) } }
+            if (!target.setReadable(true, false) || !target.setWritable(false, false)) {
+                throw IOException("Could not make shared PDF read-only")
+            }
+            return target
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+    }
+
     private fun readImages(uris: Set<Uri>): List<Map<String, Any>> {
         if (uris.size > 50) throw AccessError("image_limit", "画像は50枚まで選択できます。")
         var inputRemaining = 64 * 1024 * 1024
@@ -393,10 +510,15 @@ internal class FileAccessChannel(
         return file
     }
 
+    private fun isReadOnlySharedCache(file: File): Boolean {
+        val sharedDirectory = File(context.cacheDir, "shared-in").canonicalPath
+        return file.canonicalPath.startsWith(sharedDirectory + File.separator)
+    }
+
     private fun canWrite(uri: Uri): Boolean {
         if (uri.scheme == "file") {
             val file = localDocument(uri)
-            return file.canWrite() && file.parentFile?.canWrite() == true
+            return !isReadOnlySharedCache(file) && file.canWrite() && file.parentFile?.canWrite() == true
         }
         requireGrant(uri, write = true)
         return resolver.query(uri, arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
@@ -411,6 +533,12 @@ internal class FileAccessChannel(
     }
 
     private fun writeBack(uri: Uri, source: File, expectedOriginal: File?) {
+        if (uri.scheme == "file" && isReadOnlySharedCache(localDocument(uri))) {
+            throw AccessError("read_only", "Shared PDF copies cannot be overwritten")
+        }
+        if (uri.scheme != "file" && !runCatching { canWrite(uri) }.getOrDefault(false)) {
+            throw AccessError("read_only", "Shared PDF does not allow write access")
+        }
         if (!source.isFile) throw FileNotFoundException("Source file does not exist")
         val base = expectedOriginal?.inputStream()?.use(::fingerprint)
         val candidate = source.inputStream().use(::fingerprint)

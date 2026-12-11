@@ -15,6 +15,7 @@ import '../home/home_layout.dart';
 import '../home/library_button.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
+import '../platform/incoming_documents.dart';
 import '../workspace/workspace.dart';
 import '../workspace/workspace_store.dart';
 import 'pdf_password.dart';
@@ -125,6 +126,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late Future<HomeLayout> _layout;
   late Future<List<RecentDocument>> _recent;
   bool _opening = false;
+  bool _homeReady = false;
+  bool _workspaceTransitioning = false;
+  bool _drainingIncoming = false;
+  final _incomingQueue = <IncomingDocument>[];
+  final _workspacePageKey = GlobalKey<WorkspacePageState>();
 
   HistoryRepository get _history => widget.services.history;
 
@@ -133,6 +139,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     _layout = widget.services.settings.loadHomeLayout();
     _recent = _history.recentDocuments(limit: 8);
+    widget.services.incomingDocuments.setIncomingHandler(_receiveIncoming);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _homeReady = true;
+        unawaited(_takePendingIncoming());
+      }
+    });
     final store = widget.services.workspaceStore;
     if (store != null) {
       _autosave = WorkspaceAutosave(
@@ -150,6 +163,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (snapshot == null || snapshot.workspace.allViews.isEmpty) {
       setState(() => _restoring = false);
+      unawaited(_drainIncoming());
       return;
     }
     var autoRestore = false;
@@ -180,7 +194,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '${result.unavailable.join('、')}',
       );
     }
-    if (autoRestore && _canResume) await _showWorkspace();
+    if (autoRestore && _canResume) {
+      _workspaceTransitioning = true;
+      await _showWorkspace();
+    } else {
+      unawaited(_drainIncoming());
+    }
   }
 
   bool get _inBackground => switch (WidgetsBinding.instance.lifecycleState) {
@@ -212,6 +231,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.services.incomingDocuments.clearIncomingHandler();
     WidgetsBinding.instance.removeObserver(this);
     for (final password in _passwords.values) {
       password.close();
@@ -279,17 +299,111 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _reopen(PickedDocument document) =>
       _open(() async => [document], restore: true);
 
+  Future<void> _takePendingIncoming() async {
+    try {
+      for (final document
+          in await widget.services.incomingDocuments.takePending()) {
+        _incomingQueue.add(document);
+      }
+      unawaited(_drainIncoming());
+    } catch (_) {
+      _notice('共有されたファイルを受け取れませんでした。');
+    }
+  }
+
+  Future<void> _receiveIncoming(IncomingDocument document) async {
+    _incomingQueue.add(document);
+    unawaited(_drainIncoming());
+  }
+
+  Future<void> _drainIncoming() async {
+    if (_drainingIncoming ||
+        _incomingQueue.isEmpty ||
+        !_homeReady ||
+        _restoring ||
+        _workspaceTransitioning ||
+        (_opening && _workspacePageKey.currentState == null)) {
+      return;
+    }
+    _drainingIncoming = true;
+    try {
+      final incoming = List<IncomingDocument>.of(_incomingQueue);
+      _incomingQueue.clear();
+      final documents = <PickedDocument>[];
+      for (final item in incoming) {
+        final errorCode = item.errorCode;
+        final documentKey = item.documentKey;
+        if (errorCode != null) {
+          _notice(switch (errorCode) {
+            'not_pdf' => 'PDF以外のファイルは開けません。',
+            'permission_lost' ||
+            'not_found' => '共有されたファイルにアクセスできません。もう一度共有してください。',
+            'invalid_pdf' => 'PDFファイルを読み込めませんでした。',
+            _ => '共有されたファイルを開けませんでした。',
+          });
+        } else if (item.mimeType.toLowerCase() != 'application/pdf') {
+          _notice('PDF以外のファイルは開けません。');
+        } else if (documentKey == null || documentKey.isEmpty) {
+          _notice('共有されたファイルを開けませんでした。');
+        } else {
+          documents.add(
+            PickedDocument(
+              documentKey: documentKey,
+              displayName: item.displayName.isEmpty
+                  ? '共有されたPDF'
+                  : item.displayName,
+              readOnly: item.readOnly,
+            ),
+          );
+        }
+      }
+      if (documents.isEmpty) return;
+      final workspacePage = _workspacePageKey.currentState;
+      if (workspacePage != null) {
+        for (final document in documents) {
+          await workspacePage.openIncoming(document);
+        }
+      } else {
+        await _open(
+          () async => documents,
+          restore: false,
+          incoming: true,
+          waitForWorkspace: false,
+        );
+      }
+    } finally {
+      _drainingIncoming = false;
+      if (_incomingQueue.isNotEmpty &&
+          !_workspaceTransitioning &&
+          (!_opening || _workspacePageKey.currentState != null)) {
+        unawaited(_drainIncoming());
+      }
+    }
+  }
+
   Future<void> _open(
     Future<List<PickedDocument>> Function() selection, {
     required bool restore,
+    bool incoming = false,
+    bool waitForWorkspace = true,
   }) async {
     if (_opening || _restoring) return;
     setState(() => _opening = true);
     try {
       var opened = false;
+      var alreadyInWorkspace = false;
       for (final document in await selection()) {
         if (!mounted) return;
         try {
+          final activeWorkspace = incoming
+              ? _workspacePageKey.currentState
+              : null;
+          if (activeWorkspace != null) {
+            final added = await activeWorkspace.openIncoming(document);
+            opened = added || opened;
+            alreadyInWorkspace = added || alreadyInWorkspace;
+            continue;
+          }
           final next = await _documents.open(
             _workspace,
             document,
@@ -310,13 +424,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           }
           _workspaceChanged(next);
           opened = true;
+          if (document.readOnly) {
+            _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+          }
         } on PlatformException catch (error) {
           _fileError(error);
         } catch (_) {
           _notice('PDFを開けませんでした。');
         }
       }
-      if (opened && mounted) await _showWorkspace();
+      if (opened && mounted && !alreadyInWorkspace) {
+        await _showWorkspace(waitForClose: waitForWorkspace);
+      }
     } on PlatformException catch (error) {
       _fileError(error);
     } catch (_) {
@@ -325,6 +444,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       if (mounted) {
         setState(() => _opening = false);
         _refreshRecent();
+        if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
       }
     }
   }
@@ -356,13 +476,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _showWorkspace() async {
+  Future<void> _showWorkspace({bool waitForClose = true}) async {
     setState(() => _canResume = false);
+    _workspaceTransitioning = true;
     await _documents.recordRestored(_workspace);
     if (!mounted) return;
-    await Navigator.of(context).push(
+    final route = Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => WorkspacePage(
+          key: _workspacePageKey,
           initial: _workspace,
           ids: _ids,
           documents: _documents,
@@ -373,7 +495,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       ),
     );
-    _refreshRecent();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _workspaceTransitioning = false;
+      if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
+    });
+    if (waitForClose) {
+      await route;
+      _refreshRecent();
+    } else {
+      unawaited(route.then((_) => _refreshRecent()));
+    }
   }
 
   Future<void> _showHistory({int tab = 0, bool favorites = false}) async {
