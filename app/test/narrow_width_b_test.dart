@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/annotations/annotation_flow.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
@@ -104,6 +105,7 @@ void main() {
         title: 'pending.pdf',
         documentKey: pendingFile.uri.toString(),
         access: access,
+        settings: InMemorySettingsStore(),
         initialPage: 0,
       );
       await Future.any<void>([
@@ -128,6 +130,7 @@ void main() {
         title: 'signed.pdf',
         documentKey: signedFile.uri.toString(),
         access: access,
+        settings: InMemorySettingsStore(),
         initialPage: 0,
         temporaryDirectory: () async => directory,
         checkSignature: ({required String path}) async {

@@ -354,6 +354,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       title: widget.documents.title(key),
       documentKey: key,
       access: widget.documents.services.fileAccess,
+      settings: widget.documents.services.settings,
       initialPage: page,
     );
     if (result == null || !mounted) {

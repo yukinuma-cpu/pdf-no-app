@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../annotations/pen_presets.dart';
 import 'home_layout.dart';
 import 'reader_toolbar_layout.dart';
 
@@ -37,6 +38,8 @@ class DisplaySettings {
 }
 
 abstract interface class SettingsStore {
+  Future<PenPresets> loadPenPresets();
+  Future<void> savePenPresets(PenPresets presets);
   Future<HomeLayout> loadHomeLayout();
   Future<void> saveHomeLayout(HomeLayout layout);
   Future<ReaderToolbarLayout> loadReaderToolbarLayout();
@@ -62,6 +65,34 @@ class JsonSettingsStore implements SettingsStore {
   File get _readerToolbarFile => File('${file.path}.toolbar.json');
   File get _startupFile => File('${file.path}.startup.json');
   File get _formNoticeFile => File('${file.path}.form-notice.json');
+  File get _penPresetsFile => File('${file.path}.pen-presets.json');
+  Future<void> _penPresetsWrite = Future.value();
+
+  @override
+  Future<PenPresets> loadPenPresets() async {
+    await _penPresetsWrite;
+    try {
+      return PenPresets.fromJson(
+        jsonDecode(await _penPresetsFile.readAsString()),
+      );
+    } on FileSystemException {
+      if (await _penPresetsFile.exists()) {
+        rethrow;
+      }
+      return PenPresets.defaults();
+    } on FormatException {
+      return PenPresets.defaults();
+    }
+  }
+
+  @override
+  Future<void> savePenPresets(PenPresets presets) {
+    final write = _penPresetsWrite.then(
+      (_) => _write(_penPresetsFile, presets.toJson()),
+    );
+    _penPresetsWrite = write.catchError((Object _) {});
+    return write;
+  }
 
   @override
   Future<bool> loadFormScriptNoticeSeen() async {
@@ -223,6 +254,16 @@ class InMemorySettingsStore implements SettingsStore {
   HomeLayout layout;
   ReaderToolbarLayout readerToolbar = ReaderToolbarLayout.defaults;
   DisplaySettings display = const DisplaySettings();
+  PenPresets _penPresets = PenPresets.defaults();
+
+  @override
+  Future<PenPresets> loadPenPresets() async => _penPresets;
+
+  @override
+  Future<void> savePenPresets(PenPresets presets) async {
+    _penPresets = presets;
+  }
+
   bool _autoRestoreWorkspace = false;
   bool _formScriptNoticeSeen = false;
 
