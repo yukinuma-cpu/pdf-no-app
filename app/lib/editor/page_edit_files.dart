@@ -157,3 +157,16 @@ Future<int> writePageEdits(
     editor.dispose();
   }
 }
+
+Future<void> copyPdfForEditing(
+  FileAccessApi access,
+  String documentKey,
+  File snapshot,
+) async {
+  final input = await access.openForRead(documentKey);
+  try {
+    await File(input.path).openRead().pipe(snapshot.openWrite());
+  } finally {
+    await access.close(input.handleId);
+  }
+}
