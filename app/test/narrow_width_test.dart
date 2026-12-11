@@ -403,7 +403,7 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await _pumpFrames(tester);
 
-    await tester.tap(find.text('ライブラリ'));
+    await tester.tap(find.byType(HomeLibraryButton));
     await _pumpFrames(tester);
     expect(find.byType(LibraryPage), findsOneWidget);
   }, timeout: _timeout);
