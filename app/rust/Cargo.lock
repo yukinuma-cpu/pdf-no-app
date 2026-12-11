@@ -988,6 +988,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_imposition"
+version = "0.0.1"
+dependencies = [
+ "engine_lopdf",
+ "lopdf",
+ "pdfapp_core",
+]
+
+[[package]]
 name = "page_overlays"
 version = "0.0.1"
 dependencies = [
@@ -1197,6 +1206,7 @@ dependencies = [
  "forms",
  "image_pdf",
  "lopdf",
+ "page_imposition",
  "page_overlays",
  "pdf_optimize",
  "pdfapp_core",

@@ -10,6 +10,8 @@ import '../annotations/annotation_flow.dart';
 import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/page_edit_flow.dart';
+import '../editor/pdf_processing_dialogs.dart';
+import '../editor/pdf_processing_flow.dart';
 import '../forms/form_flow.dart';
 import '../home/settings_store.dart';
 import '../platform/file_access.dart';
@@ -295,6 +297,31 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
     await _reloadAfterEdit(key, mapPage: result.history.mappedPosition);
   }, 'ページ整理を開けませんでした。');
+
+  Future<void> _processPdf(ViewState view, {required bool compress}) =>
+      _runFileAction(() async {
+        if (_readers[view.id]?.isProtected == true) {
+          _notice(protectedPdfMessage);
+          return;
+        }
+        final key = view.documentKey;
+        final result = await processPdf(
+          context,
+          title: widget.documents.title(key),
+          documentKey: key,
+          access: widget.documents.services.fileAccess,
+          compress: compress,
+        );
+        if (result == null || !mounted) {
+          return;
+        }
+        final copy = result.copy;
+        if (copy != null) {
+          await _openOutput(copy, position: compress ? view : null);
+        } else {
+          await _reloadAfterEdit(key, mapPage: compress ? null : (_) => 0);
+        }
+      }, compress ? 'ファイルサイズを小さくできませんでした。' : 'ページを加工できませんでした。');
 
   Future<void> _annotate(ViewState view, int page) => _runFileAction(() async {
     if (_readers[view.id]?.isProtected == true) {
@@ -832,6 +859,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
                         enabled: _readers[active.id] != null,
                         value: () => _organize(active),
                         child: const Text('ページを整理'),
+                      ),
+                      PopupMenuItem(
+                        enabled: _readers[active.id] != null,
+                        value: () => _processPdf(active, compress: false),
+                        child: const Text(impositionTitle),
+                      ),
+                      PopupMenuItem(
+                        enabled: _readers[active.id] != null,
+                        value: () => _processPdf(active, compress: true),
+                        child: const Text(compressionTitle),
                       ),
                       if (Uri.tryParse(active.documentKey)?.scheme == 'file')
                         PopupMenuItem(

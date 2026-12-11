@@ -17,16 +17,11 @@ import 'pdf_save_options.dart';
 typedef OrganizerResult = ({PageHistory history, PickedDocument? copy});
 typedef PdfSignatureCheck = Future<bool> Function({required String path});
 
-Future<OrganizerResult?> organizePdf(
-  BuildContext context, {
-  required String title,
-  required String documentKey,
-  required FileAccessApi access,
-  PdfEncryptor encrypt = encryptPdf,
-  PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
-  SavedPdfValidator validateOutput = validateSavedPdf,
-  Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
-}) async {
+Future<bool?> checkPdfWriteAccess(
+  BuildContext context,
+  FileAccessApi access,
+  String documentKey,
+) async {
   // 書き込めない文書には復旧状態が無い（従来どおり書き込み可能なときだけ確認する）。
   final writable = await access.canWrite(documentKey);
   final recovery = writable
@@ -52,18 +47,30 @@ Future<OrganizerResult?> organizePdf(
     );
     return null;
   }
+  return writable;
+}
+
+Future<OrganizerResult?> organizePdf(
+  BuildContext context, {
+  required String title,
+  required String documentKey,
+  required FileAccessApi access,
+  PdfEncryptor encrypt = encryptPdf,
+  PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
+  SavedPdfValidator validateOutput = validateSavedPdf,
+  Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
+}) async {
+  final writable = await checkPdfWriteAccess(context, access, documentKey);
+  if (writable == null || !context.mounted) {
+    return null;
+  }
 
   final temporary = await temporaryDirectory();
   final directory = await temporary.createTemp('page-organizer-');
   PdfDocument? document;
   try {
     final source = File('${directory.path}/original.pdf');
-    final input = await access.openForRead(documentKey);
-    try {
-      await File(input.path).openRead().pipe(source.openWrite());
-    } finally {
-      await access.close(input.handleId);
-    }
+    await copyPdfForEditing(access, documentKey, source);
 
     var hasSignature = false;
     try {
