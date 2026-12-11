@@ -208,6 +208,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_inBackground) unawaited(_autosave?.flush());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.services.purchases?.refreshEntitlement());
+    }
   }
 
   @override

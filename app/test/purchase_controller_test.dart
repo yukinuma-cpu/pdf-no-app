@@ -8,6 +8,17 @@ import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 class _FakeGateway implements PurchaseGateway {
   @override
   bool restoreListsAllOwned = true;
+  AdRemovalEntitlement entitlement = AdRemovalEntitlement.unknown;
+  int entitlementChecks = 0;
+  Future<void> Function()? onEntitlementCheck;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
+    entitlementChecks++;
+    await onEntitlementCheck?.call();
+    return entitlement;
+  }
+
   final updates = StreamController<StorePurchaseUpdate>.broadcast(sync: true);
   StoreRestoreResult restoreResult = const StoreRestoreResult.failure();
   bool available = true;
@@ -271,6 +282,7 @@ void main() {
         await gateway.close();
       });
       expect(restoreCalls, 0);
+      expect(gateway.entitlementChecks, 1);
 
       await controller.restorePurchases();
       expect(restoreCalls, 1);
@@ -278,6 +290,149 @@ void main() {
       expect(controller.message, contains('広告削除は有効です'));
     },
   );
+
+  group('StoreKit 2 entitlement check (iOS)', () {
+    Future<(PurchaseController, _FakeGateway)> start({
+      required bool owned,
+      required AdRemovalEntitlement entitlement,
+    }) async {
+      final gateway = _FakeGateway()
+        ..restoreListsAllOwned = false
+        ..entitlement = entitlement;
+      final settings = InMemorySettingsStore()
+        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: owned);
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+      return (controller, gateway);
+    }
+
+    test('a refund reported at launch removes the entitlement', () async {
+      final (controller, _) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.revoked,
+      );
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect(controller.message, contains('取り消された'));
+    });
+
+    test('an owned entitlement at launch is applied', () async {
+      final (controller, _) = await start(
+        owned: false,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      expect(controller.isAdRemovalPurchased, isTrue);
+    });
+
+    test(
+      'offline, errors and verification failures keep the entitlement',
+      () async {
+        final (controller, gateway) = await start(
+          owned: true,
+          entitlement: AdRemovalEntitlement.unknown,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+
+        gateway.onEntitlementCheck = () async => throw StateError('offline');
+        expect(
+          await controller.refreshEntitlement(),
+          AdRemovalEntitlement.unknown,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+      },
+    );
+
+    test(
+      'returning to the foreground re-checks and applies a refund',
+      () async {
+        final (controller, gateway) = await start(
+          owned: true,
+          entitlement: AdRemovalEntitlement.owned,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+
+        gateway.entitlement = AdRemovalEntitlement.revoked;
+        await controller.refreshEntitlement();
+        expect(controller.isAdRemovalPurchased, isFalse);
+      },
+    );
+
+    test('concurrent checks share one store query', () async {
+      final (controller, gateway) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      final checksBefore = gateway.entitlementChecks;
+      final gate = Completer<void>();
+      gateway.onEntitlementCheck = () => gate.future;
+      final first = controller.refreshEntitlement();
+      final second = controller.refreshEntitlement();
+      gate.complete();
+      await Future.wait([first, second]);
+      expect(gateway.entitlementChecks, checksBefore + 1);
+    });
+
+    test('an ad-removal update triggers a re-check', () async {
+      final (controller, gateway) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.owned,
+      );
+      final checksBefore = gateway.entitlementChecks;
+      gateway.entitlement = AdRemovalEntitlement.revoked;
+      gateway.updates.add(
+        const StorePurchaseUpdate(
+          productId: PurchaseProductIds.removeAds,
+          status: StorePurchaseStatus.purchased,
+          transactionKey: 'purchase:refunded',
+          persistentTransactionId: 'purchase:refunded',
+          pendingCompletePurchase: false,
+        ),
+      );
+      await _drain();
+      await _drain();
+      expect(gateway.entitlementChecks, greaterThan(checksBefore));
+      expect(controller.isAdRemovalPurchased, isFalse);
+    });
+
+    test('android never uses the StoreKit check', () async {
+      final gateway = _FakeGateway()
+        ..entitlement = AdRemovalEntitlement.revoked;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+      expect(gateway.entitlementChecks, 0);
+      expect(
+        await controller.refreshEntitlement(),
+        AdRemovalEntitlement.unknown,
+      );
+    });
+  });
+
+  group('StoreKit 2 summary mapping', () {
+    test('only a positive revocation with nothing else counts as revoked', () {
+      expect(
+        adRemovalEntitlementFromSummary(null),
+        AdRemovalEntitlement.unknown,
+      );
+      expect(adRemovalEntitlementFromSummary({}), AdRemovalEntitlement.unknown);
+      expect(
+        adRemovalEntitlementFromSummary({'active': true, 'revoked': true}),
+        AdRemovalEntitlement.owned,
+      );
+      expect(
+        adRemovalEntitlementFromSummary({'revoked': true, 'unverified': true}),
+        AdRemovalEntitlement.unknown,
+      );
+      expect(
+        adRemovalEntitlementFromSummary({'revoked': true}),
+        AdRemovalEntitlement.revoked,
+      );
+    });
+  });
 
   test(
     'restored ad removal is kept while restored tips are not re-awarded',

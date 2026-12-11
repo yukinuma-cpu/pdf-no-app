@@ -63,9 +63,50 @@ class PurchaseController extends ChangeNotifier {
     }
     _settingsReady.complete();
     await refreshProducts();
-    if (_settingsLoaded && gateway.restoreListsAllOwned) {
+    if (!_settingsLoaded) return;
+    if (gateway.restoreListsAllOwned) {
       await _restore(userRequested: false);
+    } else {
+      await refreshEntitlement();
     }
+  }
+
+  Future<AdRemovalEntitlement>? _entitlementCheck;
+
+  /// Re-reads the store's ad-removal entitlement (iOS) and applies a refund or
+  /// revocation. Never asks for a sign-in. Concurrent calls share one check.
+  /// Call when the app returns to the foreground.
+  Future<AdRemovalEntitlement> refreshEntitlement() {
+    if (_disposed || gateway.restoreListsAllOwned) {
+      return Future.value(AdRemovalEntitlement.unknown);
+    }
+    return _entitlementCheck ??= _checkEntitlement().whenComplete(
+      () => _entitlementCheck = null,
+    );
+  }
+
+  Future<AdRemovalEntitlement> _checkEntitlement() async {
+    await _settingsReady.future;
+    if (!_settingsLoaded) return AdRemovalEntitlement.unknown;
+    final AdRemovalEntitlement result;
+    try {
+      result = await gateway.checkAdRemovalEntitlement();
+    } catch (error, stack) {
+      debugPrint('entitlement check failed: $error\n$stack');
+      return AdRemovalEntitlement.unknown;
+    }
+    if (_disposed) return result;
+    final owned = _localSettings.adRemovalPurchased;
+    if (result == AdRemovalEntitlement.owned && !owned) {
+      await _saveSettings(_localSettings.copyWith(adRemovalPurchased: true));
+      _notify();
+    } else if (result == AdRemovalEntitlement.revoked && owned) {
+      final saved = await _saveSettings(
+        _localSettings.copyWith(adRemovalPurchased: false),
+      );
+      if (saved) _setMessage('広告削除の購入が取り消されたため、広告を表示します。');
+    }
+    return result;
   }
 
   PurchaseSettings _localSettings = PurchaseSettings();
@@ -156,7 +197,8 @@ class PurchaseController extends ChangeNotifier {
         return;
       }
       if (!gateway.restoreListsAllOwned) {
-        if (userRequested) {
+        final entitlement = await refreshEntitlement();
+        if (userRequested && entitlement != AdRemovalEntitlement.revoked) {
           _setMessage(
             _localSettings.adRemovalPurchased
                 ? '広告削除は有効です。応援（チップ）は復元できません。'
@@ -229,6 +271,13 @@ class PurchaseController extends ChangeNotifier {
         } else {
           _purchasing.remove(update.productId);
         }
+      }
+      if (update.productId == PurchaseProductIds.removeAds &&
+          !gateway.restoreListsAllOwned &&
+          !_restoreInProgress &&
+          (update.status == StorePurchaseStatus.purchased ||
+              update.status == StorePurchaseStatus.restored)) {
+        unawaited(refreshEntitlement());
       }
       if (update.pendingCompletePurchase &&
           !_completedThisRun.contains(update.transactionKey)) {

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:in_app_purchase/in_app_purchase.dart' as iap;
 
 // These are test placeholders. The owner must replace them with registered
@@ -58,6 +59,13 @@ class StoreProductQuery {
   final String? errorMessage;
 }
 
+/// The ad-removal entitlement as the store currently reports it.
+///
+/// Only [revoked] may take a local entitlement away: it means the store
+/// positively reported a refund or revocation. Offline, network or
+/// verification failures and "nothing found yet" are [unknown].
+enum AdRemovalEntitlement { owned, revoked, unknown }
+
 class StoreRestoreResult {
   const StoreRestoreResult.success() : succeeded = true;
   const StoreRestoreResult.failure() : succeeded = false;
@@ -83,6 +91,10 @@ abstract interface class PurchaseGateway {
   /// results may arrive after the call completes, so on iOS restoring is
   /// user-initiated and never revokes.
   bool get restoreListsAllOwned;
+
+  /// Checks the ad-removal entitlement without any sign-in prompt. Used where
+  /// [restoreListsAllOwned] is false (iOS, StoreKit 2).
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement();
 }
 
 class StorePurchaseGateway implements PurchaseGateway {
@@ -91,9 +103,29 @@ class StorePurchaseGateway implements PurchaseGateway {
 
   final iap.InAppPurchase _store;
 
+  static const _entitlements = MethodChannel('pdfnoapp/entitlements');
+
   @override
   bool get restoreListsAllOwned =>
       defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return AdRemovalEntitlement.unknown;
+    }
+    try {
+      final summary = await _entitlements.invokeMapMethod<String, bool>(
+        'productTransactions',
+        {'productId': PurchaseProductIds.removeAds},
+      );
+      return adRemovalEntitlementFromSummary(summary);
+    } catch (error) {
+      debugPrint('entitlement check failed: $error');
+      return AdRemovalEntitlement.unknown;
+    }
+  }
+
   final _products = <String, iap.ProductDetails>{};
   final _pendingCompletion = <String, iap.PurchaseDetails>{};
   final _completed = <String>{};
@@ -193,4 +225,18 @@ class StorePurchaseGateway implements PurchaseGateway {
     _completed.add(purchase.transactionKey);
     _pendingCompletion.remove(purchase.transactionKey);
   }
+}
+
+/// Maps the native StoreKit 2 summary to an entitlement. Revocation counts only
+/// when the store reported it for a verified transaction and nothing active or
+/// unverified remains: an unverified transaction might be the valid one.
+@visibleForTesting
+AdRemovalEntitlement adRemovalEntitlementFromSummary(
+  Map<String, bool>? summary,
+) {
+  if (summary == null) return AdRemovalEntitlement.unknown;
+  if (summary['active'] == true) return AdRemovalEntitlement.owned;
+  if (summary['unverified'] == true) return AdRemovalEntitlement.unknown;
+  if (summary['revoked'] == true) return AdRemovalEntitlement.revoked;
+  return AdRemovalEntitlement.unknown;
 }

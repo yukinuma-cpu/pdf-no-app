@@ -10,6 +10,17 @@ import 'package:pdf_no_app/purchase/purchase_page.dart';
 class _FakeGateway implements PurchaseGateway {
   @override
   bool restoreListsAllOwned = true;
+  AdRemovalEntitlement entitlement = AdRemovalEntitlement.unknown;
+  int entitlementChecks = 0;
+  Future<void> Function()? onEntitlementCheck;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
+    entitlementChecks++;
+    await onEntitlementCheck?.call();
+    return entitlement;
+  }
+
   final updates = StreamController<StorePurchaseUpdate>.broadcast(sync: true);
   final completed = <String>[];
 

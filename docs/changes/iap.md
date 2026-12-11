@@ -12,5 +12,14 @@
 - Flutter 公式 `in_app_purchase` 3.3.2（BSD-3-Clause）を課金プラットフォームのアダプターとして追加。Dart/Flutter パッケージのライセンスは Flutter `LicenseRegistry` が pub パッケージから収集し、`showLicensePage` で表示される。`tool/gen_third_party_licenses.py` は Dart パッケージを対象外とする既存仕様のため変更不要。
 - StoreKit Configuration は Xcode のローカル Sandbox テスト専用のプレースホルダ商品を定義。本番商品 ID と価格ではない。
 
-## 補足（レビューで変更）
-- 起動時の自動照会と「照会で見つからなければ権利を外す」（返金の反映）は Android のみ。iOS の StoreKit の復元は Apple ID のパスワードを求めることがあり、結果が呼び出し完了後に届くこともあるため、iOS では復元を利用者の操作時だけ行い、権利は外さない。iOS で返金を反映するには StoreKit 2 の現在の権利照会が必要で、公開後の改善候補とする。
+## 返金・取り消しの反映（2026-12-12 オーナー指示で R1 に含める）
+- Android: 起動時に購入照会（Play Billing、サインイン不要）。照会が成功して広告削除が無ければ権利を外す。照会の失敗・ストア未接続では外さない。
+- iOS: StoreKit 2 の現在の権利（`Transaction.currentEntitlements`）と取引履歴（`Transaction.all` の `revocationDate`）を、起動時・アプリ復帰時・広告削除の購入更新を受けたとき・「購入を復元」の後に照会する（`pdfnoapp/entitlements`、`AppDelegate.swift`）。どれも端末のキャッシュを読むだけで Apple ID のサインインを求めない（`AppStore.sync()` は使わない）。
+- 権利を外すのは、検証済みの取引に取り消しが記録され、有効な権利も未検証の取引も無いときだけ。オフライン・通信エラー・検証失敗・「まだ見つからない」は「不明」として何もしない。
+- 照会は多重実行しない（実行中の照会を共有）。
+- 商品種別: 広告削除は非消耗型（`buyNonConsumable`、StoreKit Configuration で NonConsumable）、応援は繰り返し購入できる消耗型（`buyConsumable(autoConsume: true)`、Consumable）。
+
+## REAL_DEVICE（返金）
+- Xcode の StoreKit Configuration で広告削除を購入し、Debug > StoreKit > Manage Transactions で返金（Refund Purchases）→ アプリを前面に戻すと広告が戻り「取り消された」旨が出る。機内モードでは権利が維持される。
+- Sandbox: 購入後に Sandbox の返金テスト（App Store Connect の Sandbox テスター設定または Apple のテスト手順）で取り消し、起動時・復帰時に反映されることを確認する。
+- Android: License testing で購入し、Play Console から返金・取り消し → 再起動で広告が戻る。オフラインでは維持。
