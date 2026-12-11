@@ -23,3 +23,8 @@
 - Xcode の StoreKit Configuration で広告削除を購入し、Debug > StoreKit > Manage Transactions で返金（Refund Purchases）→ アプリを前面に戻すと広告が戻り「取り消された」旨が出る。機内モードでは権利が維持される。
 - Sandbox: 購入後に Sandbox の返金テスト（App Store Connect の Sandbox テスター設定または Apple のテスト手順）で取り消し、起動時・復帰時に反映されることを確認する。
 - Android: License testing で購入し、Play Console から返金・取り消し → 再起動で広告が戻る。オフラインでは維持。
+
+## Android の支払い待ち（PENDING）（#91 のレビュー指摘）
+- Play の購入照会は支払い待ちの購入も「restored」で返すため、`purchaseState == pending` のものは保留扱いにし、権利を与えず acknowledge もしない。
+- 支払い済みなのに消費されていない応援（再起動後に支払いが完了した、消費に失敗した）は、照会で届いたときにお礼を一度だけ表示して消費する。消費に失敗したら次の照会で再試行する。これで同じ応援を再び購入できる。
+- iOS（StoreKit）の応援は消費の対象外（従来どおり）。

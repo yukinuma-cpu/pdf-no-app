@@ -1,6 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:in_app_purchase/in_app_purchase.dart' show PurchaseStatus;
+import 'package:in_app_purchase_android/billing_client_wrappers.dart'
+    show PurchaseStateWrapper, PurchaseWrapper;
+import 'package:in_app_purchase_android/in_app_purchase_android.dart'
+    show GooglePlayPurchaseDetails;
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
@@ -61,6 +66,15 @@ class _FakeGateway implements PurchaseGateway {
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completions.add(purchase.transactionKey);
+  }
+
+  final consumptions = <String>[];
+  bool failConsumption = false;
+
+  @override
+  Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
+    if (failConsumption) throw StateError('consume failed');
+    consumptions.add(purchase.transactionKey);
   }
 
   void emit(
@@ -548,4 +562,153 @@ void main() {
       expect(gateway.buyCalls, 1);
     },
   );
+
+  group('Google Play leftover support payments', () {
+    test('a paid but unconsumed tip is thanked once and consumed', () async {
+      final gateway = _FakeGateway();
+      final settings = InMemorySettingsStore();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'late-tip',
+      );
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'late-tip',
+      );
+      await _drain();
+      expect(controller.message, '応援ありがとうございます。');
+      expect(gateway.consumptions, ['key:late-tip']);
+      expect(gateway.completions, isEmpty);
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect((await settings.loadPurchaseSettings()).processedTransactionIds, {
+        'purchase:late-tip',
+      });
+    });
+
+    test(
+      'an already thanked tip is consumed without a second thanks',
+      () async {
+        final gateway = _FakeGateway();
+        final settings = InMemorySettingsStore()
+          ..purchaseSettings = PurchaseSettings(
+            processedTransactionIds: {'purchase:old-tip'},
+          );
+        final controller = await _controller(gateway, settings: settings);
+        addTearDown(() async {
+          controller.dispose();
+          await gateway.close();
+        });
+
+        gateway.emit(
+          PurchaseProductIds.supportMedium,
+          StorePurchaseStatus.restored,
+          'old-tip',
+          complete: false,
+        );
+        await _drain();
+        expect(gateway.consumptions, ['key:old-tip']);
+        expect(controller.message, isNot('応援ありがとうございます。'));
+      },
+    );
+
+    test('a failed consumption is retried on a later report', () async {
+      final gateway = _FakeGateway()..failConsumption = true;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportLarge,
+        StorePurchaseStatus.restored,
+        'stuck-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, isEmpty);
+      gateway.failConsumption = false;
+      gateway.emit(
+        PurchaseProductIds.supportLarge,
+        StorePurchaseStatus.restored,
+        'stuck-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, ['key:stuck-tip']);
+    });
+
+    test('StoreKit restored tips are never consumed', () async {
+      final gateway = _FakeGateway()..restoreListsAllOwned = false;
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.supportSmall,
+        StorePurchaseStatus.restored,
+        'ios-tip',
+      );
+      await _drain();
+      expect(gateway.consumptions, isEmpty);
+      expect(controller.message, isNot('応援ありがとうございます。'));
+    });
+  });
+
+  group('Google Play pending purchases', () {
+    GooglePlayPurchaseDetails playPurchase(PurchaseStateWrapper state) =>
+        GooglePlayPurchaseDetails.fromPurchase(
+          PurchaseWrapper(
+            orderId: 'GPA.0000',
+            packageName: 'jp.pdfnoapp.app',
+            purchaseTime: 0,
+            purchaseToken: 'token',
+            signature: 'sig',
+            products: const [PurchaseProductIds.removeAds],
+            isAutoRenewing: false,
+            originalJson: '{}',
+            isAcknowledged: false,
+            purchaseState: state,
+          ),
+        ).single..status = PurchaseStatus.restored;
+
+    test('a purchase awaiting payment is recognised as pending', () {
+      expect(
+        isPlayPendingPurchase(playPurchase(PurchaseStateWrapper.pending)),
+        isTrue,
+      );
+      expect(
+        isPlayPendingPurchase(playPurchase(PurchaseStateWrapper.purchased)),
+        isFalse,
+      );
+    });
+
+    test('a pending ad removal grants nothing and is not completed', () async {
+      final gateway = _FakeGateway();
+      final controller = await _controller(gateway);
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.close();
+      });
+
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.pending,
+        'unpaid',
+        complete: false,
+      );
+      await _drain();
+      expect(controller.isAdRemovalPurchased, isFalse);
+      expect(gateway.completions, isEmpty);
+      expect(gateway.consumptions, isEmpty);
+    });
+  });
 }

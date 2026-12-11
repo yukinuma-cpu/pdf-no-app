@@ -279,7 +279,20 @@ class PurchaseController extends ChangeNotifier {
               update.status == StorePurchaseStatus.restored)) {
         unawaited(refreshEntitlement());
       }
-      if (update.pendingCompletePurchase &&
+      final consumeLeftoverSupport =
+          gateway.restoreListsAllOwned &&
+          update.status == StorePurchaseStatus.restored &&
+          PurchaseProductIds.support.contains(update.productId);
+      if (consumeLeftoverSupport &&
+          !_completedThisRun.contains(update.transactionKey)) {
+        try {
+          await gateway.consumePurchase(update);
+          _completedThisRun.add(update.transactionKey);
+        } catch (error, stack) {
+          // Retried at the next launch's purchase query.
+          debugPrint('support consumption failed: $error\n$stack');
+        }
+      } else if (update.pendingCompletePurchase &&
           !_completedThisRun.contains(update.transactionKey)) {
         try {
           await gateway.completePurchase(update);
@@ -313,12 +326,16 @@ class PurchaseController extends ChangeNotifier {
 
   Future<void> _deliverCompleted(StorePurchaseUpdate update) async {
     if (update.status == StorePurchaseStatus.restored &&
-        update.productId != PurchaseProductIds.removeAds) {
+        update.productId != PurchaseProductIds.removeAds &&
+        !gateway.restoreListsAllOwned) {
       if (_userRequestedRestore) {
         _setMessage('応援（チップ）は復元できません。');
       }
       return;
     }
+    // On Google Play a restored support payment is one that was paid but never
+    // consumed (it completed after a restart, or consumption failed). It is
+    // thanked once here and consumed in _handleUpdate so it can be bought again.
     if (update.productId != PurchaseProductIds.removeAds &&
         !PurchaseProductIds.support.contains(update.productId)) {
       _setMessage(PurchaseMessages.purchaseFailed);

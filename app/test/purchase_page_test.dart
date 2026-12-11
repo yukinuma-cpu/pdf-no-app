@@ -47,6 +47,9 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completed.add(purchase.transactionKey);
   }
+
+  @override
+  Future<void> consumePurchase(StorePurchaseUpdate purchase) async {}
 }
 
 void main() {
