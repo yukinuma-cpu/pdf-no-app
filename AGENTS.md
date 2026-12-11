@@ -47,3 +47,9 @@
 
 ## 6. 作業割当（並行作業の衝突防止）
 並行作業中のタスクは `docs/PROGRESS.md` の「進行中タスク」表に、ブランチ・担当・触るディレクトリを書く。表にあるディレクトリを別タスクが同時に変更しない。
+
+## 7. Git 操作の失敗を隠さない（2026-12-11 の事故から。[記録](docs/incidents/2026-12-11-git-fetch-stray-refs.md)）
+- Git 操作が失敗したら、その結果に依存する後続処理（マージ・push・PR 作成・CI 起動）を実行しない。`&&` でつなぐか終了コードを確認する。
+- develop との同期は `sha=$(bash scripts/git_sync_develop.sh) || exit 1; git merge "$sha"` の形で行う。fetch の成功と、取得した `origin/develop` がリモートの先頭（`git ls-remote`）と一致することを確かめてからマージする。
+- エラー出力を `2>/dev/null` や `-q` で捨てない。失敗の原因は `docs/incidents/` か PR 本文に記録する。
+- 生成コードやライセンスの生成を変えたときは、キャッシュなしの `clean-build` ワークフローが通ることを確認する（ADR-0011）。
