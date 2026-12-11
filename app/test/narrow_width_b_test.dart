@@ -19,6 +19,15 @@ import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
 const _narrowSize = Size(320, 480);
 const _timeout = Timeout(Duration(seconds: 60));
 
+// CI でこのファイルの全テストが 60 秒タイムアウトした（run 48778315004 /
+// 48783110405）。どの段階で止まるかを特定するための段階ログと段階タイムアウト。
+const _stepTimeout = Duration(seconds: 15);
+
+void _step(String label) {
+  // ignore: avoid_print
+  print('[narrow_width_b ${DateTime.now().toIso8601String()}] $label');
+}
+
 void _setViewport(WidgetTester tester) {
   tester.view.physicalSize = _narrowSize;
   tester.view.devicePixelRatio = 1;
@@ -38,6 +47,7 @@ Widget _wrapApp(Widget home, {List<NavigatorObserver> observers = const []}) =>
     );
 
 Future<void> _pumpFrames(WidgetTester tester) async {
+  _step('pumpFrames');
   await tester.pump();
   expect(tester.takeException(), isNull);
   await tester.pump(const Duration(milliseconds: 300));
@@ -65,6 +75,7 @@ void main() {
   testWidgets('annotation flow warnings fit at 320x480 with textScaler 1.3', (
     tester,
   ) async {
+    _step('test1: start');
     _setViewport(tester);
     final directory = Directory.systemTemp.createTempSync('narrow-annotation-');
     addTearDown(() => directory.deleteSync(recursive: true));
@@ -104,16 +115,20 @@ void main() {
         access: access,
         initialPage: 0,
       );
+      _step('pending: editAnnotations started');
       await Future.any<void>([
         observer.nextDialog.future,
         pendingResult.then<void>((_) {}),
-      ]);
+      ]).timeout(_stepTimeout);
+      _step('pending: dialog or result');
     });
     expect(find.text('前回の保存が中断されました'), findsOneWidget);
     await _tap(tester, _dialogText('閉じる'));
+    _step('pending: closed');
     await tester.runAsync(() async {
-      expect(await pendingResult, isNull);
+      expect(await pendingResult.timeout(_stepTimeout), isNull);
     });
+    _step('pending: result null');
 
     late Future<AnnotationEditResult?> signedResult;
     observer.watchNextDialog();
@@ -130,21 +145,26 @@ void main() {
           return true;
         },
       );
+      _step('signed: editAnnotations started');
       await Future.any<void>([
         observer.nextDialog.future,
         signedResult.then<void>((_) {}),
-      ]);
+      ]).timeout(_stepTimeout);
+      _step('signed: dialog or result');
     });
     expect(find.text('電子署名付きの PDF です'), findsOneWidget);
     await _tap(tester, _dialogText('閉じる'));
+    _step('signed: closed');
     await tester.runAsync(() async {
-      expect(await signedResult, isNull);
+      expect(await signedResult.timeout(_stepTimeout), isNull);
     });
+    _step('signed: result null');
   }, timeout: _timeout);
 
   testWidgets(
     'editor dialogs fit and remain operable at 320x480 with textScaler 1.3',
     (tester) async {
+      _step('test2: start');
       _setViewport(tester);
       await tester.pumpWidget(
         _wrapApp(
@@ -315,6 +335,7 @@ void main() {
   testWidgets(
     'annotation dialogs and list sheet fit and remain operable at 320x480 with textScaler 1.3',
     (tester) async {
+      _step('test3: start');
       _setViewport(tester);
       final store = _NarrowAnnotationStore();
       for (var index = 0; index < 18; index++) {
