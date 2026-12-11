@@ -8,7 +8,7 @@ import 'package:pdf_no_app/platform/file_access.dart';
 
 void main() {
   const channel = MethodChannel('pdfnoapp/file_access');
-  final messenger = TestDefaultBinaryMessengerBinding.ensureInitialized()
+  final messenger = TestWidgetsFlutterBinding.ensureInitialized()
       .defaultBinaryMessenger;
 
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
