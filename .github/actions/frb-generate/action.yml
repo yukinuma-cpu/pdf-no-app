@@ -8,8 +8,8 @@ inputs:
     description: Restore the cached code generator. Set 'false' to verify a clean environment.
     default: 'true'
   save-cache:
-    description: Save the code generator on a cache miss when caching is enabled.
-    default: 'true'
+    description: Save the code generator on a cache miss when caching is enabled. Callers pass true only on develop (D-020).
+    default: 'false'
 runs:
   using: composite
   steps:
