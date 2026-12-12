@@ -36,6 +36,7 @@ Future<AnnotationEditResult?> editAnnotations(
 }) async {
   Directory? directory;
   EditAutosave? autosave;
+  Object? routeResult;
   AnnotationSession? session;
   ValueNotifier<PdfDocument>? preview;
   String? previewPath;
@@ -206,61 +207,57 @@ Future<AnnotationEditResult?> editAnnotations(
       }
     }
 
-    final route = MaterialPageRoute<AnnotationEditResult>(
+    final route = MaterialPageRoute<Object>(
       builder: (context) => EditActivity(
         autosave: tracker,
         child: ValueListenableBuilder(
           valueListenable: current,
-          builder: (context, document, _) =>
-              AnnotationsPage<AnnotationEditResult>(
-                title: title,
-                initialPage: initialPage,
-                pages: pages,
-                preview: (page) => PdfPageView(
-                  key: ObjectKey(document),
-                  document: document,
-                  pageNumber: page + 1,
-                  decoration: const BoxDecoration(color: Colors.white),
-                ),
-                store: _SessionStore(editing),
-                settings: settings,
-                textSource: _PdfrxTextSource(current, pages),
-                onEdited: tracker?.changed,
-                restored: restored != null,
-                refreshPreview: refreshPreview,
-                canOverwrite: writable,
-                save: (name) async {
-                  final path = nextOutput();
-                  await editing.save(path: path);
-                  if (name == null) {
-                    await writeBackVerifiedPdf(
-                      access,
-                      documentKey,
-                      path,
-                      expectedOriginal: source.path,
-                      pageCount: count,
-                      validate: validateOutput,
-                    );
-                    return (copy: null);
-                  }
-                  await requireValidSavedPdf(path, count, validateOutput);
-                  final copy = await createPdf(name, (output) async {
-                    await File(path).copy(output);
-                  });
-                  return (copy: copy);
-                },
-              ),
+          builder: (context, document, _) => AnnotationsPage<Object>(
+            title: title,
+            initialPage: initialPage,
+            pages: pages,
+            preview: (page) => PdfPageView(
+              key: ObjectKey(document),
+              document: document,
+              pageNumber: page + 1,
+              decoration: const BoxDecoration(color: Colors.white),
+            ),
+            store: _SessionStore(editing),
+            settings: settings,
+            textSource: _PdfrxTextSource(current, pages),
+            onEdited: tracker?.changed,
+            restored: restored != null,
+            refreshPreview: refreshPreview,
+            canOverwrite: writable,
+            discardResult: EditExit.discarded,
+            save: (name) async {
+              final path = nextOutput();
+              await editing.save(path: path);
+              if (name == null) {
+                await writeBackVerifiedPdf(
+                  access,
+                  documentKey,
+                  path,
+                  expectedOriginal: source.path,
+                  pageCount: count,
+                  validate: validateOutput,
+                );
+                return (copy: null);
+              }
+              await requireValidSavedPdf(path, count, validateOutput);
+              final copy = await createPdf(name, (output) async {
+                await File(path).copy(output);
+              });
+              return (copy: copy);
+            },
+          ),
         ),
       ),
     );
     if (!context.mounted) return null;
-    final result = await Navigator.of(context).push(route);
+    routeResult = await Navigator.of(context).push(route);
     await route.completed;
-    if (restored != null && result != null) {
-      await autosave?.close(clear: true);
-      autosave = null;
-    }
-    return result;
+    return routeResult is AnnotationEditResult ? routeResult : null;
   } catch (error) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
@@ -268,7 +265,9 @@ Future<AnnotationEditResult?> editAnnotations(
     }
     return null;
   } finally {
-    await autosave?.close(clear: restored == null);
+    await autosave?.close(
+      clear: shouldClearEditDraft<AnnotationEditResult>(routeResult),
+    );
     try {
       session?.dispose();
       await preview?.value.dispose();

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../annotations/annotation_geometry.dart';
 import '../editor/edit_autosave.dart';
 import '../editor/page_organizer.dart';
+import '../editor/unsaved_edit_dialog.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/forms_api.dart';
 import 'form_errors.dart';
@@ -25,6 +26,7 @@ class FormsPage<T extends Object> extends StatefulWidget {
     required this.preview,
     required this.store,
     required this.canOverwrite,
+    this.discardResult,
     required this.save,
     this.refreshPreview,
     this.autosave,
@@ -37,6 +39,7 @@ class FormsPage<T extends Object> extends StatefulWidget {
   final Widget Function(int page) preview;
   final FormStore store;
   final bool canOverwrite;
+  final T? discardResult;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
   final EditAutosave? autosave;
@@ -490,26 +493,16 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       return;
     }
     _confirmingDiscard = true;
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('変更を破棄しますか？'),
-        content: const Text('入力した内容は保存されていません。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('破棄'),
-          ),
-        ],
-      ),
-    );
+    final action = await askUnsavedEditAction(context);
     _confirmingDiscard = false;
-    if (mounted && discard == true) {
-      Navigator.pop(context);
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    switch (action) {
+      case UnsavedEditAction.discard:
+        Navigator.pop(context, widget.discardResult);
+      case UnsavedEditAction.save:
+        _save(asCopy: !widget.canOverwrite);
+      case null:
+        break;
     }
   }
 
