@@ -30,6 +30,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Test Lab performance runs build the instrumentation APKs in profile mode.
+    testBuildType = (project.findProperty("pdfTestBuildType") as String?) ?: "debug"
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

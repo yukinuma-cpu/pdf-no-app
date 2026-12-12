@@ -372,7 +372,8 @@ jobs:
             mkdir -p "$RUNNER_TEMP/android-logs";
             (adb logcat -b all -v threadtime > "$RUNNER_TEMP/android-logs/logcat.txt" 2>&1 &);
             (while adb get-state > /dev/null 2>&1; do sleep 5; done; date -u '+%FT%TZ emulator lost' > "$RUNNER_TEMP/android-logs/emulator-lost.txt"; free -m >> "$RUNNER_TEMP/android-logs/emulator-lost.txt"; ps aux --sort=-rss | head -15 >> "$RUNNER_TEMP/android-logs/emulator-lost.txt") &
-            flutter test integration_test --no-uninstall --reporter expanded || status=$?;
+            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' -print);
+            flutter test $tests --no-uninstall --reporter expanded || status=$?;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
