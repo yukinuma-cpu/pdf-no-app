@@ -463,16 +463,19 @@ jobs:
           # logcat runs in the background for the whole test so a vanished emulator
           # (#152) leaves its last minutes behind; the watcher records when adb
           # loses the device.
+          # The phone-only offline test runs here while the emulator is still alive
+          # (tool/ci/android_offline_test.sh; the runner executes script lines one by one).
           script: >-
             status=0;
             mkdir -p "$RUNNER_TEMP/android-logs";
             (adb logcat -b all -v threadtime > "$RUNNER_TEMP/android-logs/logcat.txt" 2>&1 &);
             (while adb get-state > /dev/null 2>&1; do sleep 5; done; date -u '+%FT%TZ emulator lost' > "$RUNNER_TEMP/android-logs/emulator-lost.txt"; free -m >> "$RUNNER_TEMP/android-logs/emulator-lost.txt"; ps aux --sort=-rss | head -15 >> "$RUNNER_TEMP/android-logs/emulator-lost.txt") &
-            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' -print);
+            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' ! -name 'offline_test.dart' -print);
             flutter test $tests --no-uninstall --reporter expanded || status=$?;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
+            if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
             exit "$status"
       - if: always()
         uses: actions/upload-artifact@v4
