@@ -45,6 +45,7 @@ permissions:
 env:
   FLUTTER_CHANNEL: stable
   STARTUP: ${{ inputs.startup || startsWith(github.ref_name, 'testlab/startup-') }}
+  STARTUP_XCODE_VERSION: '26.2'
   ANDROID_TEST_TYPE: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
   # Performance numbers are only meaningful from an AOT build (profile).
   ANDROID_VARIANT: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'debug' }}
@@ -66,7 +67,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ env.STARTUP == 'true' && '21' || '17' }}
           cache: gradle
           cache-dependency-path: |
             app/android/**/*.gradle*
@@ -316,14 +317,26 @@ jobs:
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。
       # watchPerformance uses the Dart VM service, which is absent in release.
+      - name: Select Test Lab Xcode for startup
+        if: env.STARTUP == 'true'
+        run: |
+          developer_dir="/Applications/Xcode_$STARTUP_XCODE_VERSION.app/Contents/Developer"
+          test -d "$developer_dir"
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - run: flutter build ios --config-only "--$IOS_BUILD_MODE" --no-codesign "$ENTRY"
       - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
         working-directory: app/ios
         run: |
+          destination=()
+          if [ "$STARTUP" = true ]; then
+            xcodebuild -version
+            destination=(-destination 'generic/platform=iOS')
+          fi
           xcodebuild build-for-testing \
             -workspace Runner.xcworkspace -scheme "$IOS_SCHEME" \
             -xcconfig Flutter/Release.xcconfig -configuration "$IOS_CONFIGURATION" \
             -derivedDataPath ../build/ios_integ -sdk iphoneos \
+            "${destination[@]}" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
@@ -334,9 +347,10 @@ jobs:
         run: |
           ls
           if [ "$STARTUP" = true ]; then
-            codesign --verify --deep --verbose "$IOS_CONFIGURATION-iphoneos/RunnerUITests-Runner.app"
+            python3 "$GITHUB_WORKSPACE/scripts/package-ios-startup.py" "$GITHUB_WORKSPACE/ios_tests.zip"
+          else
+            zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
           fi
-          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
           ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -373,14 +387,32 @@ jobs:
         run: |
           gcloud firebase test ios models list --format=json > ios-models.json
           # iOS の formFactor は PHONE / TABLET。対応 OS の最新を持つ端末を選ぶ。
-          pick=$(jq -r --arg factor "$FACTOR" '
+          compatible='null'
+          if [ "$STARTUP" = true ]; then
+            gcloud firebase test ios versions list --format=json > ios-versions.json
+            compatible=$(jq -c --arg xcode "$STARTUP_XCODE_VERSION" '
+              [ .[] | select((.supportedXcodeVersionIds // []) | index($xcode)) | .id ]
+            ' ios-versions.json)
+          fi
+          pick=$(jq -r --arg factor "$FACTOR" --argjson compatible "$compatible" '
             [ .[] | select(.formFactor == $factor)
+              | .supportedVersionIds |= map(select(. as $version |
+                  $compatible == null or ($compatible | index($version))))
+              | select(.supportedVersionIds | length > 0)
               | {id, v: (.supportedVersionIds | map(split(".") | map(tonumber)) | max | map(tostring) | join("."))} ]
             | sort_by(.v | split(".") | map(tonumber)) | reverse | .[0] | "\(.id) \(.v)"' ios-models.json)
           if [ -z "$pick" ] || [ "$pick" = "null null" ]; then
+            if [ "$STARTUP" = true ]; then
+              echo "::error::Xcode $STARTUP_XCODE_VERSION に対応する iOS $FACTOR が見つかりません"
+              cat ios-versions.json
+              exit 1
+            fi
             echo "::error::iOS $FACTOR の端末が見つかりません"; exit 1
           fi
           read -r model version <<< "$pick"
+          if [ "$STARTUP" = true ]; then
+            echo "Xcode: $STARTUP_XCODE_VERSION (build and Test Lab)" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "端末: iOS $FACTOR $model $version" >> "$GITHUB_STEP_SUMMARY"
@@ -391,7 +423,7 @@ jobs:
         run: |
           startup_args=()
           if [ "$STARTUP" = true ]; then
-            startup_args=(--num-flaky-test-attempts=0 --no-record-video)
+            startup_args=(--num-flaky-test-attempts=0 --no-record-video --xcode-version "$STARTUP_XCODE_VERSION")
           fi
           set +e
           gcloud firebase test ios run \
