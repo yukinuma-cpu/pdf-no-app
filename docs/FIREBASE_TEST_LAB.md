@@ -11,7 +11,7 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
 
 ## 実行
 
-- GitHub Actions の `firebase-test-lab` で **Run workflow** を選ぶ（ワークフローが `main` に入った後）。Android と iOS の実機で結合テストを流す場合は `test_type=instrumentation`、`platform=both`、`form=PHYSICAL` を指定し、`ios_entry` は既定の `integration_test/all_test.dart` を使う。片方だけなら `platform=android` または `platform=ios` を選ぶ。
+- GitHub Actions の `firebase-test-lab` で **Run workflow** を選ぶ（既定ブランチ `develop` の定義を使用。D-020）。Android と iOS の実機で結合テストを流す場合は `test_type=instrumentation`、`platform=both`、`form=PHYSICAL` を指定し、`ios_entry` は既定の `integration_test/all_test.dart` を使う。片方だけなら `platform=android` または `platform=ios` を選ぶ。
 - Android はアプリ APK とテスト APK を Actions 上でビルドし、`all_test.dart` を instrumentation で実行する。指定の `form`（`PHYSICAL` / `VIRTUAL`）で API 30 以上をサポートするスマホ・タブレットを一覧から各 1 台選ぶ。既定の `test_type=robo` はアプリ APK の自動探索を行う。
 - iOS は `ios_entry` を XCTest に組み込み、iPhone 実機 1 台で実行する。`form=VIRTUAL` は Android に適用される。
 - `testlab/**` への push でも起動する。push 時は Android が Robo（`testlab/instr-*` は instrumentation）、iOS が `all_test.dart`。`testlab/android-*` は Android のみ、`testlab/ios-*` は iOS のみを実行する。
@@ -46,6 +46,8 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
   - Android は APK の作り方を Flutter 公式手順に揃え、Orchestrator・性能計測・動画を無効化。
 - 2026-12-11 再実行（run 48604186789）: **3 台とも Passed**。Android `yogi`（API 37）13 件・`tangorpro`（API 36）13 件、iPhone SE 3（iOS 26.3）の XCTest 1 件（all_test.dart 全体）。注釈 4 種の保存・再読込を実機で確認。
 
+- [PR #79](https://github.com/yukinuma-cpu/pdf-no-app/pull/79) で iPhone 実機のテスト入力が欄に届かない場合の対策を統合した。正しいパスワードと誤ったパスワードの手入力は [RD-29](REAL_DEVICE_CHECKLIST.md#rd-29-iphone-のパスワード手入力) と [#141](https://github.com/yukinuma-cpu/pdf-no-app/issues/141) を参照。
+
 ## iOS の制約
 
 - Test Lab の iOS 端末は 2026-12 時点で iPhone 16 Pro（iOS 18.3）と iPhone SE 3（iOS 18.4 / 26.3）のみ。**iPad はない**ため、iPad の実機確認は BrowserStack で行う。
@@ -54,3 +56,46 @@ Android の実機・仮想端末と iPhone の実機を Firebase Test Lab でテ
 ## 注意
 
 - gcloud の出力によると Firebase Test Lab は非推奨で、**2027-09-30 に完全終了**する。後継は Google Cloud の Developer Device Platform。ストア公開（M6）までは Test Lab を使い、移行は終了前に別タスクで行う（移行先の無料枠は未確認）。
+
+## 実機性能計測
+
+対象は [#174](https://github.com/yukinuma-cpu/pdf-no-app/issues/174)。[REQUIREMENTS §4](REQUIREMENTS.md#4-非機能要件初期目標値pocで検証し確定する) の暫定値を参照。
+
+### 計測項目と目標
+
+| 結果のキー | 計測区間・条件 | 暫定目標 | 適用範囲・空欄の理由 |
+| --- | --- | --- | --- |
+| `startup_to_home_ms` | Dart の製品版 `main()` 呼び出し直前から、ホームの「PDFを開く」ボタンが表示されて有効になるまで | | ホーム単体の目標値は未定。OS のプロセス起動とテストランナーの初期化は計測区間外。 |
+| `open_to_first_page_ms` | 共有受信チャネルに合成 PDF の URI を渡してから、ビューアの合成済みレイヤーに 1 ページ目の識別色が現れるまで | | PDF を開いてからの単独目標は未定。要件の 1.0 秒は中位端末での起動から一般的な 100 ページ PDF の初回表示まで。今回の区間・文書とは条件が異なる。 |
+| `scroll_avg_ms` / `scroll_p90_ms` / `scroll_p99_ms` / `scroll_jank_fraction` | ビューアで 800 ms の上方向ドラッグを 5 回連続し、最後のドラッグ後の描画も含めて収集 | | 連続スクロールの数値目標は未定。要件の近傍 1 フレーム・未キャッシュ 200 ms はページ送りの目標。 |
+| `ten_tabs_rss_bytes` | 異なるファイルとして開いた 10 タブを確認し、アクティブなタブの描画後に 2 秒待った時点でのプロセス RSS | 600 MB 未満 | 低位 Android 3 GB RAM 端末向け。他の端末クラスの数値上限は未定。 |
+
+休眠後の `ten_tabs_dormant_rss_bytes` は、マウント済みビューが 1 個になり、別文書のリスナーが解放された後の RSS。比較手順は [RD-01〜03 の追加手順](REAL_DEVICE_CHECKLIST.md#rd-0103-性能メモリ測定) を参照。
+
+300 ページの PDF を端末内で生成する。全ページにテキストとベクター図形を配置し、1 ページ目から 1 ページおきに合成 RGB 画像を配置する。
+タブ計測では同じ内容のファイルを別 URI で開く。生成・複製は起動と初回描画の計時区間外で行う。
+共有受信イベントはテストから送信し、ファイルを開く処理、ビューアの描画、タブ管理には実アプリの経路を使う。
+初回描画の時刻は、16 ms 待機を挟んだフレーム確認で識別色を検出したサンプルの時刻。サンプル画像の読み戻し完了時間は加算しない。
+
+### 実行手順
+
+1. Firebase Test Lab の Spark 実機枠に空きがあることを確認する。
+2. GitHub Actions の `firebase-test-lab` を手動実行し、対象ブランチで `performance` を有効にする。
+3. `platform: both` で Android スマホ・タブレットと iPhone の計 3 台を実行する。枠に合わせて `android` または `ios` も選べる。性能計測時の Android は実機の instrumentation、iOS は性能用エントリを使う。
+
+性能計測は既定で無効。Android は profile instrumentation ビルド、iOS は `watchPerformance` に必要な Dart VM サービスを利用できる Profile ビルドで測る。受入テストの iOS は Release ビルドを使う。
+
+`testlab/perf-*` ブランチへの push でも起動できる。既定ブランチ develop では手動起動を利用できる（D-020）。
+
+### 結果の読み方
+
+- Actions の実行サマリーか、`testlab-PHONE-log`、`testlab-TABLET-log`、`testlab-ios-PHONE-log` の各アーティファクト内の `perf.json` を開く。端末モデルと OS は同じジョブのサマリーで確認する。
+- Dart 側の集計は `binding.reportData['pdf_perf']` に入り、Flutter のフレーム集計は `scroll_flutter` に入る。Test Lab の端末ログでは `PDF_PERF` で検索すると `pdf_perf` と同じ JSON が見つかる。
+- フレーム時間は `FrameTiming.totalSpan`（vsync 開始から raster 完了まで）のミリ秒。p90 と p99 は昇順サンプルの nearest-rank。jank の割合は固定 60 Hz 相当の予算（約 16.67 ms）を超えた件数を `scroll_frames` で割った 0〜1 の値。
+- RSS はバイト単位。600 MB の比較には 600,000,000 バイトを使う。端末、OS、`build_mode` が同じ実行同士で比較し、計測条件を PR の結果記録に添える。
+- debug ビルドの値は参考値として記録する。
+
+Spark プランでは、実機の 1 日の実行枠に上限がある。2026-12-13 に起動計測を 2 回続けて実行したところ、2 回目の phone が `TEST_QUOTA_EXCEEDED` で検証段階に失敗した。テストの失敗ではない。
+
+- 実機の計測は 1 日 1 回（phone・tablet 各 1 台）を目安にする
+- 枠の超過で失敗したときは、翌日に再実行する。課金を有効にして回避はしない（追加費用なし）

@@ -368,4 +368,4 @@ Flutter (Dart)
 - 認識テキストを 46 倍にしても ML Kit 固有ホストへの送信量はほぼ一定で、画像はサイズ上入りえない。公式のデータ開示（https://developers.google.com/ml-kit/android-data-disclosure 、確認日 2026-12-11）の「画像・認識結果は端末内で処理し、利用統計（端末・アプリ情報、性能メトリクス）を送信する」と整合する。
 - ただし TLS で暗号化されており中身は確認していないため、通信量の比較は補助証拠にとどまる（D-012）。利用統計の送信を止める公式の手段は確認できない（[比較調査](p08-ocr-ondemand.md)）。
 - `play.googleapis.com` への送信（JobScheduler 強制時）も ML Kit 有効時に増えたが、baseline でも別区間に現れるため Google Play 開発者サービス自体の通信と区別できていない。非バンドル版の PoC（O2）で UID 別の通信量を取って切り分ける。
-- オーナー方針（D-012）に従い、次は初回利用時にモデルをダウンロードする非バンドル版（O2）で同じ確認を行う。精度は [評価データセット](../../lab/p08-ocr/dataset/README.md)（縦書き・低解像度・傾き・段組み・表・国立国会図書館の保護期間満了スキャン）で測る（ブランチ `lab/ocr-eval`）。
+- オーナー方針（D-012）に従い、次は初回利用時にモデルをダウンロードする非バンドル版（O2）で同じ確認を行う。精度は [評価データセット](https://github.com/yukinuma-cpu/pdf-no-app/blob/f5afb994a4e10efb2e46dccd383f781ea1a4105d/lab/p08-ocr/dataset/README.md)（縦書き・低解像度・傾き・段組み・表・国立国会図書館の保護期間満了スキャン）で測る（ブランチ `lab/ocr-eval`）。

@@ -122,3 +122,30 @@
 | `png` 0.18.1 | MIT OR Apache-2.0 | PNG の展開。パレット、透過、16 bit、Adam7 に対応 |
 | `zune-jpeg` 0.5.15 / `zune-core` 0.5.4 | MIT OR Apache-2.0 OR Zlib | JPEG の寸法・EXIF 取得とデータ検証。PDF には元の JPEG を格納 |
 | `flate2` 1.x | MIT OR Apache-2.0 | PDF の画像・ソフトマスクを zlib 圧縮。既存の lopdf の依存も使用 |
+
+## 4. 広告・課金の依存
+
+google_mobile_ads 9.2.0（固定、Apache-2.0）を採用。UMP は同プラグインに含まれる Google User Messaging Platform SDK（Apache-2.0）。ライセンス一覧は生成処理で更新する。
+
+- Flutter 公式 `in_app_purchase` 3.3.2（BSD-3-Clause）を課金プラットフォームのアダプターとして追加。Dart/Flutter パッケージのライセンスは Flutter `LicenseRegistry` が pub パッケージから収集し、`showLicensePage` で表示される。`tool/gen_third_party_licenses.py` は Dart パッケージを対象外とする既存仕様のため変更不要。
+- StoreKit Configuration は Xcode のローカル Sandbox テスト専用のプレースホルダ商品を定義。本番商品 ID と価格ではない。
+
+## 5. スキャン・OCR のネイティブ依存
+
+- Android は Google Maven の `com.google.android.gms:play-services-mlkit-document-scanner:16.0.0` を追加。配布 POM のライセンス欄は **ML Kit Terms of Service** で、Google APIs Terms of Service も適用される。公式 Android ガイドが案内する AAR をアプリから利用し、スキャンモデルや UI のモジュールは Google Play 開発者サービスから取得する。iOS は OS 同梱の VisionKit と AVFoundation を利用する。[Google Maven POM](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-mlkit-document-scanner/16.0.0/play-services-mlkit-document-scanner-16.0.0.pom)・[ML Kit 規約](https://developers.google.com/ml-kit/terms)・[Google APIs 規約](https://developers.google.com/terms)
+- 公式 POM で AndroidX Activity、Google Data Transport、Play services（base・basement・tasks）、Firebase（components・encoders）、ML Kit common の直接依存を確認した。AAR 内に `third_party_licenses.json` と `third_party_licenses.txt` があり、Apache-2.0 等の同梱表示を確認した。AAR のマニフェストは最小 API 23 でカメラ権限の宣言なし。既存 Flutter SDK の最小 API は 24。
+
+設定のライセンス画面に、`app/android/app/build.gradle.kts` の直接実行時依存 2 件を Maven 座標で追加した。Android 用 SDK と明記した共通の規約案内を `app/assets/licenses/android_ml_kit.txt` に置き、既存の `LicenseRegistry` に登録する。
+
+| 直接依存 | 根拠 |
+| --- | --- |
+| `com.google.android.gms:play-services-mlkit-document-scanner:16.0.0` | [ML Kit Document Scanner の Android 向けガイド](https://developers.google.com/ml-kit/vision/doc-scanner/android) |
+| `com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2` | [ML Kit Text Recognition v2 の Android 向けガイド](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) にある Google Play 開発者サービス版 |
+
+両エントリに [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms) の抜粋と、同規約が参照する [Google APIs Terms of Service](https://developers.google.com/terms) の原文 URL を表示する。
+
+同じ Gradle ファイルの `junit:junit` 4.13.2、`androidx.test:runner` 1.3.0、`androidx.test:rules` 1.2.0、`androidx.test.espresso:espresso-core` 3.3.0 はテスト構成専用のため表示対象外。iOS の Vision、VisionKit などの Apple システムフレームワークも表示対象外。
+
+Noto Sans JP Regular は既存の `rust.txt` に OFL 原文とともに含まれている。Rust クレートでは、最初のターゲットで訪問済みのクレートを後続ターゲットで辿らなかったため、iOS 側の `oslog` など 7 件が漏れていた。ターゲットごとに依存を辿り、全ターゲットの結果を 1 つの一覧にまとめるよう修正した。
+
+配布版のライセンスと推移依存の照合は [#103](https://github.com/yukinuma-cpu/pdf-no-app/issues/103)。

@@ -57,16 +57,16 @@
 
 数値はすべて暫定。実機計測前に「達成」と書かない。
 
-## 5. 未決定事項
+## 5. 技術・公開方針の決定
 
-| ID | 事項 | 決め方 / 期限 |
+| ID | 事項 | 決定・参照先 |
 |---|---|---|
-| U01 | PDF描画エンジン（A: pdfrx / B: pdfium-render / C: hayro / 他） | P01 の結果で ADR |
-| U02 | PDF構造編集ライブラリ（lopdf / qpdf / pdf_oxide 等） | P02 |
-| U03 | Flutter↔Rust 連携（flutter_rust_bridge / rinf / 素のFFI） | P03 |
-| U04 | 日本語OCR（OS標準 / ocrs系 / Tesseract） | P08（後続フェーズ） |
-| U05 | 広告SDK・配置 | P13 |
-| U06 | プロジェクト自体のライセンス | 決定済み: Apache-2.0（2026-12-09） |
-| U07 | 既存文字編集・Office変換・完全墨消しの実装範囲と時期 | P07/P09 と墨消し検証（後続フェーズ） |
-| U08 | クラウド連携の範囲（OSのファイルプロバイダ経由のみか、個別API連携か） | 後続。個別APIは認証・規約確認が必要 |
-| U09 | アプリ内課金基盤（広告削除） | 公開準備フェーズ |
+| U01 | PDF 描画 | pdfrx / PDFium（[ADR-0003](adr/0003-render-engine.md)） |
+| U02 | PDF 構造編集 | Rust の lopdf（[ADR-0004](adr/0004-structure-editing-library.md)） |
+| U03 | Flutter↔Rust 連携 | flutter_rust_bridge（[ADR-0005](adr/0005-flutter-rust-bridge.md)） |
+| U04 | 基本 OCR | Android は利用者操作で取得する非バンドルの日本語 ML Kit、iOS は iOS 16 以降の Apple Vision。日英の横書き、コピーと検索可能 PDF。取得後のオフライン動作と通信の受入は [#112](https://github.com/yukinuma-cpu/pdf-no-app/issues/112)（[D-011〜D-014](DECISIONS.md)） |
+| U05 | 広告 SDK・配置 | Google Mobile Ads の Anchored Adaptive Banner をホームのステータスバー下・タイトル上に配置。UMP、iOS は同意後に ATT（[D-016〜D-018](DECISIONS.md)） |
+| U06 | プロジェクトのライセンス | Apache-2.0（[D-005](DECISIONS.md)、[LICENSE](../LICENSE)） |
+| U09 | アプリ内課金 | in_app_purchase 経由で Apple IAP / Google Play Billing を利用。広告削除は復元可能な買い切り、応援は任意の消費型（[D-016・D-017](DECISIONS.md)）。本番設定は [#134](https://github.com/yukinuma-cpu/pdf-no-app/issues/134) |
+
+既存文字編集・Office 変換・完全墨消しの範囲と時期（U07）は [#124](https://github.com/yukinuma-cpu/pdf-no-app/issues/124)・[#123](https://github.com/yukinuma-cpu/pdf-no-app/issues/123)・[#125](https://github.com/yukinuma-cpu/pdf-no-app/issues/125)、OS のファイルプロバイダに加えるクラウド個別 API の範囲（U08）は [#126](https://github.com/yukinuma-cpu/pdf-no-app/issues/126) を参照。
