@@ -54,6 +54,7 @@ jobs:
           generate-licenses: 'true'
           save-cache: false
       - name: Build release AAB and APKs
+        id: build-android
         run: |
           status=0
           flutter build appbundle --release --target-platform android-arm64,android-x64 || status=$?
@@ -69,6 +70,14 @@ jobs:
           path: ${{ runner.temp }}/android-release-audit.md
           if-no-files-found: error
           retention-days: 7
+      - name: Upload x86_64 release APK
+        if: ${{ !cancelled() && steps.build-android.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-x86_64-release-apk
+          path: app/build/app/outputs/flutter-apk/app-x86_64-release.apk
+          if-no-files-found: error
+          retention-days: 7
       - name: Save Gradle cache
         if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -77,6 +86,27 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+  android-release-startup:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-x86_64-release-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash tool/ci/android_release_startup_check.sh app-x86_64-release.apk
   ios:
     runs-on: macos-latest
     timeout-minutes: 90
