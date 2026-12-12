@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       startup:
-        description: "実機の起動性能を計測する（受入テスト・performance の代わりに実行）"
+        description: "Android 実機の起動性能を計測する（受入テスト・performance の代わりに実行）"
         type: boolean
         default: false
       performance:
@@ -45,7 +45,6 @@ permissions:
 env:
   FLUTTER_CHANNEL: stable
   STARTUP: ${{ inputs.startup || startsWith(github.ref_name, 'testlab/startup-') }}
-  STARTUP_XCODE_VERSION: '26.2'
   ANDROID_TEST_TYPE: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
   # Performance numbers are only meaningful from an AOT build (profile).
   ANDROID_VARIANT: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'debug' }}
@@ -56,7 +55,7 @@ env:
 jobs:
   build-apk:
     # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
-    if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
+    if: inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || ((inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -119,7 +118,46 @@ jobs:
         run: |
           set -o pipefail
           apk=build/app/outputs/apk/benchmark/app-benchmark.apk
-          test "$(apkanalyzer manifest debuggable "$apk")" = false
+          apkanalyzer=
+          for tool in "$ANDROID_HOME"/cmdline-tools/latest/bin/apkanalyzer "$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer; do
+            if [[ -x "$tool" ]]; then
+              apkanalyzer=$tool
+              break
+            fi
+          done
+          if [[ -n "$apkanalyzer" ]]; then
+            debuggable=$("$apkanalyzer" manifest debuggable "$apk")
+            test "$debuggable" = false
+          else
+            aapt2=
+            for tool in "$ANDROID_HOME"/build-tools/*/aapt2; do
+              if [[ -x "$tool" ]]; then
+                aapt2=$tool
+              fi
+            done
+            if [[ -z "$aapt2" ]]; then
+              echo "::error::apkanalyzer and aapt2 were not found under ANDROID_HOME"
+              exit 1
+            fi
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -c '
+          import re
+          import sys
+
+          xml = sys.stdin.read()
+          if not re.search(r"^[ \t]*E: application\b", xml, re.MULTILINE):
+              sys.exit("aapt2 did not find an application element")
+          values = re.findall(
+              r"^[ \t]*A: (?:android|http://schemas\.android\.com/apk/res/android)"
+              r":debuggable(?:\([^)]*\))?=([^\n]*)$",
+              xml, re.MULTILINE,
+          )
+          for value in values:
+              value = value.partition(" (Raw:")[0].strip().removeprefix("(type 0x12)").strip()
+              if value == "false" or (re.fullmatch(r"0x[0-9a-fA-F]+", value) and int(value, 16) == 0):
+                  continue
+              sys.exit(f"Expected a non-debuggable APK, got android:debuggable={value}")
+          '
+          fi
           zipinfo -1 "$apk" | awk -F/ '
             $1 == "lib" && NF == 3 && $2 != "arm64-v8a" && $2 != "x86_64" { invalid = 1 }
             $1 == "lib" && $3 == "libapp.so" { aot[$2] = 1 }
@@ -287,17 +325,16 @@ jobs:
           retention-days: 14
 
   build-ios-tests:
-    if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
+    if: ${{ !inputs.startup && !startsWith(github.ref_name, 'testlab/startup-') && (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-') }}
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:
       run:
         working-directory: app
     env:
-      IOS_SCHEME: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-')) && 'RunnerStartup' || 'Runner' }}
-      ENTRY: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-')) && 'lib/main.dart' || (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || inputs.ios_entry || 'integration_test/all_test.dart' }}
-      IOS_CONFIGURATION: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'Profile' || 'Release' }}
-      IOS_BUILD_MODE: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'release' }}
+      ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || inputs.ios_entry || 'integration_test/all_test.dart' }}
+      IOS_CONFIGURATION: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'Profile' || 'Release' }}
+      IOS_BUILD_MODE: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'release' }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -317,26 +354,14 @@ jobs:
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。
       # watchPerformance uses the Dart VM service, which is absent in release.
-      - name: Select Test Lab Xcode for startup
-        if: env.STARTUP == 'true'
-        run: |
-          developer_dir="/Applications/Xcode_$STARTUP_XCODE_VERSION.app/Contents/Developer"
-          test -d "$developer_dir"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
       - run: flutter build ios --config-only "--$IOS_BUILD_MODE" --no-codesign "$ENTRY"
       - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
         working-directory: app/ios
         run: |
-          destination=()
-          if [ "$STARTUP" = true ]; then
-            xcodebuild -version
-            destination=(-destination 'generic/platform=iOS')
-          fi
           xcodebuild build-for-testing \
-            -workspace Runner.xcworkspace -scheme "$IOS_SCHEME" \
+            -workspace Runner.xcworkspace -scheme Runner \
             -xcconfig Flutter/Release.xcconfig -configuration "$IOS_CONFIGURATION" \
             -derivedDataPath ../build/ios_integ -sdk iphoneos \
-            "${destination[@]}" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
@@ -346,11 +371,7 @@ jobs:
         working-directory: app/build/ios_integ/Build/Products
         run: |
           ls
-          if [ "$STARTUP" = true ]; then
-            python3 "$GITHUB_WORKSPACE/scripts/package-ios-startup.py" "$GITHUB_WORKSPACE/ios_tests.zip"
-          else
-            zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
-          fi
+          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
           ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -360,7 +381,7 @@ jobs:
 
   test-lab-ios:
     needs: build-ios-tests
-    runs-on: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-')) && 'macos-latest' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -368,8 +389,6 @@ jobs:
         # Test Lab の iOS 端末は 2026-12 時点で iPhone 2 機種のみ（iPad なし）。iPad は BrowserStack で確認する。
         form_factor: [PHONE]
     steps:
-      - uses: actions/checkout@v4
-        if: env.STARTUP == 'true'
       - uses: actions/download-artifact@v4
         with:
           name: testlab-ios-tests
@@ -387,32 +406,14 @@ jobs:
         run: |
           gcloud firebase test ios models list --format=json > ios-models.json
           # iOS の formFactor は PHONE / TABLET。対応 OS の最新を持つ端末を選ぶ。
-          compatible='null'
-          if [ "$STARTUP" = true ]; then
-            gcloud firebase test ios versions list --format=json > ios-versions.json
-            compatible=$(jq -c --arg xcode "$STARTUP_XCODE_VERSION" '
-              [ .[] | select((.supportedXcodeVersionIds // []) | index($xcode)) | .id ]
-            ' ios-versions.json)
-          fi
-          pick=$(jq -r --arg factor "$FACTOR" --argjson compatible "$compatible" '
+          pick=$(jq -r --arg factor "$FACTOR" '
             [ .[] | select(.formFactor == $factor)
-              | .supportedVersionIds |= map(select(. as $version |
-                  $compatible == null or ($compatible | index($version))))
-              | select(.supportedVersionIds | length > 0)
               | {id, v: (.supportedVersionIds | map(split(".") | map(tonumber)) | max | map(tostring) | join("."))} ]
             | sort_by(.v | split(".") | map(tonumber)) | reverse | .[0] | "\(.id) \(.v)"' ios-models.json)
           if [ -z "$pick" ] || [ "$pick" = "null null" ]; then
-            if [ "$STARTUP" = true ]; then
-              echo "::error::Xcode $STARTUP_XCODE_VERSION に対応する iOS $FACTOR が見つかりません"
-              cat ios-versions.json
-              exit 1
-            fi
             echo "::error::iOS $FACTOR の端末が見つかりません"; exit 1
           fi
           read -r model version <<< "$pick"
-          if [ "$STARTUP" = true ]; then
-            echo "Xcode: $STARTUP_XCODE_VERSION (build and Test Lab)" >> "$GITHUB_STEP_SUMMARY"
-          fi
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "端末: iOS $FACTOR $model $version" >> "$GITHUB_STEP_SUMMARY"
@@ -421,14 +422,9 @@ jobs:
           MODEL: ${{ steps.device.outputs.model }}
           VERSION: ${{ steps.device.outputs.version }}
         run: |
-          startup_args=()
-          if [ "$STARTUP" = true ]; then
-            startup_args=(--num-flaky-test-attempts=0 --no-record-video --xcode-version "$STARTUP_XCODE_VERSION")
-          fi
           set +e
           gcloud firebase test ios run \
             --test ios_tests.zip \
-            "${startup_args[@]}" \
             --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
             --timeout 10m \
             --format=json > result.json 2> run.log
@@ -459,12 +455,8 @@ jobs:
               echo "===== $f"; tail -60 "$f"
             done
           fi
-      - name: Collect iOS startup results
-        if: env.STARTUP == 'true'
-        run: |
-          node scripts/summarize-startup.cjs ios raw
       - name: Collect iOS performance results
-        if: env.STARTUP != 'true' && (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        if: (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
         run: |
           grep -arhoE 'PDF_PERF \{[^}]+\}' raw | sed 's/^PDF_PERF //' |
             jq -es 'unique | if length == 1 then .[0] else error("Expected one PDF_PERF result") end' > perf.json
@@ -498,6 +490,5 @@ jobs:
             matrix.json
             step.json
             perf.json
-            startup.json
             raw/
           retention-days: 14
