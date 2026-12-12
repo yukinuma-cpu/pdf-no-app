@@ -81,6 +81,8 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     required this.canOverwrite,
     required this.save,
     this.refreshPreview,
+    this.onEdited,
+    this.restored = false,
     this.textSource,
     this.transformationController,
     this.signatureStore,
@@ -97,6 +99,8 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final bool canOverwrite;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
+  final VoidCallback? onEdited;
+  final bool restored;
   final AnnotationTextSource? textSource;
   final TransformationController? transformationController;
 
@@ -366,6 +370,7 @@ class _AnnotationsPageState<T extends Object>
     }
     setState(() {
       _dirty = true;
+      widget.onEdited?.call();
       if (request == _historyRequest) {
         _canUndo = canUndo;
         _canRedo = canRedo;
@@ -462,6 +467,7 @@ class _AnnotationsPageState<T extends Object>
         _added[id] = annotation;
       }
       _dirty = true;
+      widget.onEdited?.call();
     });
     if (annotation.subtype == AnnotationSubtype.text) {
       await _loadNotes();
@@ -520,6 +526,7 @@ class _AnnotationsPageState<T extends Object>
       final refresh = widget.refreshPreview;
       setState(() {
         _dirty = true;
+        widget.onEdited?.call();
         _pageSyncRequest++;
         if (refresh == null) {
           _added[updated.id] = updated;
@@ -875,6 +882,7 @@ class _AnnotationsPageState<T extends Object>
     setState(() {
       _pageSyncRequest++;
       _dirty = true;
+      widget.onEdited?.call();
       _added.remove(id);
       _notes.remove(id);
     });
@@ -1402,7 +1410,7 @@ class _AnnotationsPageState<T extends Object>
                     ),
                   IconButton(
                     tooltip: '別名で保存',
-                    onPressed: idle && _dirty
+                    onPressed: idle && (_dirty || widget.restored)
                         ? () => _save(asCopy: true)
                         : null,
                     icon: const Icon(Icons.save_as_outlined),

@@ -9,6 +9,7 @@ import 'ads/google_mobile_ads_gateway.dart';
 import 'app_services.dart';
 import 'bookmarks/bookmark_repository.dart';
 import 'bookmarks/rust_bookmark_repository.dart';
+import 'editor/edit_autosave.dart';
 import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
@@ -51,10 +52,24 @@ Future<void> main() async {
     purchases: purchases,
     gateway: GoogleMobileAdsGateway(),
   );
+  const fileAccess = FileAccess();
+  EditDraftStore? editDrafts = EditDraftStore(support);
+  if (Platform.isIOS) {
+    try {
+      await editDrafts.root.create(recursive: true);
+      await Directory(editDrafts.workspace).create(recursive: true);
+      await fileAccess.excludeFromBackup(editDrafts.root.path);
+      await fileAccess.excludeFromBackup(editDrafts.workspace);
+    } catch (_) {
+      debugPrint('編集の自動保存領域をバックアップ対象外に設定できませんでした。');
+      editDrafts = null;
+    }
+  }
   final services = AppServices(
     history: history,
     bookmarks: bookmarks,
-    fileAccess: const FileAccess(),
+    fileAccess: fileAccess,
+    editDrafts: editDrafts,
     libraryStore: LibraryStore(
       IoLibraryFileSystem(Directory('${documents.path}/ライブラリ')),
     ),

@@ -355,6 +355,7 @@ class WorkspacePageState extends State<WorkspacePage> {
     final key = view.documentKey;
     final result = await organizePdf(
       context,
+      drafts: widget.documents.services.editDrafts,
       title: widget.documents.title(key),
       documentKey: key,
       access: widget.documents.services.fileAccess,
@@ -411,6 +412,7 @@ class WorkspacePageState extends State<WorkspacePage> {
     final key = view.documentKey;
     final result = await editAnnotations(
       context,
+      drafts: widget.documents.services.editDrafts,
       title: widget.documents.title(key),
       documentKey: key,
       access: widget.documents.services.fileAccess,
@@ -432,6 +434,7 @@ class WorkspacePageState extends State<WorkspacePage> {
     final key = view.documentKey;
     final result = await editForms(
       context,
+      drafts: widget.documents.services.editDrafts,
       title: widget.documents.title(key),
       documentKey: key,
       access: widget.documents.services.fileAccess,

@@ -7,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../editor/page_edit_files.dart';
 import '../editor/page_edit_flow.dart';
 import '../home/settings_store.dart';
+import '../editor/edit_autosave.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
@@ -23,6 +24,8 @@ Future<AnnotationEditResult?> editAnnotations(
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  EditDraftStore? drafts,
+  EditDraft? restored,
   required SettingsStore settings,
   required int initialPage,
   PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
@@ -32,12 +35,15 @@ Future<AnnotationEditResult?> editAnnotations(
       AnnotationSession.open,
 }) async {
   Directory? directory;
+  EditAutosave? autosave;
   AnnotationSession? session;
   ValueNotifier<PdfDocument>? preview;
   String? previewPath;
   try {
-    final writable = await access.canWrite(documentKey);
-    final recovery = await access.recoverWriteBack(documentKey);
+    final writable = restored == null && await access.canWrite(documentKey);
+    final recovery = restored == null
+        ? await access.recoverWriteBack(documentKey)
+        : WriteBackRecoveryResult.resolved;
     if (!context.mounted) {
       return null;
     }
@@ -65,11 +71,10 @@ Future<AnnotationEditResult?> editAnnotations(
     final temporary = await temporaryDirectory();
     final working = directory = await temporary.createTemp('annotations-');
     final source = File('${working.path}/original.pdf');
-    final input = await access.openForRead(documentKey);
-    try {
-      await File(input.path).openRead().pipe(source.openWrite());
-    } finally {
-      await access.close(input.handleId);
+    if (restored == null) {
+      await copyPdfForEditing(access, documentKey, source);
+    } else {
+      await File(restored.path).copy(source.path);
     }
 
     var hasSignature = false;
@@ -100,7 +105,12 @@ Future<AnnotationEditResult?> editAnnotations(
       return null;
     }
 
-    final editing = session = await openSession(path: source.path);
+    final editing = session = drafts == null
+        ? await openSession(path: source.path)
+        : await AnnotationSession.openIn(
+            path: source.path,
+            workspace: drafts.workspace,
+          );
     final count = await editing.pageCount();
     await pdfrxFlutterInitialize();
     Future<PdfDocument> openPreview(String path) =>
@@ -164,6 +174,15 @@ Future<AnnotationEditResult?> editAnnotations(
     var revision = 0;
     String nextOutput() => '${working.path}/edited-${revision++}.pdf';
 
+    final tracker = autosave = drafts?.track(
+      source: source,
+      kind: EditKind.annotations,
+      documentKey: documentKey,
+      title: title,
+      restored: restored,
+      onError: () => showAutosaveError(context),
+      save: (path) => editing.save(path: path),
+    );
     Future<void> refreshPreview() async {
       final path = nextOutput();
       await editing.save(path: path);
@@ -187,49 +206,58 @@ Future<AnnotationEditResult?> editAnnotations(
     }
 
     final route = MaterialPageRoute<AnnotationEditResult>(
-      builder: (context) => ValueListenableBuilder(
-        valueListenable: current,
-        builder: (context, document, _) =>
-            AnnotationsPage<AnnotationEditResult>(
-              title: title,
-              initialPage: initialPage,
-              pages: pages,
-              preview: (page) => PdfPageView(
-                key: ObjectKey(document),
-                document: document,
-                pageNumber: page + 1,
-                decoration: const BoxDecoration(color: Colors.white),
+      builder: (context) => EditActivity(
+        autosave: tracker,
+        child: ValueListenableBuilder(
+          valueListenable: current,
+          builder: (context, document, _) =>
+              AnnotationsPage<AnnotationEditResult>(
+                title: title,
+                initialPage: initialPage,
+                pages: pages,
+                preview: (page) => PdfPageView(
+                  key: ObjectKey(document),
+                  document: document,
+                  pageNumber: page + 1,
+                  decoration: const BoxDecoration(color: Colors.white),
+                ),
+                store: _SessionStore(editing),
+                settings: settings,
+                textSource: _PdfrxTextSource(current, pages),
+                onEdited: tracker?.changed,
+                restored: restored != null,
+                refreshPreview: refreshPreview,
+                canOverwrite: writable,
+                save: (name) async {
+                  final path = nextOutput();
+                  await editing.save(path: path);
+                  if (name == null) {
+                    await writeBackVerifiedPdf(
+                      access,
+                      documentKey,
+                      path,
+                      expectedOriginal: source.path,
+                      pageCount: count,
+                      validate: validateOutput,
+                    );
+                    return (copy: null);
+                  }
+                  await requireValidSavedPdf(path, count, validateOutput);
+                  final copy = await createPdf(name, (output) async {
+                    await File(path).copy(output);
+                  });
+                  return (copy: copy);
+                },
               ),
-              store: _SessionStore(editing),
-              settings: settings,
-              textSource: _PdfrxTextSource(current, pages),
-              refreshPreview: refreshPreview,
-              canOverwrite: writable,
-              save: (name) async {
-                final path = nextOutput();
-                await editing.save(path: path);
-                if (name == null) {
-                  await writeBackVerifiedPdf(
-                    access,
-                    documentKey,
-                    path,
-                    expectedOriginal: source.path,
-                    pageCount: count,
-                    validate: validateOutput,
-                  );
-                  return (copy: null);
-                }
-                await requireValidSavedPdf(path, count, validateOutput);
-                final copy = await createPdf(name, (output) async {
-                  await File(path).copy(output);
-                });
-                return (copy: copy);
-              },
-            ),
+        ),
       ),
     );
     final result = await Navigator.of(context).push(route);
     await route.completed;
+    if (restored != null && result != null) {
+      await autosave?.close(clear: true);
+      autosave = null;
+    }
     return result;
   } catch (error) {
     if (context.mounted) {
@@ -238,6 +266,7 @@ Future<AnnotationEditResult?> editAnnotations(
     }
     return null;
   } finally {
+    await autosave?.close(clear: restored == null);
     try {
       session?.dispose();
       await preview?.value.dispose();

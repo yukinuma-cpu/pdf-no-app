@@ -6,10 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import '../ads/ad_gateway.dart';
 import '../ads/ads_controller.dart';
 import '../app_services.dart';
+import '../annotations/annotation_flow.dart';
 import '../conversion/blank_pdf_dialog.dart';
 import '../conversion/image_pdf_page.dart';
 import '../documents/workspace_documents.dart';
+import '../editor/edit_autosave.dart';
+import '../editor/edit_recovery_panel.dart';
 import '../editor/page_edit_flow.dart';
+import '../forms/form_flow.dart';
 import '../history/history_page.dart';
 import '../history/history_repository.dart';
 import '../home/home_customize_page.dart';
@@ -135,6 +139,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   // concurrent callers (incoming files, restore, a second open) cannot push a
   // second WorkspacePage with the same GlobalKey.
   bool _workspaceRouteOpen = false;
+  late final _editDrafts = widget.services.editDrafts?.drafts();
   bool _drainingIncoming = false;
   final _incomingQueue = <IncomingDocument>[];
   final _workspacePageKey = GlobalKey<WorkspacePageState>();
@@ -201,6 +206,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         '${result.unavailable.join('、')}',
       );
     }
+    if (autoRestore && _canResume) {
+      try {
+        autoRestore = (await _editDrafts)?.isNotEmpty != true;
+      } catch (_) {
+        autoRestore = false;
+      }
+    }
+    if (!mounted) return;
     if (autoRestore && _canResume) {
       _workspaceTransitioning = true;
       await _showWorkspace();
@@ -430,6 +443,52 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           (!_opening || _workspacePageKey.currentState != null)) {
         unawaited(_drainIncoming());
       }
+    }
+  }
+
+  Future<void> _restoreEditing(EditDraft draft) async {
+    if (_opening || _workspaceRouteOpen) return;
+    setState(() => _opening = true);
+    try {
+      final services = widget.services;
+      final result = switch (draft.kind) {
+        EditKind.annotations => editAnnotations(
+          context,
+          title: draft.title,
+          documentKey: draft.documentKey,
+          access: services.fileAccess,
+          settings: services.settings,
+          initialPage: 0,
+          drafts: services.editDrafts,
+          restored: draft,
+        ).then((result) => result?.copy),
+        EditKind.pages => organizePdf(
+          context,
+          title: draft.title,
+          documentKey: draft.documentKey,
+          access: services.fileAccess,
+          drafts: services.editDrafts,
+          restored: draft,
+        ).then((result) => result?.copy),
+        EditKind.forms => editForms(
+          context,
+          title: draft.title,
+          documentKey: draft.documentKey,
+          access: services.fileAccess,
+          settings: services.settings,
+          initialPage: 0,
+          drafts: services.editDrafts,
+          restored: draft,
+        ).then((result) => result?.copy),
+      };
+      final copy = await result;
+      if (mounted && copy != null) {
+        setState(() => _opening = false);
+        await _open(() async => [copy], restore: false);
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+      if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
     }
   }
 
@@ -837,6 +896,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             builder: (context, snapshot) => ListView(
                               padding: const EdgeInsets.all(16),
                               children: [
+                                if (widget.services.editDrafts
+                                    case final drafts?)
+                                  EditRecoveryPanel(
+                                    recovery: drafts,
+                                    initialDrafts: _editDrafts!,
+                                    access: widget.services.fileAccess,
+                                    onRestore: _restoreEditing,
+                                  ),
                                 if (count > 0)
                                   OutlinedButton.icon(
                                     onPressed: _opening ? null : _showWorkspace,
