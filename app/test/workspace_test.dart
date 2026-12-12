@@ -68,7 +68,16 @@ void main() {
       var w = Workspace.empty(ids).openDocuments(['a.pdf', 'b.pdf'], ids);
       final root = w.root as TabGroup;
       final hidden = root.tabs.first;
-      w = w.updateView(hidden.id, (view) => view.copyWith(page: 7, zoom: 2));
+      w = w.updateView(
+        hidden.id,
+        (view) => view.copyWith(
+          page: 7,
+          zoom: 2,
+          scrollX: -13.5,
+          scrollY: 128.25,
+          hasScrollPosition: true,
+        ),
+      );
       w = w.splitFocused(SplitAxis.horizontal, ids);
       final split = w.groupById(w.focusedGroupId)!.active!;
       w = w.addFloating('c.pdf', ids);
@@ -84,6 +93,14 @@ void main() {
       final restored = w.groupById(root.id)!.active!;
       expect(restored.page, 7);
       expect(restored.zoom, 2);
+      expect(restored.scrollX, -13.5);
+      expect(restored.scrollY, 128.25);
+      expect(restored.hasScrollPosition, isTrue);
+      expect(
+        w.groupById(root.id)!.tabs.map((view) => view.id),
+        root.tabs.map((view) => view.id),
+      );
+      expect(w.focusedGroupId, root.id);
       w = w.updateFloating(floatId, (f) => f.copyWith(minimized: false));
       expect(w.visibleViewIds, {hidden.id, split.id, floating.id});
     },

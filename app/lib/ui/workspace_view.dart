@@ -95,7 +95,8 @@ class WorkspacePage extends StatefulWidget {
   State<WorkspacePage> createState() => WorkspacePageState();
 }
 
-class WorkspacePageState extends State<WorkspacePage> {
+class WorkspacePageState extends State<WorkspacePage>
+    with WidgetsBindingObserver {
   late Workspace _w = widget.initial;
   final _readers = <String, _PdfReader>{};
   final _bindings = <String, _DocumentBinding>{};
@@ -111,7 +112,26 @@ class WorkspacePageState extends State<WorkspacePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_loadToolbarLayout());
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _trimReaderCaches();
+    // PaintingBinding already clears its keep-alive cache on memory pressure.
+    // Drop its live-image tracking handles too; mounted ImageStreams keep
+    // their own references. pdfrx's page bitmaps use a separate cache.
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  }
+
+  void _trimReaderCaches() {
+    // The reader map contains only mounted viewers. Editor routes and their
+    // autosave trackers own their resources independently of these viewers.
+    for (final reader in _readers.values) {
+      final controller = reader.controller;
+      if (controller.isReady) controller.releaseCachedResources();
+    }
   }
 
   Future<void> _loadToolbarLayout() async {
@@ -152,6 +172,7 @@ class WorkspacePageState extends State<WorkspacePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _toolbarLayout.dispose();
     if (_fullScreen) _setSystemUi(false);
     if (widget.passwords == null) {
@@ -163,6 +184,18 @@ class WorkspacePageState extends State<WorkspacePage> {
   }
 
   void _set(Workspace w) {
+    final visible = w.visibleViewIds;
+    final hidden = _w.visibleViewIds.difference(visible);
+    if (hidden.isNotEmpty) {
+      // Capture the last transform even if its post-frame report has not run.
+      for (final id in hidden) {
+        final reader = _readers[id];
+        if (reader != null) w = w.updateView(id, reader.capturePosition);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _trimReaderCaches();
+      });
+    }
     setState(() => _w = w);
     widget.onChanged(w);
   }
@@ -472,6 +505,9 @@ class WorkspacePageState extends State<WorkspacePage> {
             current.id,
             (current) => current.copyWith(
               page: mapPage?.call(current.page) ?? current.page,
+              scrollX: mapPage == null ? null : 0,
+              scrollY: mapPage == null ? null : 0,
+              hasScrollPosition: mapPage == null ? null : false,
             ),
           );
         }
@@ -1225,6 +1261,18 @@ class _DocumentView extends StatefulWidget {
   State<_DocumentView> createState() => _DocumentViewState();
 }
 
+// The shared reference can outlive the viewer that first opened it.
+PdfDocumentRef _viewerDocumentRef(
+  String path,
+  ViewerPassword password,
+  Object? revision,
+  OpenViewerPdf openPdf,
+  Future<String?> Function(bool) requestPassword,
+) => PdfDocumentRefByLoader(
+  (_) => password.open(path, openPdf: openPdf, prompt: requestPassword),
+  key: PdfDocumentRefKey(path, [password, revision]),
+);
+
 const _invertedPages = ColorFilter.matrix([
   -1,
   0,
@@ -1396,6 +1444,22 @@ class _DocumentViewState extends State<_DocumentView> {
       final zoom = view.savedZoom;
       if (mounted &&
           _controller.isReady &&
+          !jump &&
+          zoom != null &&
+          zoom.isFinite &&
+          zoom > 0 &&
+          view.hasScrollPosition &&
+          view.page >= 0 &&
+          view.page < _controller.layout.pageLayouts.length) {
+        final page = _controller.layout.pageLayouts[view.page];
+        await _controller.goToPosition(
+          documentOffset: page.topLeft + Offset(view.scrollX, view.scrollY),
+          zoom: zoom,
+        );
+        return;
+      }
+      if (mounted &&
+          _controller.isReady &&
           zoom != null &&
           zoom.isFinite &&
           zoom > 0 &&
@@ -1469,14 +1533,9 @@ class _DocumentViewState extends State<_DocumentView> {
           !_controller.isReady) {
         return;
       }
-      final page = _controller.pageNumber;
-      final zoom = _controller.currentZoom;
-      if (page == null || !zoom.isFinite || zoom <= 0) return;
       final previous = _lastReported ?? widget.view;
-      if (page - 1 != previous.page ||
-          previous.savedZoom == null ||
-          (zoom - previous.zoom).abs() > 0.001) {
-        final updated = widget.view.copyWith(page: page - 1, zoom: zoom);
+      final updated = _reader.capturePosition(previous);
+      if (!identical(updated, previous)) {
         _lastReported = updated;
         widget.onPositionChanged(updated);
       }
@@ -1543,16 +1602,12 @@ class _DocumentViewState extends State<_DocumentView> {
                   ? _invertedPages
                   : _originalPages,
               child: PdfViewer(
-                PdfDocumentRefByLoader(
-                  (_) => widget.password.open(
-                    localPath,
-                    openPdf: widget.openPdf,
-                    prompt: widget.requestPassword,
-                  ),
-                  key: PdfDocumentRefKey(localPath, [
-                    widget.password,
-                    widget.revision,
-                  ]),
+                _viewerDocumentRef(
+                  localPath,
+                  widget.password,
+                  widget.revision,
+                  widget.openPdf,
+                  widget.requestPassword,
                 ),
                 controller: _controller,
                 initialPageNumber: _initialPage,
@@ -1575,6 +1630,33 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
 
   final PdfViewerController controller;
   final ValueListenable<DisplaySettings> display;
+
+  ViewState capturePosition(ViewState previous) {
+    if (!controller.isReady) return previous;
+    final page = controller.pageNumber;
+    final zoom = controller.currentZoom;
+    if (page == null || !zoom.isFinite || zoom <= 0) return previous;
+    final bounds = controller.layout.pageLayouts;
+    if (page < 1 || page > bounds.length) return previous;
+    final scroll = controller.visibleRect.topLeft - bounds[page - 1].topLeft;
+    if (!scroll.isFinite) return previous;
+    if (page - 1 == previous.page &&
+        previous.savedZoom != null &&
+        previous.hasScrollPosition &&
+        (zoom - previous.zoom).abs() <= 0.001 &&
+        (scroll.dx - previous.scrollX).abs() <= 0.01 &&
+        (scroll.dy - previous.scrollY).abs() <= 0.01) {
+      return previous;
+    }
+    return previous.copyWith(
+      page: page - 1,
+      zoom: zoom,
+      scrollX: scroll.dx,
+      scrollY: scroll.dy,
+      hasScrollPosition: true,
+    );
+  }
+
   late final PdfTextSearcher searcher = PdfTextSearcher(
     controller,
     // A text-only ensureVisible can leave the previous page dominant after
