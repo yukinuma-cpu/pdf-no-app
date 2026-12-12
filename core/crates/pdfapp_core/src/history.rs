@@ -1087,32 +1087,81 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "P11 release performance measurement"]
-    fn history_queries_10_000_opens() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = HistoryStore::open(dir.path().join("performance.sqlite")).unwrap();
-        let start = 1_704_067_200_000; // 2024-01-01 UTC
+    const LARGE_HISTORY_START_MS: i64 = 1_704_067_200_000; // 2024-01-01 UTC
+
+    fn large_history_opened_ms(i: i64) -> i64 {
+        LARGE_HISTORY_START_MS + i * 365 * DAY_MS / 10_000
+    }
+
+    fn history_with_10_000_opens(path: &Path) -> HistoryStore {
+        let mut store = HistoryStore::open(path).unwrap();
         for i in 0..10_000 {
             let key = format!("doc-{}", i % 1000);
-            record(
-                &mut store,
-                &key,
-                &key,
-                start + i * 365 * DAY_MS / 10_000,
-                540,
+            record(&mut store, &key, &key, large_history_opened_ms(i), 540);
+        }
+        store
+    }
+
+    #[test]
+    fn history_queries_return_expected_results_for_10_000_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = history_with_10_000_opens(&dir.path().join("history.sqlite"));
+        let timeline = store.timeline(None, 50).unwrap();
+        let expected_timestamps: Vec<_> =
+            (9_950..10_000).rev().map(large_history_opened_ms).collect();
+        assert_eq!(
+            timeline
+                .iter()
+                .map(|entry| entry.opened_ms)
+                .collect::<Vec<_>>(),
+            expected_timestamps
+        );
+
+        let calendar = store.calendar_month(2024, 6).unwrap();
+        let mut expected_calendar: Vec<_> = (1..=30).map(|day| (day, 0)).collect();
+        for i in 0..10_000 {
+            // June begins 152 days after January 1 in leap year 2024 (UTC+09:00).
+            let local_day = (large_history_opened_ms(i) - LARGE_HISTORY_START_MS
+                + 9 * 60 * 60 * 1_000)
+                / DAY_MS;
+            if (152..182).contains(&local_day) {
+                expected_calendar[(local_day - 152) as usize].1 += 1;
+            }
+        }
+        assert_eq!(calendar, expected_calendar);
+    }
+
+    #[test]
+    #[ignore = "perf: run with --ignored in the perf job"]
+    fn history_queries_10_000_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = history_with_10_000_opens(&dir.path().join("performance.sqlite"));
+        let mut timelines = [Duration::ZERO; 5];
+        let mut calendars = [Duration::ZERO; 5];
+        for i in 0..5 {
+            let started = Instant::now();
+            let _timeline = store.timeline(None, 50).unwrap();
+            timelines[i] = started.elapsed();
+            let started = Instant::now();
+            let _calendar = store.calendar_month(2024, 6).unwrap();
+            calendars[i] = started.elapsed();
+        }
+        let limit = Duration::from_millis(100);
+        let mut medians = Vec::new();
+        for (query, mut samples) in [("timeline(50)", timelines), ("calendar_month", calendars)] {
+            samples.sort_unstable();
+            let median = samples[2];
+            eprintln!(
+                "10,000 opens, {query}: median {median:?}, min {:?}, max {:?}",
+                samples[0], samples[4]
+            );
+            medians.push((query, median));
+        }
+        for (query, median) in medians {
+            assert!(
+                median < limit,
+                "{query} median {median:?} must be below {limit:?}"
             );
         }
-        let started = Instant::now();
-        let timeline = store.timeline(None, 50).unwrap();
-        let timeline_time = started.elapsed();
-        let started = Instant::now();
-        let calendar = store.calendar_month(2024, 6).unwrap();
-        let calendar_time = started.elapsed();
-        println!("10,000 opens: timeline(50) {timeline_time:?}, calendar_month {calendar_time:?}");
-        assert_eq!(timeline.len(), 50);
-        assert_eq!(calendar.len(), 30);
-        assert!(timeline_time < Duration::from_millis(100));
-        assert!(calendar_time < Duration::from_millis(100));
     }
 }

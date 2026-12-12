@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use engine_lopdf::LopdfEditor;
 use lopdf::{
@@ -317,28 +317,68 @@ fn rejects_corruption_and_encryption() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "desktop timing sample for a generated 300-page PDF"]
-fn generated_300_page_timing() -> TestResult {
-    let dir = tempfile::tempdir()?;
+fn generated_300_page_fixture() -> TestResult<Vec<u8>> {
     let widths = (100..400).collect::<Vec<_>>();
-    let data = bytes(&mut fixture(&widths, "Helvetica"))?;
-    let started = Instant::now();
-    let mut document = LopdfEditor::from_bytes(&data)?;
-    let loaded = started.elapsed();
+    bytes(&mut fixture(&widths, "Helvetica"))
+}
+
+fn edit_generated_300_pages(document: &mut LopdfEditor) -> TestResult {
     document.reorder_pages(&(0..300).rev().collect::<Vec<_>>())?;
     document.rotate_pages(&[0, 299], 90)?;
-    let edited = started.elapsed() - loaded;
-    let saved = Instant::now();
+    Ok(())
+}
+
+#[test]
+fn generated_300_page_edit_round_trips() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut document = LopdfEditor::from_bytes(&generated_300_page_fixture()?)?;
+    edit_generated_300_pages(&mut document)?;
     let output = round_trip(&mut document, &dir.path().join("large.pdf"))?;
-    eprintln!(
-        "300 pages: load {loaded:?}, edit {edited:?}, atomic save and reload {:?}",
-        saved.elapsed()
-    );
-    let geometry = page_geometry(&output)?;
-    assert_eq!(geometry.len(), 300);
-    assert_eq!(geometry[0], (399.0, 180));
-    assert_eq!(geometry[299], (100.0, 180));
+    let expected: Vec<_> = (100..400)
+        .rev()
+        .map(|width| {
+            let rotation = if width == 100 || width == 399 {
+                180
+            } else {
+                90
+            };
+            (width as f32, rotation)
+        })
+        .collect();
+    assert_eq!(page_geometry(&output)?, expected);
+    Ok(())
+}
+
+#[test]
+#[ignore = "perf: run with --ignored in the perf job"]
+fn generated_300_page_timing() -> TestResult {
+    let data = generated_300_page_fixture()?;
+    let mut loads = [Duration::ZERO; 5];
+    let mut edits = [Duration::ZERO; 5];
+    let mut saves = [Duration::ZERO; 5];
+    for i in 0..5 {
+        let dir = tempfile::tempdir()?;
+        let started = Instant::now();
+        let mut document = LopdfEditor::from_bytes(&data)?;
+        loads[i] = started.elapsed();
+        let started = Instant::now();
+        edit_generated_300_pages(&mut document)?;
+        edits[i] = started.elapsed();
+        let started = Instant::now();
+        let _output = round_trip(&mut document, &dir.path().join("large.pdf"))?;
+        saves[i] = started.elapsed();
+    }
+    for (phase, mut samples) in [
+        ("load", loads),
+        ("edit", edits),
+        ("atomic save and reload", saves),
+    ] {
+        samples.sort_unstable();
+        eprintln!(
+            "300 pages, {phase}: median {:?}, min {:?}, max {:?}",
+            samples[2], samples[0], samples[4]
+        );
+    }
     Ok(())
 }
 

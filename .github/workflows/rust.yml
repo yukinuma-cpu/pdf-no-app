@@ -37,6 +37,23 @@ jobs:
       - run: cargo test --locked
         env:
           PDFAPP_TEST_PDFTOTEXT: ${{ runner.os == 'Linux' && '1' || '' }}
+  core-perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: core-perf
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo test --release --locked -p annotations -- --ignored --test-threads=1 --show-output
+      - run: cargo test --release --locked -p engine_lopdf -- --ignored --test-threads=1 --show-output
+      - run: cargo test --release --locked -p pdfapp_core -- --ignored --test-threads=1 --show-output
   cross-mobile:
     # モバイルターゲット向けにコンパイルできることの確認（リンクは P03 の Flutter ビルドで確認）
     runs-on: macos-latest
