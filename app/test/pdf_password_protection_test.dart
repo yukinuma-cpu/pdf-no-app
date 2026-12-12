@@ -7,6 +7,37 @@ import 'package:pdf_no_app/editor/pdf_password_protection.dart';
 import 'package:pdf_no_app/editor/pdf_save_options.dart';
 
 void main() {
+  testWidgets('save without protection explains AES-256 availability', (
+    tester,
+  ) async {
+    PdfSaveOptions? output;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                output = await askPdfSaveOptions(
+                  context,
+                  'copy.pdf',
+                  canProtect: false,
+                );
+              },
+              child: const Text('別名保存'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('別名保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('この操作では AES-256 でパスワード保護できません。'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(output, (name: 'copy.pdf', protection: null));
+  });
+
   testWidgets('protection validates both entries and returns selected rights', (
     tester,
   ) async {
@@ -30,6 +61,7 @@ void main() {
 
     await tester.tap(find.text('別名保存'));
     await tester.pumpAndSettle();
+    expect(find.text('AES-256 でパスワード保護できます。'), findsOneWidget);
     await tester.tap(find.text('パスワードで保護'));
     await tester.pumpAndSettle();
     final first = find.byKey(const ValueKey('protect-password'));

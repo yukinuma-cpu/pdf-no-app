@@ -1008,6 +1008,8 @@ class _AnnotationsPageState<T extends Object>
   });
 
   Future<void> _save({required bool asCopy}) => _run(() async {
+    if (!asCopy && !await confirmPdfOverwrite(context)) return;
+    if (!mounted) return;
     final name = asCopy ? await askPdfName(context, widget.title) : null;
     if (!mounted || (asCopy && name == null)) {
       return;

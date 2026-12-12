@@ -476,6 +476,8 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
             return;
           }
         }
+        if (!asCopy && !await confirmPdfOverwrite(context)) return;
+        if (!mounted) return;
         final name = asCopy ? await askPdfName(context, widget.title) : null;
         if (!mounted || (asCopy && name == null)) {
           return;

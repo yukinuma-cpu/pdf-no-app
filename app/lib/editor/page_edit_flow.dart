@@ -12,6 +12,7 @@ import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
 import 'page_history.dart';
 import 'page_organizer.dart';
+import 'pdf_action_messages.dart';
 import 'pdf_password_protection.dart';
 import 'pdf_save_options.dart';
 
@@ -89,18 +90,19 @@ Future<OrganizerResult?> organizePdf(
       return null;
     }
     if (hasSignature) {
-      final accepted = await confirmPageAction(
-        context,
-        '電子署名付きの PDF です',
-        '続ける',
-        detail: 'ページを編集すると署名が無効になります。続けますか？',
-      );
-      if (!accepted || !context.mounted) {
-        return null;
-      }
+      await showPdfEditRestriction(context, signedPdfMessage);
+      return null;
     }
 
-    final editor = await EditorSession.open(path: source.path);
+    final EditorSession editor;
+    try {
+      editor = await EditorSession.open(path: source.path);
+    } catch (error) {
+      final message = pdfEditRestriction(error);
+      if (message == null) rethrow;
+      if (context.mounted) await showPdfEditRestriction(context, message);
+      return null;
+    }
     final int count;
     try {
       count = await editor.pageCount();
@@ -386,15 +388,30 @@ Future<PickedDocument?> pickAndMergePdfs(
   if (accepted != true || !context.mounted) {
     return null;
   }
-  final name = await askPdfName(context, '結合.pdf');
-  if (name == null || !context.mounted) {
-    return null;
-  }
   final inputs = <OpenedDocument>[];
   try {
     for (final item in order) {
-      inputs.add(await access.openForRead(item.documentKey));
+      final input = await access.openForRead(item.documentKey);
+      inputs.add(input);
+      try {
+        final editor = await EditorSession.open(path: input.path);
+        editor.dispose();
+      } catch (error) {
+        final message = pdfEditRestriction(error);
+        if (message == null) rethrow;
+        if (context.mounted) {
+          await showPdfEditRestriction(
+            context,
+            message,
+            fileName: item.displayName,
+          );
+        }
+        return null;
+      }
+      if (!context.mounted) return null;
     }
+    final name = await askPdfName(context, '結合.pdf');
+    if (name == null || !context.mounted) return null;
     return await createPdf(
       name,
       (output) => mergePdfs(

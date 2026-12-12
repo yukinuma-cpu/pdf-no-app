@@ -62,12 +62,14 @@ class OcrPage extends StatefulWidget {
     required this.currentPage,
     required this.recognizePage,
     this.saveSearchable,
+    this.saveRestriction,
     this.adapter = const PlatformOcrAdapter(),
   });
 
   final int pageCount;
   final int currentPage;
   final OcrAdapter adapter;
+  final String? saveRestriction;
   final Future<OcrResult> Function(int page, OcrAdapter adapter) recognizePage;
   final Future<String?> Function(
     BuildContext context,
@@ -323,6 +325,7 @@ class _OcrPageState extends State<OcrPage> {
                     ),
                 ],
               ),
+              if (widget.saveRestriction case final message?) Text(message),
               for (final page in pages) ...[
                 const Divider(),
                 Wrap(

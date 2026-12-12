@@ -196,6 +196,12 @@ void main() {
     await tester.enterText(find.byType(TextField), '日本語');
     await _tap(tester, _icon('上書き保存'));
     expect(store.values['名前']?.textValue, '日本語');
+    expect(find.text('元の PDF を上書きしますか？'), findsOneWidget);
+    expect(store.saved, isEmpty);
+    await _tap(tester, find.widgetWithText(TextButton, 'キャンセル'));
+    expect(store.saved, isEmpty);
+    await _tap(tester, _icon('上書き保存'));
+    await _tap(tester, find.widgetWithText(FilledButton, '上書き保存'));
     expect(store.saved, [null]);
   }, timeout: _timeout);
 
@@ -292,6 +298,8 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     await _tap(tester, _icon('上書き保存'));
     await _tap(tester, find.text('未入力のまま保存'));
+    expect(store.saved, isEmpty);
+    await _tap(tester, find.widgetWithText(FilledButton, '上書き保存'));
     expect(store.saved, [null]);
     expect(store.values['住所']?.textValue, isEmpty);
   }, timeout: _timeout);

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/editor/pdf_action_messages.dart';
 import 'package:pdf_no_app/editor/pdf_processing_dialogs.dart';
 import 'package:pdf_no_app/src/rust/api/compress_api.dart';
 
@@ -36,6 +37,30 @@ Future<void> _choose(WidgetTester tester, String from, String to) async {
 }
 
 void main() {
+  for (final (code, message) in [
+    ('original_changed', '元の PDF が変更されました。別名で保存してください。'),
+    ('read_only', '元の PDF に書き込めません。別名で保存してください。'),
+  ]) {
+    testWidgets('加工結果は $code の後も別名で保存できる', (tester) async {
+      PdfOutputAction? action;
+      await _open(tester, (context) async {
+        action = await showImpositionResult(
+          context,
+          pages: 2,
+          excludedAnnotations: 0,
+          writable: true,
+          writeBackMessage: pdfWriteBackMessage(code),
+        );
+      });
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('処理後のページ数 2 ページ'), findsOneWidget);
+      expect(find.text('上書き保存'), findsNothing);
+      await tester.tap(find.text('別名で保存'));
+      await tester.pumpAndSettle();
+      expect(action, PdfOutputAction.saveAs);
+    });
+  }
+
   testWidgets('320dp で集約と冊子のページ数を表示し余白の入力を検証する', (tester) async {
     ImpositionSettings? settings;
     await _open(tester, (context) async {

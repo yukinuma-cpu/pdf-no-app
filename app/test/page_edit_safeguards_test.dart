@@ -92,7 +92,7 @@ void main() {
     }, timeout: const Timeout(Duration(seconds: 60)));
   }
 
-  testWidgets('cancelling the signature warning returns null', (tester) async {
+  testWidgets('signed PDFs cannot proceed to the organizer', (tester) async {
     final directory = Directory.systemTemp.createTempSync('page-edit-test-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final file = File.fromUri(directory.uri.resolve('original.pdf'));
@@ -133,9 +133,10 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.text('電子署名付きの PDF です'), findsOneWidget);
-    expect(find.text('ページを編集すると署名が無効になります。続けますか？'), findsOneWidget);
+    expect(find.text('電子署名付きの PDF は編集できません。'), findsOneWidget);
+    expect(find.text('続ける'), findsNothing);
     expect(File(copiedPath!).readAsBytesSync(), bytes);
-    await tester.tap(find.text('キャンセル'));
+    await tester.tap(find.text('閉じる'));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       expect(await result, isNull);
@@ -186,9 +187,9 @@ void main() {
     await tester.tap(find.text('上書き保存'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('元のPDFを上書きしますか？'), findsOneWidget);
+    expect(find.text('元の PDF を上書きしますか？'), findsOneWidget);
     expect(find.text('パスワードで保護'), findsNothing);
-    await tester.tap(find.widgetWithText(FilledButton, '上書き'));
+    await tester.tap(find.widgetWithText(FilledButton, '上書き保存'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('保存用の PDF を確認できなかったため保存を中止しました。'), findsOneWidget);

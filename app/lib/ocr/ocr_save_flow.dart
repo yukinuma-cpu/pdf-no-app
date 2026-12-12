@@ -8,8 +8,10 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_geometry.dart';
 import '../editor/page_edit_files.dart';
 import '../editor/page_organizer.dart';
+import '../editor/pdf_action_messages.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
+import '../src/rust/api/editor_api.dart';
 import '../src/rust/api/ocr_api.dart';
 import 'ocr_adapter.dart';
 import 'ocr_page.dart';
@@ -26,6 +28,17 @@ Future<PickedDocument?> showPdfOcr(
   try {
     final source = File('${directory.path}/source.pdf');
     await copyPdfForEditing(access, documentKey, source);
+    String? saveRestriction;
+    try {
+      final editor = await EditorSession.open(path: source.path);
+      editor.dispose();
+    } catch (error) {
+      debugPrint('OCR 保存の可否の確認: $error');
+      final reason = pdfEditRestriction(error);
+      saveRestriction = reason == null
+          ? '検索可能な PDF として保存できません。'
+          : '$reason 検索可能な PDF として保存できません。';
+    }
     final document = await PdfDocument.openFile(
       source.path,
       useProgressiveLoading: false,
@@ -39,34 +52,37 @@ Future<PickedDocument?> showPdfOcr(
           pageCount: document.pages.length,
           recognizePage: (page, adapter) => pendingRecognition =
               recognizePdfPage(document.pages[page - 1], adapter),
-          saveSearchable: (context, results, job, progress) async {
-            final base = title.replaceFirst(
-              RegExp(r'\.pdf$', caseSensitive: false),
-              '',
-            );
-            final name = await askPdfName(context, '$base（OCR）.pdf');
-            if (name == null || !context.mounted) return null;
-            final (output, skipped) = await _save(
-              source.path,
-              document,
-              name,
-              results,
-              job,
-              progress,
-            );
-            final summary = skipped == 0
-                ? ''
-                : '既存のテキストがある $skipped ページをスキップしました。';
-            if (output == null) return '追加できる OCR テキストがありません。$summary';
-            if (routeContext.mounted) {
-              if (summary.isNotEmpty) {
-                ScaffoldMessenger.of(routeContext)
-                    .showSnackBar(SnackBar(content: Text(summary)));
-              }
-              Navigator.pop(routeContext, output);
-            }
-            return null;
-          },
+          saveRestriction: saveRestriction,
+          saveSearchable: saveRestriction != null
+              ? null
+              : (context, results, job, progress) async {
+                  final base = title.replaceFirst(
+                    RegExp(r'\.pdf$', caseSensitive: false),
+                    '',
+                  );
+                  final name = await askPdfName(context, '$base（OCR）.pdf');
+                  if (name == null || !context.mounted) return null;
+                  final (output, skipped) = await _save(
+                    source.path,
+                    document,
+                    name,
+                    results,
+                    job,
+                    progress,
+                  );
+                  final summary = skipped == 0
+                      ? ''
+                      : '既存のテキストがある $skipped ページをスキップしました。';
+                  if (output == null) return '追加できる OCR テキストがありません。$summary';
+                  if (routeContext.mounted) {
+                    if (summary.isNotEmpty) {
+                      ScaffoldMessenger.of(routeContext)
+                          .showSnackBar(SnackBar(content: Text(summary)));
+                    }
+                    Navigator.pop(routeContext, output);
+                  }
+                  return null;
+                },
         ),
       );
       final output = await Navigator.of(context).push(route);
