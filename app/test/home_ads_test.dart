@@ -104,6 +104,7 @@ class _AdsGateway implements AdsGateway {
   Completer<LoadedAdBanner?>? pendingLoad;
   Future<void>? pendingConsent;
   Future<AdRequest?> Function()? configureBannerRequest;
+  final configuredRequests = <AdRequest>[];
   final widths = <int>[];
   final heightWidths = <int>[];
   final banners = <_TestBanner>[];
@@ -147,7 +148,9 @@ class _AdsGateway implements AdsGateway {
     loadCalls++;
     widths.add(width);
     if (configureBannerRequest case final configure?) {
-      if (await configure() == null) return null;
+      final request = await configure();
+      if (request == null) return null;
+      configuredRequests.add(request);
     }
     final pending = pendingLoad;
     if (pending != null) return pending.future;
@@ -363,16 +366,17 @@ void main() {
       final pendingConsent = Completer<void>();
       final sameAppKey = <bool>[];
       var active = false;
+      var trackingStatus = 'notDetermined';
       var statusChecks = 0;
       var requests = 0;
       fakeChannels(
         status: () {
           statusChecks++;
-          return active ? 'notDetermined' : 'inactive';
+          return active ? trackingStatus : 'inactive';
         },
         request: () {
           requests++;
-          return 'denied';
+          return trackingStatus = 'denied';
         },
         sameAppKey: sameAppKey,
       );
@@ -390,12 +394,35 @@ void main() {
       await tester.pumpAndSettle();
       expect(statusChecks, 1);
       expect(requests, 0);
+      expect(fixture.adsGateway.configuredRequests, isEmpty);
       expect(find.byKey(const Key('loaded-test-banner')), findsNothing);
 
       active = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      // Finish the channel replies and banner load before settling frames.
+      await tester.idle();
+      expect(
+        fixture.adsGateway.configuredRequests.single.nonPersonalizedAds,
+        isTrue,
+      );
       await tester.pumpAndSettle();
       expect(requests, 1);
+      expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+
+      active = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      active = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.idle();
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(fixture.adsGateway.configuredRequests, hasLength(2));
+      expect(
+        fixture.adsGateway.configuredRequests.map(
+          (ad) => ad.nonPersonalizedAds,
+        ),
+        everyElement(isTrue),
+      );
       // Same App Key is never enabled while ATT is not authorized.
       expect(sameAppKey, isNotEmpty);
       expect(sameAppKey, everyElement(isFalse));
