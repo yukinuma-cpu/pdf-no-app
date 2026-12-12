@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../editor/unsaved_edit_dialog.dart';
 import 'ocr_adapter.dart';
 
 Future<OcrResult> recognizePdfPage(PdfPage source, OcrAdapter adapter) async {
@@ -87,6 +88,7 @@ class _OcrPageState extends State<OcrPage> {
   OcrAvailability? _availability;
   StreamSubscription<OcrAvailability>? _download;
   bool _busy = false;
+  bool _confirmingExit = false;
   OcrJob? _job;
   String? _saveProgress;
   int? _recognizing;
@@ -233,6 +235,18 @@ class _OcrPageState extends State<OcrPage> {
     }
   }
 
+  Future<void> _confirmExit() async {
+    if (_confirmingExit || _saveProgress != null) return;
+    _confirmingExit = true;
+    try {
+      if (await confirmDiscardPdfResult(context) && mounted) {
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _confirmingExit = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final availability = _availability;
@@ -255,7 +269,10 @@ class _OcrPageState extends State<OcrPage> {
         availability?.state == OcrState.notDownloaded ||
         availability?.reason == OcrUnavailableReason.downloadFailed;
     return PopScope(
-      canPop: _saveProgress == null,
+      canPop: _saveProgress == null && _results.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_confirmExit());
+      },
       child: Scaffold(
         appBar: AppBar(title: const Text('文字を認識（OCR）')),
         body: SafeArea(
@@ -278,6 +295,8 @@ class _OcrPageState extends State<OcrPage> {
                     child: Text(job.cancelled ? 'キャンセル中' : 'キャンセル'),
                   ),
               ],
+              if (availability?.state == OcrState.ready && widget.pageCount > 1)
+                const Text('ページ数が多いPDFでは、表示中のページから認識してください。'),
               Wrap(
                 spacing: 8,
                 children: [

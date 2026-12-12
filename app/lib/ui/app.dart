@@ -14,6 +14,7 @@ import '../documents/workspace_documents.dart';
 import '../editor/edit_autosave.dart';
 import '../editor/edit_recovery_panel.dart';
 import '../editor/page_edit_flow.dart';
+import '../editor/pdf_action_messages.dart';
 import '../forms/form_flow.dart';
 import '../history/history_page.dart';
 import '../history/history_repository.dart';
@@ -318,7 +319,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       return [?result];
     } on PlatformException catch (error) {
-      if (error.code != 'cancelled') _notice('PDFを結合できませんでした。');
+      if (error.code != 'cancelled') {
+        _notice(pdfReadMessage(error.code) ?? 'PDFを結合できませんでした。');
+      }
       return [];
     } catch (error) {
       debugPrint('PDFの結合: $error');
@@ -456,10 +459,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             messages.add('空き容量を確保してください。');
           }
           if (failureCodes.any(
+            (code) => pdfReadMessage(code) == pdfDownloadMessage,
+          )) {
+            messages.add(pdfDownloadMessage);
+          }
+          if (failureCodes.any(
             (code) => const {
               'permission_lost',
               'not_found',
               'provider_timeout',
+              'download_required',
               'shared_copy_failed',
               'open_failed',
             }.contains(code),
@@ -619,9 +628,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _notice('共有されたPDFの一時コピーが見つかりません。元のアプリからもう一度共有してください。');
       case 'not_found':
       case 'permission_lost':
-        _notice('ファイルにアクセスできません。PDFを選び直してください。', retry: true);
+        _notice(pdfReselectMessage, retry: true);
       default:
-        _notice('PDFを開けませんでした。');
+        _notice(pdfReadMessage(error.code) ?? 'PDFを開けませんでした。');
     }
   }
 

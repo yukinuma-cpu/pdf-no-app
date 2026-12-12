@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
+import '../editor/pdf_action_messages.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_print_validator.dart';
 import '../print/pdf_printer.dart';
@@ -29,17 +30,28 @@ class PdfShareException implements Exception {
   final PdfShareFailureReason reason;
   final Object? cause;
 
-  String get userMessage => switch (reason) {
-    PdfShareFailureReason.empty => 'PDFデータが空のため共有できません。',
-    PdfShareFailureReason.unreadable => 'PDFを読み込めないため共有できません。',
-    PdfShareFailureReason.fileAccessDenied =>
-      'ファイルへのアクセス権限がないため共有できません。PDFを選び直してください。',
-    PdfShareFailureReason.fileNotFound => 'PDFファイルが見つからないため共有できません。',
-    PdfShareFailureReason.fileReadFailed => 'PDFファイルを読み込めないため共有できません。',
-    PdfShareFailureReason.fileTooLarge => 'PDFのサイズが大きすぎるため共有できません。',
-    PdfShareFailureReason.unavailable => 'この端末では共有機能を利用できません。',
-    PdfShareFailureReason.failed => 'PDFを共有できませんでした。',
-  };
+  String get userMessage {
+    final error = cause;
+    if (error is PlatformException &&
+        (reason == PdfShareFailureReason.fileReadFailed ||
+            reason == PdfShareFailureReason.fileAccessDenied ||
+            reason == PdfShareFailureReason.fileNotFound)) {
+      final message = pdfReadMessage(error.code);
+      if (message != null) return message;
+    }
+    return switch (reason) {
+      PdfShareFailureReason.empty => 'PDFデータが空のため共有できません。',
+      PdfShareFailureReason.unreadable => 'PDFを読み込めないため共有できません。',
+      PdfShareFailureReason.fileAccessDenied =>
+        'ファイルへのアクセス権限がないため共有できません。PDFを選び直してください。',
+      PdfShareFailureReason.fileNotFound => 'PDFファイルが見つからないため共有できません。',
+      PdfShareFailureReason.fileReadFailed => 'PDFファイルを読み込めないため共有できません。',
+      PdfShareFailureReason.fileTooLarge =>
+        'PDFのサイズが大きすぎるため共有できません。ページを分割してからお試しください。',
+      PdfShareFailureReason.unavailable => 'この端末では共有機能を利用できません。',
+      PdfShareFailureReason.failed => 'PDFを共有できませんでした。',
+    };
+  }
 
   @override
   String toString() => 'PdfShareException($reason, cause: $cause)';
@@ -85,6 +97,7 @@ class ShareDocumentSource {
         fileAccess,
         documentKey,
         maxUnknownSizeBytes: maxUnknownSizeBytes,
+        maxKnownSizeBytes: maxUnknownSizeBytes,
       ),
     );
   }

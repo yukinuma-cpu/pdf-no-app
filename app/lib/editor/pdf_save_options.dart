@@ -2,8 +2,17 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'pdf_action_messages.dart';
+
 typedef PdfProtection = ({String password, bool print, bool copy, bool modify});
-typedef PdfSaveOptions = ({String name, PdfProtection? protection});
+
+enum PdfSaveDestination { app, library, external }
+
+typedef PdfSaveOptions = ({
+  String name,
+  PdfProtection? protection,
+  PdfSaveDestination destination,
+});
 
 String? pdfPasswordError(String password, String confirmation) {
   if (password.runes.length < 6) {
@@ -22,8 +31,14 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
   BuildContext context,
   String suggested, {
   bool canProtect = true,
+  bool external = false,
+  bool offerLibrary = false,
 }) {
+  assert(!external || !offerLibrary);
   var name = suggested;
+  var destination = external
+      ? PdfSaveDestination.external
+      : PdfSaveDestination.app;
   var protect = false;
   var visible = false;
   var password = '';
@@ -46,6 +61,7 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
           }
           Navigator.pop(context, (
             name: name,
+            destination: destination,
             protection: protect
                 ? (password: password, print: print, copy: copy, modify: modify)
                 : null,
@@ -74,6 +90,26 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
                   }
                 },
               ),
+              if (offerLibrary)
+                DropdownButton<PdfSaveDestination>(
+                  value: destination,
+                  isExpanded: true,
+                  onChanged: (value) {
+                    if (value != null) setState(() => destination = value);
+                  },
+                  items: const [
+                    DropdownMenuItem(
+                      value: PdfSaveDestination.app,
+                      child: Text('保存先 アプリ内'),
+                    ),
+                    DropdownMenuItem(
+                      value: PdfSaveDestination.library,
+                      child: Text('保存先 ライブラリ'),
+                    ),
+                  ],
+                )
+              else
+                Text(external ? pdfExportDestinationMessage : 'アプリ内に保存します。'),
               Text(
                 canProtect
                     ? 'AES-256 でパスワード保護できます。'

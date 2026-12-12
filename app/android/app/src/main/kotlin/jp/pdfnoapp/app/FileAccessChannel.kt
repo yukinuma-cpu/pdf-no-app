@@ -685,7 +685,7 @@ internal class FileAccessChannel(
             return descriptor
         } catch (error: Exception) {
             runCatching { descriptor.close() }
-            throw AccessError("io_error", "Provider does not expose a seekable PDF path")
+            throw AccessError("not_seekable", "Provider does not expose a seekable PDF path")
         }
     }
 

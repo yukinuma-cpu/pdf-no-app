@@ -102,7 +102,11 @@ class _PageOrganizerState extends State<PageOrganizer> {
         await widget.onOverwrite?.call();
       }
     } else {
-      final options = await askPdfSaveOptions(context, '編集済み_${widget.title}');
+      final options = await askPdfSaveOptions(
+        context,
+        '編集済み_${widget.title}',
+        offerLibrary: true,
+      );
       if (options != null && mounted) {
         await widget.onSaveAs(options);
       }
@@ -184,7 +188,11 @@ class _PageOrganizerState extends State<PageOrganizer> {
         if (ranges == null || !mounted) {
           return;
         }
-        final options = await askPdfSaveOptions(context, widget.title);
+        final options = await askPdfSaveOptions(
+          context,
+          widget.title,
+          external: true,
+        );
         if (options != null && mounted) {
           await widget.onSplit?.call(ranges, options);
         }
@@ -356,6 +364,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                           final options = await askPdfSaveOptions(
                             context,
                             '抽出_${widget.title}',
+                            external: true,
                           );
                           if (options != null && mounted) {
                             await widget.onExtract(selected, options);

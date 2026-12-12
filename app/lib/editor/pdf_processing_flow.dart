@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -49,7 +48,7 @@ Future<PdfProcessingResult?> processPdf(
       return null;
     }
 
-    final Future<PdfOutputAction?> Function(String?) showResult;
+    final Future<PdfOutputAction?> Function(String?, String?) showResult;
     final int outputPages;
     if (compress) {
       final originalSize = await source.length();
@@ -71,12 +70,13 @@ Future<PdfProcessingResult?> processPdf(
       if (report == null || !context.mounted) {
         return null;
       }
-      showResult = (message) => showCompressionResult(
+      showResult = (message, saveMessage) => showCompressionResult(
         context,
         originalSize: report.inputSize,
         resultSize: report.keptOriginal ? report.inputSize : report.outputSize,
         writable: writable,
         writeBackMessage: message,
+        saveMessage: saveMessage,
       );
       outputPages = pages;
     } else {
@@ -94,19 +94,22 @@ Future<PdfProcessingResult?> processPdf(
       if (report.pages != settings.pages) {
         throw const SavedPdfValidationException();
       }
-      showResult = (message) => showImpositionResult(
+      showResult = (message, saveMessage) => showImpositionResult(
         context,
         pages: report.pages,
         excludedAnnotations: report.excludedAnnotations,
         writable: writable,
         writeBackMessage: message,
+        saveMessage: saveMessage,
       );
       outputPages = report.pages;
     }
 
     String? writeBackMessage;
+    String? saveMessage;
     while (context.mounted) {
-      final action = await showResult(writeBackMessage);
+      final action = await showResult(writeBackMessage, saveMessage);
+      saveMessage = null;
       if (action == null || !context.mounted) return null;
       if (action == PdfOutputAction.overwrite) {
         final confirmed = await confirmPdfOverwrite(context);
@@ -121,9 +124,11 @@ Future<PdfProcessingResult?> processPdf(
             validate: validateSavedPdf,
           );
           return (copy: null);
-        } on PlatformException catch (error) {
-          writeBackMessage = pdfWriteBackMessage(error.code);
-          if (writeBackMessage == null) rethrow;
+        } catch (error) {
+          debugPrint('PDF加工結果の書き戻し: $error');
+          writeBackMessage =
+              pdfWriteBackMessage(pdfErrorCode(error)) ??
+              '元の PDF に保存できませんでした。別名で保存してください。';
           continue;
         }
       }
@@ -137,17 +142,24 @@ Future<PdfProcessingResult?> processPdf(
         context,
         suggested,
         canProtect: !compress,
+        offerLibrary: true,
       );
       if (options == null || !context.mounted) continue;
-      await requireValidSavedPdf(output.path, outputPages, validateSavedPdf);
-      final protection = options.protection;
-      if (protection != null) {
-        await protectSavedPdf(output.path, protection);
+      try {
+        await requireValidSavedPdf(output.path, outputPages, validateSavedPdf);
+        final protection = options.protection;
+        final candidate = protection == null
+            ? output
+            : await output.copy('${directory.path}/protected.pdf');
+        if (protection != null) {
+          await protectSavedPdf(candidate.path, protection);
+        }
+        final copy = await savePdfCopy(options, candidate);
+        return (copy: copy);
+      } catch (error) {
+        debugPrint('PDF加工結果の保存: $error');
+        saveMessage = 'PDFを保存できませんでした。空き容量を確認してからお試しください。';
       }
-      final copy = await createPdf(options.name, (path) async {
-        await output.copy(path);
-      });
-      return (copy: copy);
     }
     return null;
   } finally {
@@ -203,7 +215,9 @@ Future<T?> _runProcessing<T>(
         valueListenable: cancelled,
         builder: (context, cancelling, _) => AlertDialog(
           title: Text(cancelling ? 'キャンセル処理中…' : 'PDFを処理中…'),
-          content: const LinearProgressIndicator(),
+          content: cancelling
+              ? const Text('処理が終わり次第、結果を破棄します。')
+              : const LinearProgressIndicator(),
           actions: [
             ValueListenableBuilder<bool>(
               valueListenable: finished,
