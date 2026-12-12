@@ -44,3 +44,4 @@
 | [0009](adr/0009-freetext-japanese-font.md) | FreeText の日本語: Noto Sans JP 同梱＋使用文字のサブセット埋め込み（ToUnicode・/AP 必須） | 承認 |
 | [0010](adr/0010-ci-and-parallel-development.md) | CI: 作業ブランチは PR だけで検証、PR の古い実行を取り消し、統合テストを並列化、キャッシュは develop/main で保存。CI 待ちで止めない並行開発 | 承認 |
 | [0011](adr/0011-shared-docs-and-generated-code.md) | 共有 docs は断片ファイルでマージ後に一括反映、FRB 生成コードとライセンス一覧は CI で生成しコミットしない | 承認 |
+| [0012](adr/0012-github-issues-task-management.md) | タスク管理の正本は GitHub Issues。実装前に Issue を作り、ラベル・マイルストーンで状態・優先度・担当・時期を管理 | 承認 |
