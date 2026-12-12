@@ -8,6 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
 
+enum EditExit { discarded }
+
+bool shouldClearEditDraft<T extends Object>(Object? result) =>
+    result is T || result == EditExit.discarded;
+
 enum EditKind { annotations, pages, forms }
 
 enum AutosaveLimit { size, count }

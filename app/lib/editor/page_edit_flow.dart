@@ -70,6 +70,7 @@ Future<OrganizerResult?> organizePdf(
   final directory = await temporary.createTemp('page-organizer-');
   PdfDocument? document;
   EditAutosave? autosave;
+  Object? routeResult;
   try {
     final source = File('${directory.path}/original.pdf');
     if (restored == null) {
@@ -166,7 +167,7 @@ Future<OrganizerResult?> organizePdf(
       }
     }
 
-    final route = MaterialPageRoute<OrganizerResult>(
+    final route = MaterialPageRoute<Object>(
       builder: (routeContext) => EditActivity(
         autosave: tracker,
         child: PageOrganizer(
@@ -302,15 +303,13 @@ Future<OrganizerResult?> organizePdf(
       ),
     );
     if (!context.mounted) return null;
-    final result = await Navigator.of(context).push(route);
+    routeResult = await Navigator.of(context).push(route);
     await route.completed;
-    if (restored != null && result != null) {
-      await autosave?.close(clear: true);
-      autosave = null;
-    }
-    return result;
+    return routeResult is OrganizerResult ? routeResult : null;
   } finally {
-    await autosave?.close(clear: restored == null);
+    await autosave?.close(
+      clear: shouldClearEditDraft<OrganizerResult>(routeResult),
+    );
     try {
       await document?.dispose();
     } catch (error) {
