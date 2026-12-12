@@ -111,13 +111,20 @@ jobs:
         if: env.STARTUP == 'true'
         working-directory: app/android
         run: |
+          # 64-bit only (D-019): target-platform plus the packaging exclude in build.gradle.kts.
           ./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark \
-            -PpdfStartupBenchmark=true -Ptarget-platform=android-arm64,android-x64 -Ptarget="$PWD/../lib/main.dart"
+            -PpdfStartupBenchmark=true \
+            -Ptarget-platform=android-arm64,android-x64 -Ptarget="$PWD/../lib/main.dart"
       - name: Verify Android startup APK
         if: env.STARTUP == 'true'
         run: |
-          set -o pipefail
           apk=build/app/outputs/apk/benchmark/app-benchmark.apk
+          fail() {
+            printf '::error::%s\n' "$1"
+            exit 1
+          }
+          [[ -f "$apk" ]] || fail "Startup APK not found at $apk"
+
           apkanalyzer=
           for tool in "$ANDROID_HOME"/cmdline-tools/latest/bin/apkanalyzer "$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer; do
             if [[ -x "$tool" ]]; then
@@ -126,8 +133,10 @@ jobs:
             fi
           done
           if [[ -n "$apkanalyzer" ]]; then
-            debuggable=$("$apkanalyzer" manifest debuggable "$apk")
-            test "$debuggable" = false
+            debuggable=$("$apkanalyzer" manifest debuggable "$apk") ||
+              fail "apkanalyzer could not read android:debuggable from $apk"
+            [[ "$debuggable" == false ]] ||
+              fail "Expected android:debuggable=false in $apk, got '${debuggable:-<empty>}' from apkanalyzer"
           else
             aapt2=
             for tool in "$ANDROID_HOME"/build-tools/*/aapt2; do
@@ -135,17 +144,16 @@ jobs:
                 aapt2=$tool
               fi
             done
-            if [[ -z "$aapt2" ]]; then
-              echo "::error::apkanalyzer and aapt2 were not found under ANDROID_HOME"
-              exit 1
-            fi
-            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -c '
+            [[ -n "$aapt2" ]] || fail "apkanalyzer and aapt2 were not found under ANDROID_HOME"
+            manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk") ||
+              fail "aapt2 could not dump AndroidManifest.xml from $apk"
+            python3 -c '
           import re
           import sys
 
           xml = sys.stdin.read()
           if not re.search(r"^[ \t]*E: application\b", xml, re.MULTILINE):
-              sys.exit("aapt2 did not find an application element")
+              sys.exit("::error::aapt2 did not find an application element")
           values = re.findall(
               r"^[ \t]*A: (?:android|http://schemas\.android\.com/apk/res/android)"
               r":debuggable(?:\([^)]*\))?=([^\n]*)$",
@@ -155,13 +163,24 @@ jobs:
               value = value.partition(" (Raw:")[0].strip().removeprefix("(type 0x12)").strip()
               if value == "false" or (re.fullmatch(r"0x[0-9a-fA-F]+", value) and int(value, 16) == 0):
                   continue
-              sys.exit(f"Expected a non-debuggable APK, got android:debuggable={value}")
-          '
+              sys.exit(f"::error::Expected android:debuggable=false, got {value} from aapt2")
+          ' <<< "$manifest" || fail "Non-debuggable manifest verification with aapt2 failed for $apk"
           fi
-          zipinfo -1 "$apk" | awk -F/ '
-            $1 == "lib" && NF == 3 && $2 != "arm64-v8a" && $2 != "x86_64" { invalid = 1 }
-            $1 == "lib" && $3 == "libapp.so" { aot[$2] = 1 }
-            END { exit (invalid || !aot["arm64-v8a"] || !aot["x86_64"]) }'
+
+          entries=$(zipinfo -1 "$apk") || fail "zipinfo could not list entries in $apk"
+          abi_errors=$(awk -F/ '
+            $1 == "lib" && NF >= 3 && $2 != "arm64-v8a" && $2 != "x86_64" && !reported[$2]++ {
+              print "::error::Unexpected ABI under lib/: " $2
+            }
+            $1 == "lib" && NF == 3 && $3 == "libapp.so" { aot[$2] = 1 }
+            END {
+              if (!aot["arm64-v8a"]) print "::error::Missing lib/arm64-v8a/libapp.so"
+              if (!aot["x86_64"]) print "::error::Missing lib/x86_64/libapp.so"
+            }' <<< "$entries") || fail "awk could not check the APK ABI entries for $apk"
+          if [[ -n "$abi_errors" ]]; then
+            printf '%s\n' "$abi_errors"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
