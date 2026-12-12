@@ -90,9 +90,10 @@ Future<PickedDocument> createPdf(
 Future<int> writePageEdits(
   String source,
   Iterable<PageEdit> edits,
-  Future<void> Function(EditorSession editor) write,
-) async {
-  final editor = await EditorSession.open(path: source);
+  Future<void> Function(EditorSession editor) write, {
+  String? workspace,
+}) async {
+  final editor = await EditorSession.openIn(path: source, workspace: workspace);
   var excludedWidgets = 0;
   try {
     for (final edit in edits) {

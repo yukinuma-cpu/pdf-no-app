@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../annotations/annotation_geometry.dart';
+import '../editor/edit_autosave.dart';
 import '../editor/page_organizer.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/forms_api.dart';
@@ -26,6 +27,7 @@ class FormsPage<T extends Object> extends StatefulWidget {
     required this.canOverwrite,
     required this.save,
     this.refreshPreview,
+    this.autosave,
   });
 
   final String title;
@@ -37,6 +39,7 @@ class FormsPage<T extends Object> extends StatefulWidget {
   final bool canOverwrite;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
+  final EditAutosave? autosave;
 
   @override
   State<FormsPage<T>> createState() => _FormsPageState<T>();
@@ -84,10 +87,12 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
   void initState() {
     super.initState();
     _text.addListener(_textChanged);
+    widget.autosave?.prepare = _commitDraftInput;
   }
 
   @override
   void dispose() {
+    widget.autosave?.prepare = null;
     _transform.dispose();
     _text.dispose();
     _textFocus.dispose();
@@ -97,6 +102,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
 
   void _textChanged() {
     if (!_busy && _hasTextInput) {
+      if (_pending && !_isComposing(_text.value)) widget.autosave?.changed();
       setState(() {
         _textError = null;
       });
@@ -208,7 +214,10 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     }
   }
 
-  Future<void> _update(Future<void> Function() change) async {
+  Future<void> _update(
+    Future<void> Function() change, {
+    bool refresh = true,
+  }) async {
     await change();
     if (!mounted) {
       return;
@@ -216,6 +225,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     setState(() {
       _dirty = true;
     });
+    if (refresh) widget.autosave?.changed();
     final fields = await widget.store.fields();
     if (!mounted) {
       return;
@@ -237,7 +247,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       }
     });
     try {
-      await widget.refreshPreview?.call();
+      if (refresh) await widget.refreshPreview?.call();
     } catch (_) {
       if (mounted) {
         _message('PDF のプレビューを更新できませんでした。');
@@ -245,7 +255,33 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     }
   }
 
-  Future<bool> _commitInput() async {
+  Future<bool> _commitDraftInput() async {
+    if (!mounted) return false;
+    if (_busy ||
+        _confirmingDiscard ||
+        !_pending ||
+        (_hasTextInput && _isComposing(_text.value))) {
+      return _dirty;
+    }
+    await _run(() async {
+      final committed = await _commitInput(refresh: false);
+      if (committed && mounted) {
+        // The snapshot must finish even if backgrounding delays the next frame.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              _run(() async {
+                await widget.refreshPreview?.call();
+              }, 'PDF のプレビューを更新できませんでした。'),
+            );
+          }
+        });
+      }
+    }, 'フォーム入力を自動保存できませんでした。');
+    return _dirty;
+  }
+
+  Future<bool> _commitInput({bool refresh = true}) async {
     final field = _field;
     if (field == null || !_pending) {
       return true;
@@ -269,10 +305,12 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         () => field.kind == 'text'
             ? widget.store.setText(field.name, value)
             : widget.store.setChoice(field.name, value.isEmpty ? [] : [value]),
+        refresh: refresh,
       );
     } else {
       await _update(
         () => widget.store.setChoice(field.name, _selection.toList()),
+        refresh: refresh,
       );
     }
     return true;
@@ -850,6 +888,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
           _selection.remove(option.exportValue);
         }
       });
+      widget.autosave?.changed();
       return;
     }
     if (_hasTextInput && _isComposing(_text.value)) {

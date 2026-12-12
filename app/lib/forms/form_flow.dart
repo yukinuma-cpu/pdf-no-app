@@ -7,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_geometry.dart';
 import '../editor/page_edit_files.dart';
 import '../home/settings_store.dart';
+import '../editor/edit_autosave.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/forms_api.dart';
@@ -21,15 +22,20 @@ Future<FormEditResult?> editForms(
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  EditDraftStore? drafts,
+  EditDraft? restored,
   required SettingsStore settings,
   required int initialPage,
 }) async {
   Directory? directory;
+  EditAutosave? autosave;
   FormSession? session;
   ValueNotifier<PdfDocument>? preview;
   try {
-    final writable = await access.canWrite(documentKey);
-    final recovery = await access.recoverWriteBack(documentKey);
+    final writable = restored == null && await access.canWrite(documentKey);
+    final recovery = restored == null
+        ? await access.recoverWriteBack(documentKey)
+        : WriteBackRecoveryResult.resolved;
     if (recovery == WriteBackRecoveryResult.needsReview) {
       if (context.mounted) {
         await _notice(
@@ -44,14 +50,16 @@ Future<FormEditResult?> editForms(
     final temporary = await getTemporaryDirectory();
     final working = directory = await temporary.createTemp('forms-');
     final source = File('${working.path}/original.pdf');
-    final input = await access.openForRead(documentKey);
-    try {
-      await File(input.path).openRead().pipe(source.openWrite());
-    } finally {
-      await access.close(input.handleId);
+    if (restored == null) {
+      await copyPdfForEditing(access, documentKey, source);
+    } else {
+      await File(restored.path).copy(source.path);
     }
 
-    final editing = session = await FormSession.open(path: source.path);
+    final editing = session = await FormSession.openIn(
+      path: source.path,
+      workspace: drafts?.workspace,
+    );
     final store = SessionFormStore(editing);
     // F1 allows reading XFA fields and checks editability at save time.
     // Probe on a disposable output before presenting even an empty form.
@@ -90,6 +98,16 @@ Future<FormEditResult?> editForms(
       throw StateError('Form page count differs from the preview.');
     }
     String? previewPath;
+    final tracker = autosave = await drafts?.track(
+      source: source,
+      kind: EditKind.forms,
+      documentKey: documentKey,
+      title: title,
+      restored: restored,
+      onError: () => showAutosaveError(context),
+      onLimit: (reason) => showAutosaveLimit(context, reason, drafts.maxDrafts),
+      save: (path) => editing.save(path: path),
+    );
     Future<void> refreshPreview() async {
       final path = nextOutput();
       await editing.save(path: path);
@@ -113,47 +131,55 @@ Future<FormEditResult?> editForms(
       return null;
     }
     final route = MaterialPageRoute<FormEditResult>(
-      builder: (context) => ValueListenableBuilder(
-        valueListenable: current,
-        builder: (context, document, _) => FormsPage<FormEditResult>(
-          title: title,
-          initialPage: initialPage,
-          pages: pages,
-          initialFields: fields,
-          store: store,
-          canOverwrite: writable,
-          refreshPreview: refreshPreview,
-          preview: (page) => PdfPageView(
-            key: ObjectKey(document),
-            document: document,
-            pageNumber: page + 1,
-            decoration: const BoxDecoration(color: Colors.white),
+      builder: (context) => EditActivity(
+        autosave: tracker,
+        child: ValueListenableBuilder(
+          valueListenable: current,
+          builder: (context, document, _) => FormsPage<FormEditResult>(
+            title: title,
+            initialPage: initialPage,
+            pages: pages,
+            initialFields: fields,
+            store: store,
+            canOverwrite: writable,
+            autosave: tracker,
+            refreshPreview: refreshPreview,
+            preview: (page) => PdfPageView(
+              key: ObjectKey(document),
+              document: document,
+              pageNumber: page + 1,
+              decoration: const BoxDecoration(color: Colors.white),
+            ),
+            save: (name) async {
+              final path = nextOutput();
+              await editing.save(path: path);
+              if (name == null) {
+                await writeBackVerifiedPdf(
+                  access,
+                  documentKey,
+                  path,
+                  expectedOriginal: source.path,
+                  pageCount: pages.length,
+                  validate: validateSavedPdf,
+                );
+                return (copy: null);
+              }
+              await requireValidSavedPdf(path, pages.length, validateSavedPdf);
+              final copy = await createPdf(name, (output) async {
+                await File(path).copy(output);
+              });
+              return (copy: copy);
+            },
           ),
-          save: (name) async {
-            final path = nextOutput();
-            await editing.save(path: path);
-            if (name == null) {
-              await writeBackVerifiedPdf(
-                access,
-                documentKey,
-                path,
-                expectedOriginal: source.path,
-                pageCount: pages.length,
-                validate: validateSavedPdf,
-              );
-              return (copy: null);
-            }
-            await requireValidSavedPdf(path, pages.length, validateSavedPdf);
-            final copy = await createPdf(name, (output) async {
-              await File(path).copy(output);
-            });
-            return (copy: copy);
-          },
         ),
       ),
     );
     final result = await Navigator.of(context).push(route);
     await route.completed;
+    if (restored != null && result != null) {
+      await autosave?.close(clear: true);
+      autosave = null;
+    }
     return result;
   } catch (error) {
     if (context.mounted) {
@@ -162,6 +188,7 @@ Future<FormEditResult?> editForms(
     }
     return null;
   } finally {
+    await autosave?.close(clear: restored == null);
     try {
       session?.dispose();
       await preview?.value.dispose();

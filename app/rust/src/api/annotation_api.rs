@@ -7,7 +7,7 @@ use annotations::{
 };
 use flutter_rust_bridge::frb;
 
-use super::editor_api::workspace_for_path;
+use super::editor_api::workspace_path_for;
 
 static TEXT_FONT: OnceLock<Arc<[u8]>> = OnceLock::new();
 
@@ -21,8 +21,12 @@ pub struct AnnotationSession {
 impl AnnotationSession {
     /// Open a PDF file via the safe working-copy path in the app workspace.
     pub fn open(path: String) -> Result<Self, String> {
+        Self::open_in(path, None)
+    }
+
+    pub fn open_in(path: String, workspace: Option<String>) -> Result<Self, String> {
         let target = Path::new(&path);
-        let workspace = workspace_for_path(target);
+        let workspace = workspace_path_for(target, workspace);
         let mut doc = AnnotationDocument::open_in(target, &workspace).map_err(annotation_error)?;
         let font = TEXT_FONT.get_or_init(|| {
             Arc::from(include_bytes!("../../assets/fonts/NotoSansJP-Regular.otf").as_slice())

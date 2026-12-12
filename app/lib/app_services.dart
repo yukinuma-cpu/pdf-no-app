@@ -2,6 +2,7 @@ import 'ads/ads_controller.dart';
 import 'bookmarks/bookmark_repository.dart';
 import 'bookmarks/rust_bookmark_repository.dart';
 import 'documents/document_opener.dart';
+import 'editor/edit_autosave.dart';
 import 'history/history_repository.dart';
 import 'history/in_memory_history_repository.dart';
 import 'home/settings_store.dart';
@@ -20,6 +21,7 @@ class AppServices {
     BookmarkRepository? bookmarks,
     this.libraryStore,
     this.workspaceStore,
+    this.editDrafts,
     this.purchases,
     this.ads,
     this.incomingDocuments = const IncomingDocuments(),
@@ -40,6 +42,7 @@ class AppServices {
   final SettingsStore settings;
   final LibraryStore? libraryStore;
   final JsonWorkspaceStore? workspaceStore;
+  final EditDraftStore? editDrafts;
   final PurchaseController? purchases;
   final AdsController? ads;
   final IncomingDocumentsApi incomingDocuments;
