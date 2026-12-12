@@ -23,6 +23,16 @@ void main() {
     }
     expect(packages, contains('PDFのアプリ'));
     expect(packages.any((p) => p.startsWith('rusqlite ')), isTrue);
+    expect(packages.any((p) => p.startsWith('oslog ')), isTrue);
     expect(packages.any((p) => p.startsWith('PDFium')), isTrue);
+    expect(packages, contains('Noto Sans JP Regular (Sans2.004)'));
+    // Android ML Kit artifacts added directly in build.gradle.kts.
+    expect(
+      packages,
+      containsAll(const [
+        'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
+        'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
+      ]),
+    );
   });
 }
