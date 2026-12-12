@@ -32,7 +32,7 @@
 - GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
 - 外部ソースのコピーで出典・ライセンス記録を省くこと。
 - PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。
-- `git config` の変更、force push、main への直接 push（Claude の統合作業を除く）。
+- `git config` の変更、force push、main・develop への直接 push（ruleset で禁止。変更は PR 経由、D-021）。
 - PDFium を 2 つ以上の経路から呼ぶ設計（[ARCHITECTURE.md](docs/ARCHITECTURE.md) §2）。
 
 ## 4. コード規約
