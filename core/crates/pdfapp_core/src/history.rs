@@ -118,6 +118,30 @@ impl HistoryStore {
         Ok(Self { conn })
     }
 
+    /// Rekey a batch without changing open IDs, positions, or favorites.
+    /// A conflicting destination aborts the transaction.
+    pub fn relocate_documents(
+        &mut self,
+        changes: &[(String, String, String, String)],
+    ) -> Result<(), HistoryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (old_key, new_key, name, path) in changes {
+            tx.execute(
+                "UPDATE documents SET doc_key = ?2, display_name = ?3,
+                    last_known_path_hint = ?4 WHERE doc_key = ?1",
+                params![old_key, new_key, name, path],
+            )?;
+            tx.execute(
+                "UPDATE bookmarks SET doc_key = ?2 WHERE doc_key = ?1",
+                params![old_key, new_key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Records an open and snapshots the remembered zero-based page. Returns
     /// `None` when recording is disabled. The path hint is optional.
     pub fn record_open(
@@ -618,6 +642,49 @@ fn civil_day(year: i32, month: u32, day: u32) -> Result<i64, HistoryError> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn relocating_history_keeps_open_ids_and_rolls_back_conflicting_batches() {
+        let mut store = HistoryStore::open_in_memory().unwrap();
+        let open = store
+            .record_open("old", "old.pdf", None, 100, 0)
+            .unwrap()
+            .unwrap();
+        store
+            .record_open("occupied", "other.pdf", None, 200, 0)
+            .unwrap();
+        store.set_favorite("old", true).unwrap();
+        let bookmark = store.add_bookmark("old", 3, "chapter", 100).unwrap();
+        let moved = (
+            "old".into(),
+            "new".into(),
+            "new.pdf".into(),
+            "/new.pdf".into(),
+        );
+        let conflict = (
+            "new".into(),
+            "occupied".into(),
+            "other.pdf".into(),
+            "/other.pdf".into(),
+        );
+        assert!(store
+            .relocate_documents(&[moved.clone(), conflict])
+            .is_err());
+        assert_eq!(store.timeline(None, 10).unwrap()[1].doc_key, "old");
+        assert_eq!(store.list_bookmarks(Some("old")).unwrap()[0].id, bookmark);
+
+        store.relocate_documents(&[moved]).unwrap();
+        store.save_position(open, 4, 1.5).unwrap();
+        assert_eq!(store.reading_position("new").unwrap(), Some((4, 1.5)));
+        assert_eq!(store.reading_position("old").unwrap(), None);
+        let entries = store.timeline(None, 10).unwrap();
+        let entry = &entries[1];
+        assert_eq!(entry.open_id, open);
+        assert_eq!(entry.doc_key, "new");
+        assert_eq!(entry.display_name, "new.pdf");
+        assert_eq!(entry.last_known_path_hint.as_deref(), Some("/new.pdf"));
+        assert!(entry.favorite);
+        assert_eq!(store.list_bookmarks(Some("new")).unwrap()[0].id, bookmark);
+    }
     use super::*;
     use std::time::{Duration, Instant};
 

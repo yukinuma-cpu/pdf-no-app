@@ -1000,7 +1000,12 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private func open(_ key: String) throws -> [String: String] {
-    let access = try checkedRead(key)
+    let access: Access
+    do {
+      access = try checkedRead(key)
+    } catch let error as AccessError where error.code == "not_found" && isReadOnlySharedCache(key) {
+      throw AccessError("shared_copy_missing", "Shared PDF copy does not exist")
+    }
     let handle = UUID().uuidString
     handles[handle] = access
     return ["path": access.url.path, "handleId": handle]

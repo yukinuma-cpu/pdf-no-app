@@ -22,8 +22,8 @@ class WorkspaceDocuments {
   final _names = <String, String>{};
   final _sessions = <String, int?>{};
   final _closing = <String, Future<void>>{};
-  final _positionTimers = <String, Timer>{};
-  final _positionWrites = <String, Future<void>>{};
+  final _positionTimers = <int, Timer>{};
+  final _positionWrites = <int, Future<void>>{};
   final _unrecorded = <String>{};
 
   String title(String key) => _names[key] ?? key;
@@ -53,6 +53,67 @@ class WorkspaceDocuments {
       nowMs: now.millisecondsSinceEpoch,
       utcOffsetMin: now.timeZoneOffset.inMinutes,
     );
+  }
+
+  /// The library has moved the files and can still roll back on failure.
+  Future<Workspace> relocate(
+    Workspace workspace,
+    Map<String, PickedDocument> changes,
+  ) async {
+    final views = workspace.allViews
+        .where((view) => changes.containsKey(view.documentKey))
+        .toList();
+    final acquired = <String, Future<String>>{};
+    try {
+      for (final target in changes.values) {
+        if (workspace.openDocumentKeys.contains(target.documentKey)) {
+          throw StateError('The destination already has an open tab.');
+        }
+        await _closing[target.documentKey];
+      }
+      for (final view in views) {
+        final target = changes[view.documentKey]!.documentKey;
+        final path = await services.opener.acquire(target);
+        acquired[view.id] = Future.value(path);
+      }
+      await services.history.relocateDocuments(changes);
+    } catch (_) {
+      for (final view in views) {
+        if (acquired.containsKey(view.id)) {
+          await _releaseRelocated(changes[view.documentKey]!.documentKey);
+        }
+      }
+      rethrow;
+    }
+
+    for (final key in views.map((view) => view.documentKey).toSet()) {
+      final target = changes[key]!;
+      _names.remove(key);
+      _names[target.documentKey] = target.displayName;
+      _sessions[target.documentKey] = _sessions.remove(key);
+      _revisions.remove(key);
+      _revisions[target.documentKey] = Object();
+      if (_unrecorded.remove(key)) _unrecorded.add(target.documentKey);
+    }
+    for (final view in views) {
+      _reads[view.id] = _ViewRead(acquired[view.id]!, _reads[view.id]?.openId);
+      await _releaseRelocated(view.documentKey);
+    }
+    return workspace.mapViews((view) {
+      final target = changes[view.documentKey];
+      return target == null
+          ? view
+          : view.copyWith(documentKey: target.documentKey);
+    });
+  }
+
+  Future<void> _releaseRelocated(String key) async {
+    try {
+      await services.opener.release(key);
+    } on Exception {
+      // The opener has removed the reference. A close failure cannot undo
+      // committed history or prevent the replacement reads from being used.
+    }
   }
 
   Future<({Workspace workspace, List<String> unavailable})> restore(
@@ -158,11 +219,10 @@ class WorkspaceDocuments {
   void schedulePosition(ViewState view, {required void Function() onError}) {
     final openId = _reads[view.id]?.openId;
     if (openId == null) return;
-    final key = view.documentKey;
-    _positionTimers.remove(key)?.cancel();
-    _positionTimers[key] = Timer(const Duration(seconds: 2), () {
-      _positionTimers.remove(key);
-      final previous = _positionWrites[key] ?? Future<void>.value();
+    _positionTimers.remove(openId)?.cancel();
+    _positionTimers[openId] = Timer(const Duration(seconds: 2), () {
+      _positionTimers.remove(openId);
+      final previous = _positionWrites[openId] ?? Future<void>.value();
       final write = previous
           .then(
             (_) => services.history.savePosition(
@@ -172,11 +232,11 @@ class WorkspaceDocuments {
             ),
           )
           .catchError((Object _) => onError());
-      _positionWrites[key] = write;
+      _positionWrites[openId] = write;
       unawaited(
         write.whenComplete(() {
-          if (identical(_positionWrites[key], write)) {
-            _positionWrites.remove(key);
+          if (identical(_positionWrites[openId], write)) {
+            _positionWrites.remove(openId);
           }
         }),
       );
@@ -188,8 +248,8 @@ class WorkspaceDocuments {
     final read = _reads.remove(view.id);
     Future<void>? pendingPosition;
     if (last) {
-      _positionTimers.remove(view.documentKey)?.cancel();
-      pendingPosition = _positionWrites.remove(view.documentKey);
+      _positionTimers.remove(read?.openId)?.cancel();
+      pendingPosition = _positionWrites.remove(read?.openId);
       _names.remove(view.documentKey);
       _revisions.remove(view.documentKey);
       _sessions.remove(view.documentKey);

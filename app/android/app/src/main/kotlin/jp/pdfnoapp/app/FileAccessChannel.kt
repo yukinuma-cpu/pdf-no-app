@@ -734,7 +734,12 @@ internal class FileAccessChannel(
     private fun localDocument(uri: Uri): File {
         if (uri.authority?.isNotEmpty() == true) throw AccessError("io_error", "Invalid file URI")
         val file = appFile(File(uri.path ?: throw AccessError("io_error", "Missing file path")))
-        if (!file.isFile) throw FileNotFoundException("PDF does not exist")
+        if (!file.isFile) {
+            if (isReadOnlySharedCache(file)) {
+                throw AccessError("shared_copy_missing", "Shared PDF copy does not exist")
+            }
+            throw FileNotFoundException("PDF does not exist")
+        }
         return file
     }
 

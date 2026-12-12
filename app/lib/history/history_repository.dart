@@ -1,4 +1,5 @@
 import '../src/rust/api/history_api.dart' as ffi;
+import '../platform/file_access.dart';
 
 class HistoryEntry {
   const HistoryEntry({
@@ -58,6 +59,7 @@ class ReadingPosition {
 }
 
 abstract interface class HistoryRepository {
+  Future<void> relocateDocuments(Map<String, PickedDocument> documents);
   Future<void> savePosition({
     required int openId,
     required int lastPage,
@@ -126,6 +128,20 @@ class RustHistoryRepository implements HistoryRepository {
   );
 
   const RustHistoryRepository();
+
+  @override
+  Future<void> relocateDocuments(Map<String, PickedDocument> documents) =>
+      ffi.historyRelocateDocuments(
+        changes: [
+          for (final MapEntry(key: key, value: document) in documents.entries)
+            ffi.HistoryRelocation(
+              oldKey: key,
+              newKey: document.documentKey,
+              displayName: document.displayName,
+              pathHint: Uri.parse(document.documentKey).toFilePath(),
+            ),
+        ],
+      );
 
   @override
   Future<void> open(String dbPath) => ffi.historyOpen(dbPath: dbPath);
