@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -10,6 +11,7 @@ import '../src/rust/api/imposition_api.dart';
 import 'page_edit_files.dart';
 import 'page_edit_flow.dart';
 import 'page_organizer.dart';
+import 'pdf_action_messages.dart';
 import 'pdf_password_protection.dart';
 import 'pdf_processing_dialogs.dart';
 import 'pdf_save_options.dart';
@@ -39,19 +41,7 @@ Future<PdfProcessingResult?> processPdf(
       return null;
     }
     if (signed) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('電子署名付きの PDF です'),
-          content: const Text('電子署名付きの PDF は加工できません。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('閉じる'),
-            ),
-          ],
-        ),
-      );
+      await showPdfEditRestriction(context, signedPdfMessage);
       return null;
     }
     final pages = await validatePdf(path: source.path);
@@ -59,7 +49,7 @@ Future<PdfProcessingResult?> processPdf(
       return null;
     }
 
-    final PdfOutputAction? action;
+    final Future<PdfOutputAction?> Function(String?) showResult;
     final int outputPages;
     if (compress) {
       final originalSize = await source.length();
@@ -81,11 +71,12 @@ Future<PdfProcessingResult?> processPdf(
       if (report == null || !context.mounted) {
         return null;
       }
-      action = await showCompressionResult(
+      showResult = (message) => showCompressionResult(
         context,
         originalSize: report.inputSize,
         resultSize: report.keptOriginal ? report.inputSize : report.outputSize,
         writable: writable,
+        writeBackMessage: message,
       );
       outputPages = pages;
     } else {
@@ -103,63 +94,62 @@ Future<PdfProcessingResult?> processPdf(
       if (report.pages != settings.pages) {
         throw const SavedPdfValidationException();
       }
-      action = await showImpositionResult(
+      showResult = (message) => showImpositionResult(
         context,
         pages: report.pages,
         excludedAnnotations: report.excludedAnnotations,
         writable: writable,
+        writeBackMessage: message,
       );
       outputPages = report.pages;
     }
 
-    if (action == null || !context.mounted) {
-      return null;
+    String? writeBackMessage;
+    while (context.mounted) {
+      final action = await showResult(writeBackMessage);
+      if (action == null || !context.mounted) return null;
+      if (action == PdfOutputAction.overwrite) {
+        final confirmed = await confirmPdfOverwrite(context);
+        if (!confirmed || !context.mounted) continue;
+        try {
+          await writeBackVerifiedPdf(
+            access,
+            documentKey,
+            output.path,
+            expectedOriginal: source.path,
+            pageCount: outputPages,
+            validate: validateSavedPdf,
+          );
+          return (copy: null);
+        } on PlatformException catch (error) {
+          writeBackMessage = pdfWriteBackMessage(error.code);
+          if (writeBackMessage == null) rethrow;
+          continue;
+        }
+      }
+
+      final base = title.replaceFirst(
+        RegExp(r'\.pdf$', caseSensitive: false),
+        '',
+      );
+      final suggested = '$base（${compress ? '圧縮' : '加工'}）.pdf';
+      final options = await askPdfSaveOptions(
+        context,
+        suggested,
+        canProtect: !compress,
+      );
+      if (options == null || !context.mounted) continue;
+      await requireValidSavedPdf(output.path, outputPages, validateSavedPdf);
+      final protection = options.protection;
+      if (protection != null) {
+        await protectSavedPdf(output.path, protection);
+      }
+      final copy = await createPdf(options.name, (path) async {
+        await output.copy(path);
+      });
+      return (copy: copy);
     }
-    switch (action) {
-      case PdfOutputAction.overwrite:
-        final confirmed = await confirmPageAction(
-          context,
-          '元のファイルを上書きしますか？',
-          '上書き保存',
-        );
-        if (!confirmed || !context.mounted) {
-          return null;
-        }
-        await writeBackVerifiedPdf(
-          access,
-          documentKey,
-          output.path,
-          expectedOriginal: source.path,
-          pageCount: outputPages,
-          validate: validateSavedPdf,
-        );
-        return (copy: null);
-      case PdfOutputAction.saveAs:
-        final base = title.replaceFirst(
-          RegExp(r'\.pdf$', caseSensitive: false),
-          '',
-        );
-        final suggested = '$base（${compress ? '圧縮' : '加工'}）.pdf';
-        final PdfSaveOptions? options;
-        if (compress) {
-          final name = await askPdfName(context, suggested);
-          options = name == null ? null : (name: name, protection: null);
-        } else {
-          options = await askPdfSaveOptions(context, suggested);
-        }
-        if (options == null || !context.mounted) {
-          return null;
-        }
-        await requireValidSavedPdf(output.path, outputPages, validateSavedPdf);
-        final protection = options.protection;
-        if (protection != null) {
-          await protectSavedPdf(output.path, protection);
-        }
-        final copy = await createPdf(options.name, (path) async {
-          await output.copy(path);
-        });
-        return (copy: copy);
-    }
+    return null;
   } finally {
     try {
       await directory.delete(recursive: true);

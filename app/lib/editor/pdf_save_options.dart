@@ -20,8 +20,9 @@ String? pdfPasswordError(String password, String confirmation) {
 
 Future<PdfSaveOptions?> askPdfSaveOptions(
   BuildContext context,
-  String suggested,
-) {
+  String suggested, {
+  bool canProtect = true,
+}) {
   var name = suggested;
   var protect = false;
   var visible = false;
@@ -73,20 +74,26 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
                   }
                 },
               ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('パスワードで保護'),
-                value: protect,
-                onChanged: (value) => setState(() {
-                  protect = value ?? false;
-                  if (!protect) {
-                    password = '';
-                    confirmation = '';
-                    visible = false;
-                    error = null;
-                  }
-                }),
+              Text(
+                canProtect
+                    ? 'AES-256 でパスワード保護できます。'
+                    : 'この操作では AES-256 でパスワード保護できません。',
               ),
+              if (canProtect)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('パスワードで保護'),
+                  value: protect,
+                  onChanged: (value) => setState(() {
+                    protect = value ?? false;
+                    if (!protect) {
+                      password = '';
+                      confirmation = '';
+                      visible = false;
+                      error = null;
+                    }
+                  }),
+                ),
               if (protect) ...[
                 TextFormField(
                   key: const ValueKey('protect-password'),

@@ -8,6 +8,7 @@ import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
 import 'page_history.dart';
 import 'page_ranges.dart';
+import 'pdf_action_messages.dart';
 import 'pdf_save_options.dart';
 import 'unsaved_edit_dialog.dart';
 
@@ -39,32 +40,11 @@ Future<bool> confirmPageAction(
     ) ??
     false;
 
-Future<String?> askPdfName(BuildContext context, String suggested) async {
-  var name = suggested;
-  return showDialog<String>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('ファイル名'),
-      scrollable: true,
-      content: TextFormField(
-        initialValue: suggested,
-        autofocus: true,
-        onChanged: (value) => name = value,
-        onFieldSubmitted: (value) => Navigator.pop(context, value),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('キャンセル'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, name),
-          child: const Text('保存'),
-        ),
-      ],
-    ),
-  );
-}
+Future<bool> confirmPdfOverwrite(BuildContext context) =>
+    confirmPageAction(context, '元の PDF を上書きしますか？', '上書き保存');
+
+Future<String?> askPdfName(BuildContext context, String suggested) async =>
+    (await askPdfSaveOptions(context, suggested, canProtect: false))?.name;
 
 class PageOrganizer extends StatefulWidget {
   const PageOrganizer({
@@ -118,8 +98,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
 
   Future<void> _save({required bool overwrite}) => _run(() async {
     if (overwrite) {
-      if (await confirmPageAction(context, '元のPDFを上書きしますか？', '上書き') &&
-          mounted) {
+      if (await confirmPdfOverwrite(context) && mounted) {
         await widget.onOverwrite?.call();
       }
     } else {
@@ -161,15 +140,8 @@ class _PageOrganizerState extends State<PageOrganizer> {
     } on SavedPdfValidationException {
       _error('保存用の PDF を確認できなかったため保存を中止しました。');
     } on PlatformException catch (error) {
-      switch (error.code) {
-        case 'cancelled':
-          break;
-        case 'original_changed':
-          _error('編集中に元のPDFが変更されました。別名で保存してください。');
-        case 'permission_lost':
-          _error('書き込みできません。別名で保存してください。');
-        default:
-          _error('処理に失敗しました。');
+      if (error.code != 'cancelled') {
+        _error(pdfWriteBackMessage(error.code) ?? '処理に失敗しました。');
       }
     } catch (error) {
       debugPrint('ページ整理: $error');

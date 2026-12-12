@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../annotations/annotation_flow.dart';
 import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
+import '../editor/pdf_action_messages.dart';
 import '../editor/page_edit_flow.dart';
 import '../editor/pdf_processing_dialogs.dart';
 import '../editor/pdf_processing_flow.dart';
@@ -345,8 +346,9 @@ class WorkspacePageState extends State<WorkspacePage>
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') _notice(failure);
     } catch (error) {
-      if (error.toString().contains('encrypted PDFs cannot be edited')) {
-        _notice(protectedPdfMessage);
+      final restriction = pdfEditRestriction(error);
+      if (restriction != null) {
+        _notice(restriction);
       } else {
         debugPrint('$failure $error');
         _notice(failure);
@@ -465,6 +467,10 @@ class WorkspacePageState extends State<WorkspacePage>
   }, '注釈を保存できませんでした。');
 
   Future<void> _fillForms(ViewState view, int page) => _runFileAction(() async {
+    if (_readers[view.id]?.isProtected == true) {
+      _notice(protectedPdfMessage);
+      return;
+    }
     final key = view.documentKey;
     final result = await editForms(
       context,

@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../editor/page_edit_files.dart';
 import '../editor/page_edit_flow.dart';
+import '../editor/pdf_action_messages.dart';
 import '../home/settings_store.dart';
 import '../editor/edit_autosave.dart';
 import '../platform/file_access.dart';
@@ -88,21 +89,7 @@ Future<AnnotationEditResult?> editAnnotations(
       return null;
     }
     if (hasSignature) {
-      // 注釈コアは署名付き PDF への書き込みを拒否するため、編集画面を開かない。
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('電子署名付きの PDF です'),
-          scrollable: true,
-          content: const Text('署名を無効にしないため、この PDF には注釈を追加できません。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('閉じる'),
-            ),
-          ],
-        ),
-      );
+      await showPdfEditRestriction(context, signedPdfMessage);
       return null;
     }
 

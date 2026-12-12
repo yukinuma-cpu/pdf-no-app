@@ -741,7 +741,7 @@ void main() {
       await tap(tester, find.byTooltip('保存'));
       await waitFor(tester, find.text('上書き保存'));
       await tap(tester, find.text('上書き保存'));
-      final confirmSave = find.widgetWithText(FilledButton, '上書き');
+      final confirmSave = find.widgetWithText(FilledButton, '上書き保存');
       await waitFor(tester, confirmSave.hitTestable());
       await tap(tester, confirmSave);
 

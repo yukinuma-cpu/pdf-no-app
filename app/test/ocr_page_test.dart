@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/editor/pdf_action_messages.dart';
 import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 import 'package:pdf_no_app/ocr/ocr_page.dart';
 
@@ -10,6 +11,46 @@ void main() {
   const ocr = MethodChannel('pdfnoapp/ocr');
   const model = MethodChannel('pdfnoapp/ocr/model');
   const codec = StandardMethodCodec();
+
+  testWidgets(
+    'signed PDF can be recognized and copied with saving unavailable',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(ocr, (_) async => {'state': 'ready'});
+      addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OcrPage(
+            pageCount: 1,
+            currentPage: 1,
+            saveRestriction: '$signedPdfMessage 検索可能な PDF として保存できません。',
+            recognizePage: (_, _) async => OcrResult(
+              imageSize: const Size(100, 100),
+              blocks: [
+                OcrBlock(
+                  text: '日本語',
+                  confidence: 1,
+                  direction: OcrWritingDirection.horizontal,
+                  corners: const [
+                    Offset(10, 10),
+                    Offset(90, 10),
+                    Offset(90, 30),
+                    Offset(10, 30),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining(signedPdfMessage), findsOneWidget);
+      await tester.tap(find.text('表示中のページを認識'));
+      await tester.pumpAndSettle();
+      expect(find.text('全文をコピー'), findsOneWidget);
+      expect(find.text('検索可能な PDF として保存'), findsNothing);
+    },
+  );
 
   testWidgets('searchable export reports progress and supports cancellation', (
     tester,

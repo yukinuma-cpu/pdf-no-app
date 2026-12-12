@@ -5,13 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
+import '../editor/pdf_action_messages.dart';
 import '../platform/file_access.dart';
 import 'pdf_print_validator.dart';
 
 /// OS 印刷ダイアログの結果。
 enum PdfPrintStatus { printed, cancelled }
-
-const protectedPdfMessage = 'パスワードで保護された PDF は編集できません（閲覧のみ対応）';
 
 /// ファイルサイズを取得できない入力（パイプや仮想ストリーム等）を印刷用に読み込む際の上限（64 MiB）。
 /// チャンク蓄積と結合による一時的な 2 倍のメモリ消費で OOM になるのを防ぐ。

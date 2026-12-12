@@ -246,6 +246,7 @@ Future<PdfOutputAction?> showCompressionResult(
   required int originalSize,
   required int resultSize,
   required bool writable,
+  String? writeBackMessage,
 }) {
   final smaller = resultSize < originalSize;
   final reduction = smaller
@@ -262,6 +263,7 @@ Future<PdfOutputAction?> showCompressionResult(
     ],
     canSave: smaller,
     writable: writable,
+    writeBackMessage: writeBackMessage,
   );
 }
 
@@ -270,6 +272,7 @@ Future<PdfOutputAction?> showImpositionResult(
   required int pages,
   required int excludedAnnotations,
   required bool writable,
+  String? writeBackMessage,
 }) => _showResult(
   context,
   title: 'ページ加工の結果',
@@ -280,6 +283,7 @@ Future<PdfOutputAction?> showImpositionResult(
   ],
   canSave: true,
   writable: writable,
+  writeBackMessage: writeBackMessage,
 );
 
 Future<PdfOutputAction?> _showResult(
@@ -288,6 +292,7 @@ Future<PdfOutputAction?> _showResult(
   required List<Widget> content,
   required bool canSave,
   required bool writable,
+  String? writeBackMessage,
 }) => showDialog<PdfOutputAction>(
   context: context,
   builder: (context) => AlertDialog(
@@ -296,14 +301,17 @@ Future<PdfOutputAction?> _showResult(
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: content,
+      children: [
+        ...content,
+        if (writeBackMessage != null) Text(writeBackMessage),
+      ],
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: Text(canSave ? 'キャンセル' : '閉じる'),
       ),
-      if (canSave && writable)
+      if (canSave && writable && writeBackMessage == null)
         TextButton(
           onPressed: () => Navigator.pop(context, PdfOutputAction.overwrite),
           child: const Text('上書き保存'),
