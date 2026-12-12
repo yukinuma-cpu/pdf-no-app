@@ -3,7 +3,7 @@
 > - 本書は [privacy-policy-ja.md](privacy-policy-ja.md) の付録として、「PDFのアプリ」の **Google Play「データ セーフティ」** および **App Store「App のプライバシー（プライバシー『栄養ラベル』）」** に回答するための項目下書きをまとめたものです。
 > - **法的助言ではない旨の注記**: 本書は開発資料・実装コードおよび公式ヘルプの公開情報をもとに作成した作業用下書きであり、法的助言やストア審査の合格を保証するものではありません。各ストアの申告フォーム・ポリシーおよびサードパーティ SDK の挙動は随時更新されるため、**ストア提出直前に必ず最新公式ヘルプ、導入 SDK の正確なバージョン・`PrivacyInfo.xcprivacy`、および実機通信監査結果と照合し、オーナー責任のもとで最終確認**してください。
 > - 未確定・未実装の項目は推測で断定せず **【要確認】** と明記しています。
-> - 更新日 2026-12-12。[実装と公式資料の根拠一覧](../changes/privacy-disclosure-update.md)
+> - 更新日 2026-12-13。[実装と公式資料の根拠一覧](privacy-data-safety-ja.md#配布前の技術根拠)
 
 ---
 
@@ -114,7 +114,7 @@ Android の広告 ID を OS 設定で削除すると SDK が有効な広告 ID �
 |---|---|---|
 | このアプリまたはサードパーティパートナーはデータを収集しますか？ | **はい** | ホーム画面の Google Mobile Ads SDK と UMP がデータを収集する場合があります。データ型と利用目的は §2.2(B) を参照。 |
 | トラッキング（Data Used to Track You）を行いますか？ | **はい（#96）** | Apple の ATT を許可したユーザーについて、Device ID をトラッキングに使用します。 |
-| `PrivacyInfo.xcprivacy`（Privacy Manifest）の確認 | **Runner の宣言を追加済み。配布版で照合** | [Runner のマニフェスト](../../app/ios/Runner/PrivacyInfo.xcprivacy)では、アプリ本体のトラッキングを `false`、トラッキングドメインと収集データ型を空配列とし、Required Reason API を 3 区分で申告しています。[理由コードと呼び出し箇所](../changes/ios-privacy-manifest.md)を参照。広告 SDK の収集・トラッキングの申告には SDK 同梱のマニフェストを使用します（PR #155 の CI 記録は §2.2(B′) 参照）。【要確認】配布アーカイブで Runner と SDK の同梱マニフェストを確認し、Xcode Privacy Report で関連付け・目的・トラッキング・Required Reason API を照合します。 |
+| `PrivacyInfo.xcprivacy`（Privacy Manifest）の確認 | **Runner の宣言を追加済み。配布版で照合** | [Runner のマニフェスト](../../app/ios/Runner/PrivacyInfo.xcprivacy)では、アプリ本体のトラッキングを `false`、トラッキングドメインと収集データ型を空配列とし、Required Reason API を 3 区分で申告しています。[理由コードと呼び出し箇所](#ios-runner-の-privacy-manifest)を参照。広告 SDK の収集・トラッキングの申告には SDK 同梱のマニフェストを使用します（PR #155 の CI 記録は §2.2(B′) 参照）。【要確認】配布アーカイブで Runner と SDK の同梱マニフェストを確認し、Xcode Privacy Report で関連付け・目的・トラッキング・Required Reason API を照合します。 |
 | 子ども向け（Kids Category）に該当しますか？ | **【要確認・本人】** | 対象年齢・Kids Category（#137） |
 
 ---
@@ -214,9 +214,49 @@ Google の公式開示で確認できるデータ型は、おおよその位置�
 - 広告の依存バージョンと NPA・UMP の実装は develop の app/pubspec.yaml、app/lib/ads/google_mobile_ads_gateway.dart、ads_controller.dart と、[P14](../research/p14-ads-consent.md) に基づきます。
 - iOS の ATT 方針は app/ios/Runner/Info.plist と [P15](../research/p15-att-decision.md) に基づきます。ビルド成果物による最終照合を #93・#96 に残します。
 - 課金のローカル保存・権利確認は develop の app/pubspec.yaml、app/lib/home/settings_store.dart、app/lib/purchase/、app/ios/Runner/AppDelegate.swift に基づきます。公式プラグイン資料でストアとの連携を、各ストアの公式ガイドで収集・共有の判定を確認しました。
-- 共有 PDF の取り扱いは develop の実装と docs/changes/share-in.md に基づきます。Android の PDF 受信用 Intent は AndroidManifest.xml、キャッシュの整理は Android の FileAccessChannel.kt と iOS の AppDelegate.swift を参照しています。
+- 共有 PDF の取り扱いは develop の実装と [共有受信の実機項目](../REAL_DEVICE_CHECKLIST.md#rd-35-他アプリからの-pdf-共有受信) に基づきます。Android の PDF 受信用 Intent は AndroidManifest.xml、キャッシュの整理は Android の FileAccessChannel.kt と iOS の AppDelegate.swift を参照しています。
 
 ---
+
+### 配布前の技術根拠
+
+地域別の同意と外部送信規律は [P14](../research/p14-ads-consent.md)、iOS の実装・申告方針は [D-018](../DECISIONS.md) と §2.2(B′) を参照。暗号化用途と輸出申告の論点は [輸出コンプライアンス技術資料](export-compliance-ja.md) に記録する。
+
+| 項目 | 草案に反映した内容と根拠 |
+|---|---|
+| 1. ATT のタイミングと権限 | UMP の後、最初の広告読み込み前に未決定時のみ一度要求する。アプリが非アクティブな間は要求を見送り、要求済みフラグは端末に保持する。 `docs/DECISIONS.md:32`、`app/lib/ads/google_mobile_ads_gateway.dart:19`、`app/lib/ads/google_mobile_ads_gateway.dart:77`、`app/ios/Runner/AppDelegate.swift:59`、`app/ios/Runner/Info.plist:30`。[Apple User Privacy and Data Use](https://developer.apple.com/app-store/user-privacy-and-data-use/)・[Set up UMP SDK](https://developers.google.com/admob/flutter/privacy) |
+| 2. 広告リクエストと広告削除 | iOS は許可時だけ Same App Key を有効化し、パーソナライズは UMP に従う。Android と ATT 未許可時の iOS は非パーソナライズ指定。購入済み起動ではアプリの UMP・ATT・広告 SDK 初期化経路を通らず、購入反映時は読み込みをキャンセルする。 `app/lib/ads/ads_controller.dart:28`、`app/lib/ads/ads_controller.dart:56`、`app/lib/ads/google_mobile_ads_gateway.dart:85`。[Ad serving modes](https://developers.google.com/admob/flutter/privacy/ad-serving-modes) |
+| 3. iOS の広告・UMP 開示 | Device ID をトラッキング用途として申告する案。ほかのデータ型のトラッキングと UMP の機能目的は、PR #155 の SDK 同梱マニフェストの既存 CI 記録を反映。 `docs/research/p15-att-decision.md:130`、`app/pubspec.yaml:45`、`app/ios/Runner/Info.plist:32`。[App Store data disclosure](https://developers.google.com/admob/ios/privacy/data-disclosure)・[App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/) |
+| 4. iOS の基本スキャン | VisionKit と AVFoundation で撮影し、画像を端末内で PDF 化する。書類・画像の選択は書類ピッカーを使う。 `app/ios/Runner/Info.plist:277`、`app/ios/Runner/AppDelegate.swift:496`、`app/ios/Runner/AppDelegate.swift:628`、`app/ios/Runner/AppDelegate.swift:662`、`app/lib/conversion/image_pdf_page.dart:70`。[VNDocumentCameraViewController](https://developer.apple.com/documentation/visionkit/vndocumentcameraviewcontroller) |
+| 5. Android の基本スキャン | Document Scanner 16.0.0。Google Play 開発者サービスのカメラ権限を使用し、同サービスが画面・モデルを配信する。撮影・補正は端末内で、アプリへは JPEG が返る。主マニフェストの明示権限は `ACCESS_NETWORK_STATE`。 `app/android/app/build.gradle.kts:53`、`app/android/app/src/main/AndroidManifest.xml:1`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt:336`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt:382`。[Document scanner](https://developers.google.com/ml-kit/vision/doc-scanner)・[Document scanner with ML Kit on Android](https://developers.google.com/ml-kit/vision/doc-scanner/android) |
+| 6. Android の OCR 依存・モデル取得 | Gradle の実体は `com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2`。モデルは非バンドルで、利用者の操作から `ModuleInstallClient` の取得処理に進む。 `app/android/app/build.gradle.kts:54`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/OcrChannel.kt:222`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/OcrChannel.kt:244`、[Android の取得ゲート](../ARCHITECTURE.md#android-の取得ゲート)。[Recognize text in images with ML Kit on Android](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) |
+| 7. Android の OCR 利用統計 | 画像・認識結果の端末内処理と、HTTPS で送られるメタデータを明記。非バンドル版の端末識別子とインストール単位の識別子を含む。 `app/android/app/src/main/kotlin/jp/pdfnoapp/app/OcrChannel.kt:312`。[ML Kit Terms & Privacy](https://developers.google.com/ml-kit/terms)・[Prepare for Google Play’s data disclosure requirements](https://developers.google.com/ml-kit/android-data-disclosure) |
+| 8. iOS OCR と検索可能 PDF | iOS 16 以降は Apple Vision で日本語・英語を端末内認識。両 OS とも検索可能 PDF を別名保存する。 `app/ios/Runner/AppDelegate.swift:143`、`app/lib/ocr/ocr_save_flow.dart:157`、`app/lib/editor/page_edit_files.dart:74`。[Recognizing Text in Images](https://developer.apple.com/documentation/vision/recognizing-text-in-images) |
+| 9. 自動保存の場所と削除 | アプリ専用領域の `edit-drafts` と `pdf-editor` を使用。確定した破棄・復元後の別名保存成功で作業コピーを削除する。Android のバックアップ・端末間移行と iOS バックアップから除外する設定を反映。 `app/lib/editor/edit_autosave.dart:40`、`app/lib/editor/edit_autosave.dart:175`、`app/lib/editor/edit_recovery_panel.dart:69`、`app/lib/main.dart:59`、`app/ios/Runner/AppDelegate.swift:524`、`app/android/app/src/main/res/xml/backup_rules.xml:7`、`app/android/app/src/main/res/xml/data_extraction_rules.xml:8` |
+| 10. 原本保護と中断時の保持 | 検証付き一時保存、書き戻し用のバックアップ・記録、正常時の整理と中断時の保持、Android の `noBackupFilesDir` と iOS のバックアップ除外属性を明記。 `app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt:794`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt:958`、`app/android/app/src/main/kotlin/jp/pdfnoapp/app/FileAccessChannel.kt:998`、`app/ios/Runner/AppDelegate.swift:1107`、`app/ios/Runner/AppDelegate.swift:1215`、[保存の中断と復旧](../ARCHITECTURE.md#保存の中断と復旧) |
+
+Google Play のアカウント削除要件はアプリ内でアカウント作成を提供する場合に適用される。SDK 収集データに対する削除申請の案内は #137 で確認する。[Play Console データ セーフティ ヘルプ](https://support.google.com/googleplay/android-developer/answer/10787469)・[アカウント削除要件](https://support.google.com/googleplay/android-developer/answer/13327111)
+
+技術確認は [#101](https://github.com/yukinuma-cpu/pdf-no-app/issues/101)、通信と診断は [#105](https://github.com/yukinuma-cpu/pdf-no-app/issues/105)、本人による確定・掲載は [#137](https://github.com/yukinuma-cpu/pdf-no-app/issues/137)。[草案更新時の確認事項](https://github.com/yukinuma-cpu/pdf-no-app/blob/2537213f39315821aae271660b5081b7fd1b3474/docs/changes/privacy-disclosure-update.md)。
+
+#### iOS Runner の Privacy Manifest
+
+Runner ターゲットの Copy Bundle Resources に `PrivacyInfo.xcprivacy` を登録した。アプリ本体の `NSPrivacyTracking` は `false`、`NSPrivacyTrackingDomains` と `NSPrivacyCollectedDataTypes` は空配列とした。広告 SDK の申告は SDK 同梱のマニフェストに含まれる。
+
+##### Required Reason API の根拠
+
+| 区分 | 理由コード | 呼び出し箇所と用途 |
+| --- | --- | --- |
+| User Defaults | `CA92.1` | [AppDelegate.swift](../../app/ios/Runner/AppDelegate.swift) の ATT 要求処理（65–85 行）は `UserDefaults.standard` に要求済みフラグを保存する。同ファイルのファイルアクセス処理（261 行、`incomingDocument`、`documentPicker(_:didPickDocumentsAt:)`、`acquire`、`persistedDocumentKeys`、`forget`）はアプリ内で利用する `bm:` の書類ブックマークを保存・参照・削除する。 |
+| File Timestamp | `C617.1` | [AppDelegate.swift](../../app/ios/Runner/AppDelegate.swift) の `cleanupSharedCache` はアプリの `Caches/shared-in` 内の更新日時を `contentModificationDate` で読み、期限を過ぎたキャッシュを削除する。 `appFile` の `lstat` と `checkLocalFile` の `stat` はコンテナ内のパスや通常ファイルかどうかを検査する。Rust では [ocr_api.rs の `save_searchable_pdf`](../../app/rust/src/api/ocr_api.rs#L26) が `symlink_metadata` で OCR の出力先を検査し、[recovery.rs の `exists` と `scan`](../../core/crates/pdfapp_core/src/recovery.rs) が作業・復旧ファイルのメタデータを参照する。 |
+| File Timestamp | `3B52.1` | [AppDelegate.swift](../../app/ios/Runner/AppDelegate.swift) の `documentPicker(_:didPickDocumentsAt:)` は利用者が選んだ PDF のサイズを取得し、`incomingDocument` と `copyIncoming` は利用者が共有した PDF のサイズを取得する。ブックマーク経由では `acquire` が security-scoped access を開始し、`checkedRead` が `checkFile` で通常ファイルか確認する。 `open` はアクセスを保持したままファイルパスを返し、Rust 側でも [annotations の `open_in`](../../core/crates/annotations/src/lib.rs#L71) が元ファイルを `fs::canonicalize` する。 |
+| Disk Space | `E174.1` | [AppDelegate.swift の `ensureCacheSpace`](../../app/ios/Runner/AppDelegate.swift#L477) は `volumeAvailableCapacityForImportantUsage` または `attributesOfFileSystem` の `systemFreeSize` で容量を確認する。 `copyIncoming` が共有 PDF のキャッシュ作成前と各書き込み前に呼び、容量不足時は保存を中断して `insufficient_storage` を返す。 |
+
+[Apple の Required Reason API の説明](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)と[理由コードの定義](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons)に照合した。
+
+[Rust の iOS podspec](../../app/rust_builder/ios/rust_lib_pdf_no_app.podspec) が静的アーカイブをリンクするため、Rust のファイルメタデータ参照も確認した。[core_api.rs の `safe_write_file`](../../app/rust/src/api/core_api.rs#L40) は `std::fs::metadata` で保存後のファイルサイズを検証し、[storage.rs](../../core/crates/pdfapp_core/src/storage.rs) の `atomic_save` と `recover` は保存先と復旧用ファイルの存在を検査する。 `Runner/*.swift` と Rust の製品コード（`app/rust`、`core/crates`）で、システム起動時間とアクティブなキーボードの対象 API の使用は確認されなかった。
+
+配布アーカイブの Runner と SDK のマニフェスト、および Xcode Privacy Report の照合は [#101](https://github.com/yukinuma-cpu/pdf-no-app/issues/101)・[#182](https://github.com/yukinuma-cpu/pdf-no-app/issues/182)。
 
 ## 4. 確認した公式ヘルプ・一次情報一覧（確認日: `2026-12-11`・`2026-12-12`）
 

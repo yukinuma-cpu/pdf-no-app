@@ -2,7 +2,7 @@
 
 対象は Android・iOS の作業ツリー（HEAD `c81c931`）。開示案との食い違いは **1 件**。起動時の課金照会が開示案に記載されていなかった（この報告書と同じ PR で、ポリシー案の第 2.2 項と第 6 条に追記し、ストア開示案の購入履歴の「任意」に【要確認】を付けた）。PDF 本体・画像・OCR 認識本文をアプリが自動で外部サービスに送る経路は、確認したソースからは見つからなかった。利用者が選んだ共有・印刷・ファイルプロバイダや、OS のバックアップには文書が渡り得る。
 
-調査は静的確認。アプリ・ビルド・テスト・SDK は実行せず、外部接続も行っていない。この制約により GitHub Issue #105・#101・#96 の本文、ラベル、マイルストーンは未確認。ローカルにある [Issue 対応表](../ISSUES.md#release_readiness初期リリース必須)、[前回棚卸し](2026-12-12-r1-inventory.md)、[ATT の変更断片](../changes/att.md)、[プライバシー準備](../changes/privacy-prep.md)、[開示案の更新記録](../changes/privacy-disclosure-update.md) と現行の両開示案を参照した。Issue 原文の確認にはローカル写し、または別途 GitHub 閲覧が必要。
+調査は静的確認。アプリ・ビルド・テスト・SDK は実行せず、外部接続も行っていない。この制約により GitHub Issue #105・#101・#96 の本文、ラベル、マイルストーンは未確認。ローカルにある [Issue 対応表](../ISSUES.md#release_readiness初期リリース必須)、[前回棚卸し](2026-12-12-r1-inventory.md)、[ATT の変更断片](https://github.com/yukinuma-cpu/pdf-no-app/blob/132eebfb5940646ba180094396c21dc54ba08b83/docs/changes/att.md)、[プライバシー準備](https://github.com/yukinuma-cpu/pdf-no-app/blob/901fea1511fddf9c9c866e5588a5aea61d771eb1/docs/changes/privacy-prep.md)、[開示案の更新記録](https://github.com/yukinuma-cpu/pdf-no-app/blob/2537213f39315821aae271660b5081b7fd1b3474/docs/changes/privacy-disclosure-update.md) と現行の両開示案を参照した。Issue 原文の確認にはローカル写し、または別途 GitHub 閲覧が必要。
 
 ## 1. 外部通信と OS への引き渡し
 
