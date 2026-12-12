@@ -351,13 +351,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       throw const LibraryException('未保存の編集があります。編集を復元してから名前変更・移動を行ってください。');
     }
     final updated = await _documents.relocate(_workspace, changes);
+    // History is committed and the tabs now point at the new files. Nothing
+    // below may throw back into LibraryStore, or it would move the files back
+    // while the references stay on the new paths.
     for (final entry in changes.entries) {
       final password = _passwords.remove(entry.key);
       if (password != null) _passwords[entry.value.documentKey] = password;
     }
-    _workspaceChanged(updated);
-    await _autosave?.flush();
-    _refreshRecent();
+    // Each step runs on its own so one failure does not skip the others. A
+    // failed workspace save is already reported through the autosave notice.
+    for (final step in <FutureOr<void> Function()>[
+      () => _workspaceChanged(updated),
+      () => _autosave?.flush(),
+      _refreshRecent,
+    ]) {
+      try {
+        await step();
+      } catch (error) {
+        debugPrint('library relocation follow-up: $error');
+      }
+    }
   }
 
   Future<void> _takePendingIncoming() async {
