@@ -13,7 +13,7 @@ on:
       - "app/pubspec.lock"
       - "app/flutter_rust_bridge.yaml"
   schedule:
-    - cron: "0 18 * * 0" # 毎週月曜 03:00 JST。develop を検証する
+    - cron: "0 18 * * 0" # 毎週月曜 03:00 JST。既定ブランチ（develop）を検証する
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -29,8 +29,6 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
       - name: Generated files must not be tracked
         run: |
           tracked=$(git ls-files lib/src/rust rust/src/frb_generated.rs assets/licenses/LICENSE.txt assets/licenses/NOTICE.txt assets/licenses/pdfium.txt assets/licenses/rust.txt)
@@ -73,8 +71,6 @@ jobs:
         working-directory: core
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
   ios:
@@ -85,8 +81,6 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
