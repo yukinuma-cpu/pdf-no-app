@@ -1048,7 +1048,9 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 
   Future<void> _loadBanner() async {
-    debugPrint('[att-diag] load loading=$_loading h=$_reservedHeight ready=${widget.controller.adsReady.value} can=${widget.controller.canRequestAds.value}');
+    debugPrint(
+      '[att-diag] load loading=$_loading h=$_reservedHeight ready=${widget.controller.adsReady.value} can=${widget.controller.canRequestAds.value}',
+    );
     if (_loading ||
         _reservedHeight <= 0 ||
         !widget.controller.adsReady.value ||
