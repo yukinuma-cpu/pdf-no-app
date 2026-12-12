@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -7,9 +9,10 @@ import 'package:flutter/services.dart';
 void registerAppLicenses({AssetBundle? bundle}) {
   final assets = bundle ?? rootBundle;
   LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks(const [
-      'PDFのアプリ',
-    ], await assets.loadString('assets/licenses/LICENSE.txt'));
+    final apacheLicense = await assets.loadString(
+      'assets/licenses/LICENSE.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const ['PDFのアプリ'], apacheLicense);
     yield LicenseEntryWithLineBreaks(const [
       'PDFのアプリ',
     ], await assets.loadString('assets/licenses/NOTICE.txt'));
@@ -23,6 +26,24 @@ void registerAppLicenses({AssetBundle? bundle}) {
       'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
       'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
     ], await assets.loadString('assets/licenses/android_ml_kit.txt'));
+    // Android runtime libraries from Maven are outside Flutter's pub notices.
+    // Sources and remaining artifact-specific notices are recorded in the audit.
+    yield LicenseEntryWithLineBreaks(const [
+      'AndroidX (Android)',
+      'Error Prone Annotations (Android)',
+      'Firebase Components and Encoders (Android)',
+      'Google Data Transport (Android)',
+      'Kotlin Standard Library (Android)',
+      'kotlinx.coroutines (Android)',
+    ], apacheLicense);
+    final sdkNotices = jsonDecode(
+      await assets.loadString('assets/licenses/android_sdk_notices.json'),
+    ) as Map<String, dynamic>;
+    for (final notice in sdkNotices.entries) {
+      yield LicenseEntryWithLineBreaks([
+        '${notice.key} (Android third-party notices)',
+      ], notice.value as String);
+    }
   });
 }
 

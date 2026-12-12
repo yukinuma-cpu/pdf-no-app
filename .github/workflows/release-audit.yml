@@ -63,6 +63,13 @@ jobs:
       - name: Audit Android packages
         if: ${{ !cancelled() }}
         run: python3 ../tool/release_audit.py android build/app --output "$RUNNER_TEMP/android-release-audit.md"
+      - name: Verify Android release license assets
+        if: ${{ !cancelled() && steps.build-android.outcome == 'success' }}
+        run: |
+          python3 ../tool/ci/check_release_licenses.py \
+            build/app/outputs/bundle/release/app-release.aab \
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            build/app/outputs/flutter-apk/app-x86_64-release.apk
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
@@ -131,6 +138,7 @@ jobs:
           generate-licenses: 'true'
           save-cache: false
       - name: Build unsigned iOS release
+        id: build-ios
         run: |
           archive_app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
           if flutter build ipa --release --no-codesign && test -d "$archive_app"; then
@@ -145,6 +153,14 @@ jobs:
         run: |
           python3 ../tool/release_audit.py ios "${AUDIT_IOS_APP:-build/ios/iphoneos/Runner.app}" \
             --output "$RUNNER_TEMP/ios-release-audit.md"
+      - name: Verify iOS release license assets
+        if: ${{ !cancelled() && steps.build-ios.outcome == 'success' }}
+        run: |
+          artifacts=("$AUDIT_IOS_APP")
+          for ipa in build/ios/ipa/*.ipa; do
+            if test -f "$ipa"; then artifacts+=("$ipa"); fi
+          done
+          python3 ../tool/ci/check_release_licenses.py "${artifacts[@]}"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

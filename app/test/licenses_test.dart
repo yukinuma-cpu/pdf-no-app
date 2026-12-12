@@ -26,12 +26,24 @@ void main() {
     expect(packages.any((p) => p.startsWith('oslog ')), isTrue);
     expect(packages.any((p) => p.startsWith('PDFium')), isTrue);
     expect(packages, contains('Noto Sans JP Regular (Sans2.004)'));
+    expect(
+      packages,
+      contains(
+        'com.android.billingclient:billing:9.1.0 (Android third-party notices)',
+      ),
+    );
     // Android ML Kit artifacts added directly in build.gradle.kts.
     expect(
       packages,
       containsAll(const [
         'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
         'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
+        'AndroidX (Android)',
+        'Error Prone Annotations (Android)',
+        'Firebase Components and Encoders (Android)',
+        'Google Data Transport (Android)',
+        'Kotlin Standard Library (Android)',
+        'kotlinx.coroutines (Android)',
       ]),
     );
   });
