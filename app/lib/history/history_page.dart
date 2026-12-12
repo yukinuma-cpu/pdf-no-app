@@ -274,17 +274,20 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return DefaultTabController(
       length: 2,
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: largeText ? 80 : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
           title: _searchVisible
               ? TextField(
                   controller: _searchController,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: 'ファイル名を検索',
+                    labelText: 'ファイル名を検索',
                     isDense: true,
                   ),
                   onChanged: (value) {
@@ -292,11 +295,7 @@ class _HistoryPageState extends State<HistoryPage> {
                     _refresh();
                   },
                 )
-              : const Text(
-                  '閲覧履歴',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              : const Text('閲覧履歴'),
           actions: [
             IconButton(
               tooltip: _searchVisible ? '検索を閉じる' : '検索',
@@ -320,10 +319,16 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
           ],
-          bottom: const TabBar(
+          bottom: TabBar(
             tabs: [
-              Tab(text: 'タイムライン'),
-              Tab(text: 'カレンダー'),
+              Tab(
+                height: largeText ? 88 : 56,
+                child: const Text('タイムライン', textAlign: TextAlign.center),
+              ),
+              Tab(
+                height: largeText ? 88 : 56,
+                child: const Text('カレンダー', textAlign: TextAlign.center),
+              ),
             ],
           ),
         ),
@@ -382,11 +387,7 @@ class _HistoryPageState extends State<HistoryPage> {
         return false;
       },
       child: ListTile(
-        title: Text(
-          entry.displayName,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(entry.displayName),
         subtitle: Text(
           '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
         ),
@@ -478,8 +479,6 @@ class _HistoryPageState extends State<HistoryPage> {
               child: Text(
                 '${_month.year}年${_month.month}月',
                 textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
@@ -490,27 +489,41 @@ class _HistoryPageState extends State<HistoryPage> {
             ),
           ],
         ),
-        Row(
-          children: [
-            for (final label in ['月', '火', '水', '木', '金', '土', '日'])
-              Expanded(
-                child: Center(
-                  child: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const minimumWeekWidth = 7 * 48.0;
+            final width = constraints.maxWidth < minimumWeekWidth
+                ? minimumWeekWidth
+                : constraints.maxWidth;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        for (final label in ['月', '火', '水', '木', '金', '土', '日'])
+                          Expanded(child: Center(child: Text(label))),
+                      ],
+                    ),
+                    for (var start = 1 - offset; start <= lastDay; start += 7)
+                      Row(
+                        children: [
+                          for (var day = start; day < start + 7; day++)
+                            Expanded(
+                              child: day < 1 || day > lastDay
+                                  ? const SizedBox.shrink()
+                                  : _dayCell(day),
+                            ),
+                        ],
+                      ),
+                  ],
                 ),
               ),
-          ],
+            );
+          },
         ),
-        for (var start = 1 - offset; start <= lastDay; start += 7)
-          Row(
-            children: [
-              for (var day = start; day < start + 7; day++)
-                Expanded(
-                  child: day < 1 || day > lastDay
-                      ? const SizedBox.shrink()
-                      : _dayCell(day),
-                ),
-            ],
-          ),
         if (_calendarError)
           TextButton(
             onPressed: _loadCalendar,
@@ -533,9 +546,13 @@ class _HistoryPageState extends State<HistoryPage> {
   Widget _dayCell(int day) {
     final count = _counts[day];
     final scheme = Theme.of(context).colorScheme;
+    final selected = _day == day;
+    final date = '${_month.month}月$day日';
+    final badgeHeight = MediaQuery.textScalerOf(context).scale(18) + 2;
     return Semantics(
-      selected: _day == day,
-      label: count == null ? '$day日' : '$day日、$count件',
+      selected: selected,
+      button: true,
+      label: count == null ? date : '$date、$count件',
       child: InkWell(
         key: ValueKey('calendar-day-$day'),
         onTap: () {
@@ -546,25 +563,40 @@ class _HistoryPageState extends State<HistoryPage> {
           _loadCalendar();
         },
         child: ColoredBox(
-          color: _day == day ? scheme.secondaryContainer : Colors.transparent,
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('$day', maxLines: 1),
-                  ),
-                  if (count != null)
+            child: ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
                     FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Badge(label: Text('$count')),
+                      child: Text(
+                        '$day',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: selected
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurface,
+                          fontWeight: selected ? FontWeight.bold : null,
+                        ),
+                      ),
                     ),
-                ],
+                    SizedBox(
+                      height: badgeHeight,
+                      child: count == null
+                          ? null
+                          : FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Badge(label: Text('$count')),
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

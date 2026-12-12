@@ -565,7 +565,11 @@ class WorkspacePageState extends State<WorkspacePage> {
         appBar: _fullScreen
             ? null
             : AppBar(
-                title: const Text('ワークスペース', overflow: TextOverflow.ellipsis),
+                toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+                    ? 112
+                    : null,
+                titleTextStyle: Theme.of(context).textTheme.titleMedium,
+                title: const Text('ワークスペース'),
                 actions: [
                   IconButton(
                     tooltip: '全画面',
@@ -828,7 +832,9 @@ class WorkspacePageState extends State<WorkspacePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('表示設定', style: Theme.of(context).textTheme.titleLarge),
+                  const Text('テーマ'),
                   DropdownButton<AppTheme>(
+                    itemHeight: null,
                     isExpanded: true,
                     value: settings.theme,
                     items: const [
@@ -857,6 +863,7 @@ class WorkspacePageState extends State<WorkspacePage> {
                         save(settings.copyWith(invertPages: invert)),
                   ),
                   DropdownButton<PageLayoutMode>(
+                    itemHeight: null,
                     isExpanded: true,
                     value: settings.pageLayout,
                     items: [
@@ -873,8 +880,18 @@ class WorkspacePageState extends State<WorkspacePage> {
                     },
                   ),
                   DropdownButton<BindingDirection>(
+                    itemHeight: null,
                     isExpanded: true,
                     value: settings.bindingDirection,
+                    // Disabled in single-page layout: keep the text readable
+                    // (WCAG contrast) and say when it applies.
+                    disabledHint: Text(
+                      '綴じ方向: ${bindingDirectionLabel(settings.bindingDirection)}'
+                      '（見開き表示で変更できます）',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                     items: [
                       for (final direction in BindingDirection.values)
                         DropdownMenuItem(
@@ -963,21 +980,35 @@ class WorkspacePageState extends State<WorkspacePage> {
       child: Column(
         children: [
           SizedBox(
-            height: 40,
+            height: math.max(
+              48,
+              MediaQuery.textScalerOf(context).scale(20) + 20,
+            ),
             child: Row(
               children: [
                 Expanded(
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (var i = 0; i < g.tabs.length; i++)
-                        _TabChip(
-                          label: widget.documents.title(g.tabs[i].documentKey),
-                          selected: i == g.activeIndex,
-                          onTap: () => _set(_w.activateTab(g.id, i)),
-                          onClose: () => _close(g.tabs[i].id),
-                        ),
-                    ],
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (var i = 0; i < g.tabs.length; i++)
+                          ConstrainedBox(
+                            // Fit long filenames to the strip. Very narrow
+                            // panes can still scroll to the close target.
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(144, constraints.maxWidth),
+                            ),
+                            child: _TabChip(
+                              label: widget.documents.title(
+                                g.tabs[i].documentKey,
+                              ),
+                              selected: i == g.activeIndex,
+                              onTap: () => _set(_w.activateTab(g.id, i)),
+                              onClose: () => _close(g.tabs[i].id),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 if (active != null && !_fullScreen)
@@ -1094,14 +1125,17 @@ class WorkspacePageState extends State<WorkspacePage> {
                   ),
                 ),
                 child: Container(
-                  height: 28,
+                  height: 48,
                   color: Theme.of(context).colorScheme.secondaryContainer,
                   child: Row(
                     children: [
                       const SizedBox(width: 8),
-                      const Icon(Icons.drag_indicator, size: 16),
+                      const ExcludeSemantics(
+                        child: Icon(Icons.drag_indicator, size: 16),
+                      ),
                       const Spacer(),
                       IconButton(
+                        tooltip: 'ウィンドウを最小化',
                         iconSize: 16,
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.minimize),
@@ -1146,9 +1180,15 @@ class _TabChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: InputChip(
-        label: Text(label, overflow: TextOverflow.ellipsis),
+        padding: EdgeInsets.zero,
+        labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        deleteIconBoxConstraints: const BoxConstraints.tightFor(
+          width: 48,
+          height: 48,
+        ),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         selected: selected,
         onPressed: onTap,
         onDeleted: onClose,

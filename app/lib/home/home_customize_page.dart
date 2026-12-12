@@ -59,11 +59,11 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'ホームをカスタマイズ',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 112
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
+          title: const Text('ホームをカスタマイズ'),
         ),
         body: SafeArea(
           child: Center(

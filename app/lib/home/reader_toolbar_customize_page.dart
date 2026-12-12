@@ -68,11 +68,11 @@ class _ReaderToolbarCustomizePageState
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'ツールバーをカスタマイズ',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 128
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
+          title: const Text('ツールバーをカスタマイズ'),
           actions: [
             IconButton(
               tooltip: '初期状態に戻す',
@@ -113,14 +113,20 @@ class _ReaderToolbarCustomizePageState
                           button: true,
                           // Dragging is not available to screen readers and
                           // keyboards, so offer one-step moves as actions.
-                          customSemanticsActions: {
-                            if (index > 0)
-                              const CustomSemanticsAction(label: '上へ移動'): () =>
-                                  _update(_layout.move(index, index - 1)),
-                            if (index < _layout.items.length - 1)
-                              const CustomSemanticsAction(label: '下へ移動'): () =>
-                                  _update(_layout.move(index, index + 2)),
-                          },
+                          customSemanticsActions: _saving
+                              ? const {}
+                              : {
+                                  if (index > 0)
+                                    const CustomSemanticsAction(
+                                      label: '上へ移動',
+                                    ): () =>
+                                        _update(_layout.move(index, index - 1)),
+                                  if (index < _layout.items.length - 1)
+                                    const CustomSemanticsAction(
+                                      label: '下へ移動',
+                                    ): () =>
+                                        _update(_layout.move(index, index + 2)),
+                                },
                           child: const Padding(
                             padding: EdgeInsets.all(12),
                             child: Icon(Icons.drag_handle),
