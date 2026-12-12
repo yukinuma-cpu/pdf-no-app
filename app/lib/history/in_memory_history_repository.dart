@@ -1,4 +1,5 @@
 import '../bookmarks/in_memory_bookmark_repository.dart';
+import '../platform/file_access.dart';
 import 'history_repository.dart';
 
 class _Document {
@@ -15,7 +16,7 @@ class _Open {
   _Open(this.id, this.key, this.ms, this.offset);
 
   final int id;
-  final String key;
+  String key;
   final int ms;
   final int offset;
   bool closed = false;
@@ -31,6 +32,28 @@ class InMemoryHistoryRepository implements HistoryRepository {
 
   @override
   Future<void> open(String dbPath) async {}
+
+  @override
+  Future<void> relocateDocuments(Map<String, PickedDocument> documents) async {
+    for (final entry in documents.entries) {
+      if (_documents.containsKey(entry.key) &&
+          _documents.containsKey(entry.value.documentKey)) {
+        throw StateError('The destination already has a history record.');
+      }
+    }
+    for (final MapEntry(key: key, value: target) in documents.entries) {
+      final document = _documents.remove(key);
+      if (document != null) {
+        document.name = target.displayName;
+        document.hint = Uri.parse(target.documentKey).toFilePath();
+        _documents[target.documentKey] = document;
+      }
+      bookmarks.relocateDocument(key, target.documentKey);
+    }
+    for (final open in _opens.values) {
+      open.key = documents[open.key]?.documentKey ?? open.key;
+    }
+  }
 
   @override
   Future<int?> recordOpen({

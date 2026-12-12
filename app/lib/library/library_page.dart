@@ -14,11 +14,13 @@ class LibraryPage extends StatefulWidget {
     required this.fileAccess,
     this.store,
     this.loadStore,
+    this.onRelocated,
   });
 
   final FileAccessApi fileAccess;
   final LibraryStore? store;
   final Future<LibraryStore> Function()? loadStore;
+  final LibraryRelocation? onRelocated;
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -139,7 +141,7 @@ class _LibraryPageState extends State<LibraryPage> {
         initial: entry?.name ?? '',
         save: (name) => entry == null
             ? store.createFolder(_folder, name)
-            : store.rename(entry.path, name),
+            : store.rename(entry.path, name, onRelocated: widget.onRelocated),
       ),
     );
     await _refresh(store, _folder);
@@ -183,7 +185,10 @@ class _LibraryPageState extends State<LibraryPage> {
       builder: (_) => _MoveDialog(store: store, paths: paths, source: _folder),
     );
     if (destination == null) return;
-    await _changeAndRefresh(store, () => store.move(paths, destination));
+    await _changeAndRefresh(
+      store,
+      () => store.move(paths, destination, onRelocated: widget.onRelocated),
+    );
   });
 
   Future<void> _delete(List<String> paths) => _run((store) async {
@@ -236,7 +241,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) {
     final selecting = _selection.isNotEmpty;
     return PopScope<PickedDocument>(
-      canPop: !selecting && _folder.isEmpty,
+      canPop: !_busy && !selecting && _folder.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },

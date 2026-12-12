@@ -28,7 +28,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - name: Install Poppler for searchable PDF compatibility tests
@@ -37,6 +37,23 @@ jobs:
       - run: cargo test --locked
         env:
           PDFAPP_TEST_PDFTOTEXT: ${{ runner.os == 'Linux' && '1' || '' }}
+  core-perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: core-perf
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - run: cargo test --release --locked -p annotations -- --ignored --test-threads=1 --show-output
+      - run: cargo test --release --locked -p engine_lopdf -- --ignored --test-threads=1 --show-output
+      - run: cargo test --release --locked -p pdfapp_core -- --ignored --test-threads=1 --show-output
   cross-mobile:
     # モバイルターゲット向けにコンパイルできることの確認（リンクは P03 の Flutter ビルドで確認）
     runs-on: macos-latest
@@ -51,7 +68,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # rusqlite(bundled) が SQLite の C コードをビルドするため、Android ターゲットには NDK の clang が要る。
       # ランナー同梱の NDK（ANDROID_NDK_LATEST_HOME）を cc-rs に渡す。API 24 = アプリの minSdk 想定。
       - name: Configure Android NDK for cc-rs

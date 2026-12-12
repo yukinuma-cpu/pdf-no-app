@@ -49,6 +49,21 @@ class InMemoryBookmarkRepository implements BookmarkRepository {
     _bookmarks.removeWhere((_, bookmark) => bookmark.docKey == docKey);
   }
 
+  void relocateDocument(String oldKey, String newKey) {
+    _bookmarks.updateAll(
+      (_, bookmark) => bookmark.docKey != oldKey
+          ? bookmark
+          : Bookmark(
+              id: bookmark.id,
+              docKey: newKey,
+              page: bookmark.page,
+              name: bookmark.name,
+              createdMs: bookmark.createdMs,
+              displayName: bookmark.displayName,
+            ),
+    );
+  }
+
   void clearAll() => _bookmarks.clear();
 
   @override

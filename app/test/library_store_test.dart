@@ -1,7 +1,25 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/documents/workspace_documents.dart';
+import 'package:pdf_no_app/history/in_memory_history_repository.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/library/library_store.dart';
+import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/platform/file_access.dart';
+import 'package:pdf_no_app/workspace/workspace.dart';
+import 'package:pdf_no_app/workspace/workspace_store.dart';
+
+class _LocalFileAccess extends FakeFileAccess {
+  @override
+  Future<OpenedDocument> openForRead(String documentKey) async {
+    final path = Uri.parse(documentKey).toFilePath();
+    files.remove(path);
+    if (await File(path).exists()) files[path] = await File(path).readAsBytes();
+    return super.openForRead(documentKey);
+  }
+}
 
 class _FaultyFileSystem extends IoLibraryFileSystem {
   _FaultyFileSystem(super.root);
@@ -39,6 +57,100 @@ void main() {
   });
 
   tearDown(() => sandbox.delete(recursive: true));
+
+  test('reference update failure rolls back a library rename', () async {
+    await store.importPdf(source.path, '', 'original.pdf');
+    final original = await store.pdfPath('original.pdf');
+    await expectLater(
+      store.rename(
+        'original.pdf',
+        'renamed',
+        onRelocated: (_) async => throw StateError('reference update failed'),
+      ),
+      throwsStateError,
+    );
+    expect(await File(original).readAsString(), '%PDF-test');
+    expect(
+      (await store.list('', LibrarySort.name)).map((entry) => entry.name),
+      ['original.pdf'],
+    );
+  });
+
+  test('renamed and moved PDFs reopen from history and workspace', () async {
+    final history = InMemoryHistoryRepository();
+    final files = _LocalFileAccess();
+    final services = AppServices(
+      history: history,
+      fileAccess: files,
+      settings: InMemorySettingsStore(),
+    );
+    final documents = WorkspaceDocuments(services);
+    final ids = counterIdGen();
+    await store.createFolder('', 'folder');
+    await store.createFolder('', 'target');
+    await store.importPdf(source.path, 'folder', 'old.pdf');
+    final oldKey = Uri.file(await store.pdfPath('folder/old.pdf')).toString();
+    var workspace = await documents.open(
+      Workspace.empty(ids),
+      PickedDocument(documentKey: oldKey, displayName: 'old.pdf'),
+      ids,
+      restore: false,
+    );
+    final first = workspace.allViews.single;
+    workspace = workspace.updateView(
+      first.id,
+      (view) => view.copyWith(page: 4),
+    );
+    final open = (await history.timeline(limit: 10)).single;
+    final snapshots = JsonWorkspaceStore(
+      File('${sandbox.path}/workspace.json'),
+    );
+    Future<void> relocate(Map<String, PickedDocument> changes) async {
+      workspace = await documents.relocate(workspace, changes);
+      await snapshots.save(
+        WorkspaceSnapshot(workspace, {
+          for (final key in workspace.openDocumentKeys)
+            key: documents.title(key),
+        }),
+      );
+    }
+
+    await store.rename('folder/old.pdf', 'new', onRelocated: relocate);
+    await store.move(['folder'], 'target', onRelocated: relocate);
+    final path = await store.pdfPath('target/folder/new.pdf');
+    final key = Uri.file(path).toString();
+    final moved = workspace.allViews.single;
+    expect(moved.id, first.id);
+    expect(moved.page, 4);
+    expect(moved.documentKey, key);
+    expect(await documents.path(moved), Uri.parse(key).toFilePath());
+    expect(files.openHandles, hasLength(1));
+    await documents.remove(moved, last: true)();
+    expect(files.openHandles, isEmpty);
+
+    final entry = (await history.timeline(limit: 10)).single;
+    expect(entry.openId, open.openId);
+    expect(entry.docKey, key);
+    expect(entry.displayName, 'new.pdf');
+    expect(entry.lastKnownPathHint, Uri.parse(key).toFilePath());
+    final reopened = await documents.open(
+      Workspace.empty(ids),
+      PickedDocument(documentKey: entry.docKey, displayName: entry.displayName),
+      ids,
+      restore: true,
+    );
+    final reopenedView = reopened.allViews.single;
+    expect(reopenedView.page, 4);
+    await documents.remove(reopenedView, last: true)();
+
+    final restored = await documents.restore((await snapshots.load())!);
+    expect(restored.unavailable, isEmpty);
+    final restoredView = restored.workspace.allViews.single;
+    expect(restoredView.documentKey, key);
+    expect(restoredView.page, 4);
+    expect(documents.title(key), 'new.pdf');
+    await documents.remove(restoredView, last: true)();
+  });
 
   test(
     'rejects traversal and absolute paths without changing outside files',

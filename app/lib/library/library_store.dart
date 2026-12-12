@@ -3,6 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../platform/file_access.dart';
+
+typedef LibraryRelocation = Future<void> Function(
+  Map<String, PickedDocument> documents,
+);
+typedef _Move = ({String path, String target, bool folder});
+
 enum LibrarySort { name, modified }
 
 class LibraryException implements Exception {
@@ -244,64 +251,97 @@ class LibraryStore {
     await _fs.createFolder(await _destination(parent, name));
   });
 
-  Future<void> rename(String path, String name) => _run(() async {
+  Future<void> rename(
+    String path,
+    String name, {
+    LibraryRelocation? onRelocated,
+  }) => _run(() async {
     final folder = await _entryIsFolder(path);
     final target = await _destination(
       _parent(path),
       folder ? name : _pdfName(name),
       except: path,
     );
-    if (target != path) await _fs.rename(path, target, folder: folder);
+    if (target != path) {
+      await _relocate([
+        (path: path, target: target, folder: folder),
+      ], onRelocated);
+    }
   });
 
-  Future<void> move(Iterable<String> paths, String destination) =>
-      _run(() async {
-        await _folder(destination);
-        final moves = <({String path, String target, bool folder})>[];
-        final names = <String>{};
-        final selected = paths.toSet();
-        for (final path in selected) {
-          final folder = await _entryIsFolder(path);
-          if (selected.any((other) => path.startsWith('$other/'))) {
-            throw const LibraryException('親フォルダとその中の項目は同時に移動できません。');
-          }
-          if (_parent(path) == destination) continue;
-          if (destination == path || destination.startsWith('$path/')) {
-            throw const LibraryException('選択したフォルダの中には移動できません。');
-          }
-          final name = path.split('/').last;
-          if (!names.add(name.toLowerCase())) {
-            throw const LibraryException('同じ名前の項目があります。');
-          }
-          moves.add((
-            path: path,
-            target: await _destination(destination, name),
-            folder: folder,
-          ));
+  Future<void> move(
+    Iterable<String> paths,
+    String destination, {
+    LibraryRelocation? onRelocated,
+  }) => _run(() async {
+    await _folder(destination);
+    final moves = <_Move>[];
+    final names = <String>{};
+    final selected = paths.toSet();
+    for (final path in selected) {
+      final folder = await _entryIsFolder(path);
+      if (selected.any((other) => path.startsWith('$other/'))) {
+        throw const LibraryException('親フォルダとその中の項目は同時に移動できません。');
+      }
+      if (_parent(path) == destination) continue;
+      if (destination == path || destination.startsWith('$path/')) {
+        throw const LibraryException('選択したフォルダの中には移動できません。');
+      }
+      final name = path.split('/').last;
+      if (!names.add(name.toLowerCase())) {
+        throw const LibraryException('同じ名前の項目があります。');
+      }
+      moves.add((
+        path: path,
+        target: await _destination(destination, name),
+        folder: folder,
+      ));
+    }
+    await _relocate(moves, onRelocated);
+  });
+
+  Future<void> _relocate(
+    List<_Move> moves,
+    LibraryRelocation? onRelocated,
+  ) async {
+    final documents = <String, PickedDocument>{};
+    if (onRelocated != null) {
+      for (final move in moves) {
+        final entries = <String, bool>{};
+        await _collect(move.path, move.folder, entries);
+        for (final entry in entries.entries) {
+          if (entry.value || !_pdf.hasMatch(entry.key)) continue;
+          final target = move.target + entry.key.substring(move.path.length);
+          documents[Uri.file(_fs.localPath(entry.key))
+              .toString()] = PickedDocument(
+            documentKey: Uri.file(_fs.localPath(target)).toString(),
+            displayName: target.split('/').last,
+          );
         }
-        var completed = 0;
+      }
+    }
+    var completed = 0;
+    try {
+      for (final move in moves) {
+        await _fs.rename(move.path, move.target, folder: move.folder);
+        completed++;
+      }
+      if (documents.isNotEmpty) await onRelocated!(documents);
+    } catch (_) {
+      var rollbackFailed = false;
+      for (final move in moves.take(completed).toList().reversed) {
         try {
-          for (final move in moves) {
-            await _fs.rename(move.path, move.target, folder: move.folder);
-            completed++;
-          }
+          await _fs.rename(move.target, move.path, folder: move.folder);
         } catch (_) {
-          var rollbackFailed = false;
-          for (final move in moves.take(completed).toList().reversed) {
-            try {
-              await _fs.rename(move.target, move.path, folder: move.folder);
-            } catch (_) {
-              rollbackFailed = true;
-            }
-          }
-          if (rollbackFailed) {
-            throw const LibraryException(
-              '移動を完了できませんでした。一部の項目が移動先に残っている可能性があります。',
-            );
-          }
-          rethrow;
+          rollbackFailed = true;
         }
-      });
+      }
+      if (rollbackFailed) {
+        throw const LibraryException('移動を完了できませんでした。一部の項目が移動先に残っている可能性があります。');
+      }
+      rethrow;
+    }
+  }
 
   Future<void> _collect(
     String path,
