@@ -307,7 +307,11 @@ void main() {
       // MobileAds.instance sends `_init` once, on whichever test touches it
       // first.
       if (call.method == '_init') return null;
-      expect(call.method, 'MobileAds#setSameAppKeyEnabled');
+      // No expect() here: it conflicts with guarded tester calls such as
+      // idle() that are running while the channel replies.
+      if (call.method != 'MobileAds#setSameAppKeyEnabled') {
+        throw MissingPluginException(call.method);
+      }
       sameAppKey.add(call.arguments['isEnabled'] as bool);
       return null;
     });
