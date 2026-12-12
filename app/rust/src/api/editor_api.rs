@@ -1,9 +1,11 @@
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use engine_lopdf::LopdfEditor;
 use pdfapp_core::editor::{BlankPageSize, EditError, PdfEditor};
 use pdfapp_core::recovery;
+use sha2::{Digest, Sha256};
 
 #[flutter_rust_bridge::frb(opaque)]
 pub struct EditorSession {
@@ -17,7 +19,7 @@ impl EditorSession {
 
     pub fn open_in(path: String, workspace: Option<String>) -> Result<Self, String> {
         let path = Path::new(&path);
-        let workspace = workspace.map_or_else(|| workspace_for_path(path), PathBuf::from);
+        let workspace = workspace_path_for(path, workspace);
         let editor = LopdfEditor::open_in(path, &workspace).map_err(edit_error)?;
         Ok(Self {
             editor: Mutex::new(editor),
@@ -236,6 +238,30 @@ pub fn pdf_has_digital_signature(path: String) -> Result<bool, String> {
 
 fn workspace_path(workspace: Option<String>) -> PathBuf {
     workspace.map_or_else(recovery::default_workspace, PathBuf::from)
+}
+
+pub fn pdf_content_hash(path: String) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut input = BufReader::new(file);
+    let mut digest = Sha256::new();
+    loop {
+        let bytes = input.fill_buf().map_err(|error| error.to_string())?;
+        if bytes.is_empty() {
+            break;
+        }
+        digest.update(bytes);
+        let len = bytes.len();
+        input.consume(len);
+    }
+    Ok(digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub(crate) fn workspace_path_for(path: &Path, workspace: Option<String>) -> PathBuf {
+    workspace.map_or_else(|| workspace_for_path(path), PathBuf::from)
 }
 
 // Existing Flutter callers supply an app-owned organizer snapshot or export

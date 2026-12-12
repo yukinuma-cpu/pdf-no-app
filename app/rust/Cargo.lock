@@ -1210,6 +1210,7 @@ dependencies = [
  "page_overlays",
  "pdf_optimize",
  "pdfapp_core",
+ "sha2",
  "tempfile",
 ]
 

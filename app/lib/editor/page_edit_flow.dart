@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import 'edit_autosave.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
 import '../src/rust/api/password_api.dart';
@@ -22,11 +23,7 @@ Future<bool?> checkPdfWriteAccess(
   FileAccessApi access,
   String documentKey,
 ) async {
-  // 書き込めない文書には復旧状態が無い（従来どおり書き込み可能なときだけ確認する）。
-  final writable = await access.canWrite(documentKey);
-  final recovery = writable
-      ? await access.recoverWriteBack(documentKey)
-      : WriteBackRecoveryResult.resolved;
+  final recovery = await access.recoverWriteBack(documentKey);
   if (!context.mounted) {
     return null;
   }
@@ -47,7 +44,7 @@ Future<bool?> checkPdfWriteAccess(
     );
     return null;
   }
-  return writable;
+  return access.canWrite(documentKey);
 }
 
 Future<OrganizerResult?> organizePdf(
@@ -55,12 +52,16 @@ Future<OrganizerResult?> organizePdf(
   required String title,
   required String documentKey,
   required FileAccessApi access,
+  EditDraftStore? drafts,
+  EditDraft? restored,
   PdfEncryptor encrypt = encryptPdf,
   PdfSignatureCheck checkSignature = pdfHasDigitalSignature,
   SavedPdfValidator validateOutput = validateSavedPdf,
   Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
 }) async {
-  final writable = await checkPdfWriteAccess(context, access, documentKey);
+  final writable = restored == null
+      ? await checkPdfWriteAccess(context, access, documentKey)
+      : false;
   if (writable == null || !context.mounted) {
     return null;
   }
@@ -68,9 +69,14 @@ Future<OrganizerResult?> organizePdf(
   final temporary = await temporaryDirectory();
   final directory = await temporary.createTemp('page-organizer-');
   PdfDocument? document;
+  EditAutosave? autosave;
   try {
     final source = File('${directory.path}/original.pdf');
-    await copyPdfForEditing(access, documentKey, source);
+    if (restored == null) {
+      await copyPdfForEditing(access, documentKey, source);
+    } else {
+      await File(restored.path).copy(source.path);
+    }
 
     var hasSignature = false;
     try {
@@ -113,6 +119,25 @@ Future<OrganizerResult?> organizePdf(
       return null;
     }
     final history = PageHistory(count);
+    final tracker = autosave = await drafts?.track(
+      source: source,
+      kind: EditKind.pages,
+      documentKey: documentKey,
+      title: title,
+      restored: restored,
+      onError: () => showAutosaveError(context),
+      onLimit: (reason) => showAutosaveLimit(context, reason, drafts.maxDrafts),
+      save: (path) async {
+        final edits = history.edits.toList();
+        await writePageEdits(
+          source.path,
+          edits,
+          (editor) => editor.save(path: path),
+          workspace: drafts.workspace,
+        );
+      },
+    );
+    history.onEdited = tracker?.changed;
     final editedPath = '${directory.path}/edited.pdf';
     Future<int> saveEdits() => writePageEdits(
       source.path,
@@ -142,139 +167,150 @@ Future<OrganizerResult?> organizePdf(
     }
 
     final route = MaterialPageRoute<OrganizerResult>(
-      builder: (routeContext) => PageOrganizer(
-        title: title,
-        history: history,
-        thumbnail: (page) {
-          final number = page.original;
-          if (number != null) {
-            return RotatedBox(
-              quarterTurns: page.turns,
-              child: PdfPageView(
-                document: preview,
-                pageNumber: number + 1,
-                maximumDpi: 36,
-              ),
-            );
-          }
-          final size = preview.pages[page.sizeSource!];
-          return RotatedBox(
-            quarterTurns: page.turns,
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: size.width / size.height,
-                child: const ColoredBox(color: Colors.white),
-              ),
-            ),
-          );
-        },
-        onOverwrite: !writable
-            ? null
-            : () async {
-                final pageCount = history.pages.length;
-                final excluded = await saveEdits();
-                await writeBackVerifiedPdf(
-                  access,
-                  documentKey,
-                  editedPath,
-                  expectedOriginal: source.path,
-                  pageCount: pageCount,
-                  validate: validateOutput,
-                );
-                if (routeContext.mounted) {
-                  Navigator.pop(routeContext, (history: history, copy: null));
-                  notifyExcludedWidgets(excluded);
-                }
-              },
-        onSaveAs: (options) async {
-          final pageCount = history.pages.length;
-          final excluded = await saveEdits();
-          await prepareOutput(editedPath, pageCount, options);
-          final copy = await createPdf(options.name, (path) async {
-            await File(editedPath).copy(path);
-          });
-          if (routeContext.mounted) {
-            Navigator.pop(routeContext, (history: history, copy: copy));
-            notifyExcludedWidgets(excluded);
-          }
-        },
-        onExtract: (pages, options) async {
-          final output = await directory.createTemp('extract-');
-          try {
-            final path = '${output.path}/${pdfName(options.name)}';
-            final excluded = await writePageEdits(
-              source.path,
-              history.edits,
-              (editor) => editor.extract(pages: pages, path: path),
-            );
-            await prepareOutput(path, pages.length, options);
-            await access.exportPdf(path);
-            notifyExcludedWidgets(excluded);
-          } finally {
-            await output.delete(recursive: true);
-          }
-        },
-        onSplit: (ranges, options) async {
-          final output = await directory.createTemp('split-');
-          try {
-            final filename = pdfName(
-              options.name.replaceAll(RegExp(r'[:*?"<>|]'), '_'),
-            );
-            final base = filename.substring(0, filename.length - 4);
-            final paths = <String>[];
-            final excluded = await writePageEdits(source.path, history.edits, (
-              editor,
-            ) async {
-              paths.addAll(
-                await editor.split(
-                  starts: [for (final range in ranges) range.start],
-                  ends: [for (final range in ranges) range.end],
-                  outputDir: output.path,
-                  baseName: base,
+      builder: (routeContext) => EditActivity(
+        autosave: tracker,
+        child: PageOrganizer(
+          title: title,
+          history: history,
+          thumbnail: (page) {
+            final number = page.original;
+            if (number != null) {
+              return RotatedBox(
+                quarterTurns: page.turns,
+                child: PdfPageView(
+                  document: preview,
+                  pageNumber: number + 1,
+                  maximumDpi: 36,
                 ),
               );
-            });
-            for (var i = 0; i < paths.length; i++) {
-              await prepareOutput(
-                paths[i],
-                ranges[i].end - ranges[i].start,
-                options,
-              );
             }
-            for (final path in paths) {
-              await access.exportPdf(path);
-            }
-            notifyExcludedWidgets(excluded);
-          } finally {
-            await output.delete(recursive: true);
-          }
-        },
-        onCrop: (context, index) async {
-          await saveEdits();
-          final snapshot = await PdfDocument.openFile(
-            editedPath,
-            useProgressiveLoading: false,
-          );
-          try {
-            if (!context.mounted) {
-              return null;
-            }
-            final page = snapshot.pages[index];
-            return await askPageCrop(
-              context,
-              Size(page.width, page.height),
-              PdfPageView(document: snapshot, pageNumber: index + 1),
+            final size = preview.pages[page.sizeSource!];
+            return RotatedBox(
+              quarterTurns: page.turns,
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: size.width / size.height,
+                  child: const ColoredBox(color: Colors.white),
+                ),
+              ),
             );
-          } finally {
-            await snapshot.dispose();
-          }
-        },
+          },
+          onOverwrite: !writable
+              ? null
+              : () async {
+                  final pageCount = history.pages.length;
+                  final excluded = await saveEdits();
+                  await writeBackVerifiedPdf(
+                    access,
+                    documentKey,
+                    editedPath,
+                    expectedOriginal: source.path,
+                    pageCount: pageCount,
+                    validate: validateOutput,
+                  );
+                  if (routeContext.mounted) {
+                    Navigator.pop(routeContext, (history: history, copy: null));
+                    notifyExcludedWidgets(excluded);
+                  }
+                },
+          onSaveAs: (options) async {
+            final pageCount = history.pages.length;
+            final excluded = await saveEdits();
+            await prepareOutput(editedPath, pageCount, options);
+            final copy = await createPdf(options.name, (path) async {
+              await File(editedPath).copy(path);
+            });
+            if (routeContext.mounted) {
+              Navigator.pop(routeContext, (history: history, copy: copy));
+              notifyExcludedWidgets(excluded);
+            }
+          },
+          onExtract: (pages, options) async {
+            final output = await directory.createTemp('extract-');
+            try {
+              final path = '${output.path}/${pdfName(options.name)}';
+              final excluded = await writePageEdits(
+                source.path,
+                history.edits,
+                (editor) => editor.extract(pages: pages, path: path),
+              );
+              await prepareOutput(path, pages.length, options);
+              await access.exportPdf(path);
+              notifyExcludedWidgets(excluded);
+            } finally {
+              await output.delete(recursive: true);
+            }
+          },
+          onSplit: (ranges, options) async {
+            final output = await directory.createTemp('split-');
+            try {
+              final filename = pdfName(
+                options.name.replaceAll(RegExp(r'[:*?"<>|]'), '_'),
+              );
+              final base = filename.substring(0, filename.length - 4);
+              final paths = <String>[];
+              final excluded = await writePageEdits(
+                source.path,
+                history.edits,
+                (editor) async {
+                  paths.addAll(
+                    await editor.split(
+                      starts: [for (final range in ranges) range.start],
+                      ends: [for (final range in ranges) range.end],
+                      outputDir: output.path,
+                      baseName: base,
+                    ),
+                  );
+                },
+              );
+              for (var i = 0; i < paths.length; i++) {
+                await prepareOutput(
+                  paths[i],
+                  ranges[i].end - ranges[i].start,
+                  options,
+                );
+              }
+              for (final path in paths) {
+                await access.exportPdf(path);
+              }
+              notifyExcludedWidgets(excluded);
+            } finally {
+              await output.delete(recursive: true);
+            }
+          },
+          onCrop: (context, index) async {
+            await saveEdits();
+            final snapshot = await PdfDocument.openFile(
+              editedPath,
+              useProgressiveLoading: false,
+            );
+            try {
+              if (!context.mounted) {
+                return null;
+              }
+              final page = snapshot.pages[index];
+              return await askPageCrop(
+                context,
+                Size(page.width, page.height),
+                PdfPageView(document: snapshot, pageNumber: index + 1),
+              );
+            } finally {
+              await snapshot.dispose();
+            }
+          },
+        ),
       ),
     );
+    if (!context.mounted) return null;
     final result = await Navigator.of(context).push(route);
     await route.completed;
+    if (restored != null && result != null) {
+      await autosave?.close(clear: true);
+      autosave = null;
+    }
     return result;
   } finally {
+    await autosave?.close(clear: restored == null);
     try {
       await document?.dispose();
     } catch (error) {

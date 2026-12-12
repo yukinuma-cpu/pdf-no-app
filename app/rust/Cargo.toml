@@ -18,6 +18,7 @@ page_imposition = { version = "0.0.1", path = "../../core/crates/page_imposition
 page_overlays = { version = "0.0.1", path = "../../core/crates/page_overlays" }
 pdf_optimize = { version = "0.0.1", path = "../../core/crates/pdf_optimize" }
 pdfapp_core = { version = "0.0.1", path = "../../core/crates/pdfapp_core" }
+sha2 = "=0.11.3"
 
 [dev-dependencies]
 lopdf = { version = "=0.48.0", default-features = false }

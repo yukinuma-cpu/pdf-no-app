@@ -5,6 +5,7 @@
 //! identical visuals without relying on viewer-specific fallback synthesis.
 
 use std::f32::consts::FRAC_PI_6;
+use std::fmt::Write as _;
 
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
@@ -48,14 +49,23 @@ pub(crate) fn generate_normal_appearance(
     }
 
     let embedded = match (&annotation.kind, text_font) {
-        (AnnotationKind::FreeText { text, .. }, Some(bytes)) => {
-            // Reserve the five font objects, ExtGState, appearance, and annotation.
-            if document.max_id > u32::MAX - 10 {
-                return Err(AnnotationError::ObjectLimitReached);
-            }
-            Some(EmbeddedFont::prepare(bytes, text)?)
+        (AnnotationKind::FreeText { text, .. }, Some(bytes)) => Some((bytes, text.as_str())),
+        (AnnotationKind::Stamp { preset }, bytes) => {
+            let bytes = bytes.ok_or_else(|| {
+                AnnotationError::InvalidProperty("Stamp requires a CFF OpenType text font".into())
+            })?;
+            Some((bytes, preset.label()))
         }
         _ => None,
+    };
+    let embedded = if let Some((bytes, text)) = embedded {
+        // Reserve the five font objects, ExtGState, appearance, and annotation.
+        if document.max_id > u32::MAX - 10 {
+            return Err(AnnotationError::ObjectLimitReached);
+        }
+        Some(EmbeddedFont::prepare(bytes, text)?)
+    } else {
+        None
     };
 
     let blend_mode = match annotation.kind {
@@ -83,13 +93,19 @@ pub(crate) fn generate_normal_appearance(
             let color = annotation.color.unwrap_or(RgbColor::YELLOW);
             build_highlight_stream(origin, quad_points, color)
         }
-        AnnotationKind::Underline { quad_points } => {
+        AnnotationKind::Underline {
+            quad_points,
+            border_width,
+        } => {
             let color = annotation.color.unwrap_or(RgbColor::RED);
-            build_underline_stream(origin, quad_points, color)
+            build_underline_stream(origin, quad_points, color, *border_width)
         }
-        AnnotationKind::StrikeOut { quad_points } => {
+        AnnotationKind::StrikeOut {
+            quad_points,
+            border_width,
+        } => {
             let color = annotation.color.unwrap_or(RgbColor::RED);
-            build_strikeout_stream(origin, quad_points, color)
+            build_strikeout_stream(origin, quad_points, color, *border_width)
         }
         AnnotationKind::Ink {
             strokes,
@@ -173,6 +189,22 @@ pub(crate) fn generate_normal_appearance(
                 *border_width,
                 stroke_color,
                 *interior_color,
+            )
+        }
+        AnnotationKind::Stamp { preset } => {
+            let font = embedded.as_ref().ok_or_else(|| {
+                AnnotationError::InvalidProperty("Stamp requires an embedded text font".into())
+            })?;
+            resources.set(
+                "Font",
+                dictionary! { RESOURCE_NAME => font.embed(document)? },
+            );
+            build_stamp_stream(
+                width,
+                height,
+                preset.label(),
+                annotation.color.unwrap_or(RgbColor::RED),
+                font,
             )
         }
         AnnotationKind::Unsupported { subtype } => {
@@ -350,21 +382,25 @@ fn quad_oriented_metrics(quad: &QuadPoints, origin: Point) -> (Point, Point, Poi
     (bl, br, tl, tr, height)
 }
 
-fn build_underline_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) -> String {
+fn build_underline_stream(
+    origin: Point,
+    quads: &[QuadPoints],
+    color: RgbColor,
+    border_width: f32,
+) -> String {
     let mut s = String::with_capacity(quads.len() * 64 + 48);
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
         let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
-        let lw = (h * 0.08).clamp(0.8, 3.0);
         let t = if h > 1e-3 {
-            (lw * 0.75 / h).min(0.25)
+            (border_width * 0.75 / h).min(0.25)
         } else {
             0.0
         };
         let start = lerp_point(bl, tl, t);
         let end = lerp_point(br, tr, t);
-        push_f32(&mut s, lw);
+        push_f32(&mut s, border_width);
         s.push_str(" w\n");
         push_point(&mut s, start.x, start.y);
         s.push_str(" m ");
@@ -375,16 +411,20 @@ fn build_underline_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) 
     s
 }
 
-fn build_strikeout_stream(origin: Point, quads: &[QuadPoints], color: RgbColor) -> String {
+fn build_strikeout_stream(
+    origin: Point,
+    quads: &[QuadPoints],
+    color: RgbColor,
+    border_width: f32,
+) -> String {
     let mut s = String::with_capacity(quads.len() * 64 + 48);
     s.push_str("q\n/GS0 gs\n1 J\n");
     push_rgb_stroke(&mut s, color);
     for quad in quads {
-        let (bl, br, tl, tr, h) = quad_oriented_metrics(quad, origin);
-        let lw = (h * 0.08).clamp(0.8, 3.0);
+        let (bl, br, tl, tr, _) = quad_oriented_metrics(quad, origin);
         let start = lerp_point(bl, tl, 0.45);
         let end = lerp_point(br, tr, 0.45);
-        push_f32(&mut s, lw);
+        push_f32(&mut s, border_width);
         s.push_str(" w\n");
         push_point(&mut s, start.x, start.y);
         s.push_str(" m ");
@@ -631,6 +671,32 @@ fn wrap_lines(text: &str, max_width: f32, advance: impl Fn(char) -> f32) -> Vec<
     out
 }
 
+fn build_stamp_stream(
+    width: f32,
+    height: f32,
+    text: &str,
+    color: RgbColor,
+    font: &EmbeddedFont,
+) -> String {
+    let pad = width.min(height) * 0.12;
+    let advance: f32 = text.chars().map(|ch| font.advance(ch, 1.0)).sum();
+    let font_size = ((width - 2.0 * pad) / advance).min((height - 2.0 * pad) / font.leading);
+    let x = (width - advance * font_size) * 0.5;
+    let y = (height - font.leading * font_size) * 0.5 + (font.leading - font.ascent) * font_size;
+    let mut s = build_square_stream(width, height, Some(color), None, (pad * 0.5).min(2.0));
+    s.push_str("q\n/GS0 gs\nBT\n/");
+    s.push_str(RESOURCE_NAME);
+    s.push(' ');
+    let _ = write!(s, "{font_size}");
+    s.push_str(" Tf\n");
+    push_rgb_fill(&mut s, color);
+    push_shape_point(&mut s, x, y);
+    s.push_str(" Td\n");
+    font.encode_line(text, &mut s);
+    s.push_str("ET\nQ\n");
+    s
+}
+
 fn build_square_stream(
     width: f32,
     height: f32,
@@ -638,6 +704,7 @@ fn build_square_stream(
     fill_color: Option<RgbColor>,
     border_width: f32,
 ) -> String {
+    let border_width = border_width.min(width.min(height) * 0.5);
     let has_stroke = stroke_color.is_some() && border_width > 0.0;
     let has_fill = fill_color.is_some();
     if !has_stroke && !has_fill {
@@ -654,13 +721,13 @@ fn build_square_stream(
         push_rgb_fill(&mut s, fc);
     }
     if let Some(sc) = stroke_color.filter(|_| border_width > 0.0) {
-        push_f32(&mut s, border_width);
+        let _ = write!(s, "{border_width}");
         s.push_str(" w\n");
         push_rgb_stroke(&mut s, sc);
     }
-    push_point(&mut s, inset, inset);
+    push_shape_point(&mut s, inset, inset);
     s.push(' ');
-    push_point(&mut s, rw, rh);
+    push_shape_point(&mut s, rw, rh);
     s.push_str(" re ");
     match (has_fill, has_stroke) {
         (true, true) => s.push_str("B\n"),
@@ -672,10 +739,15 @@ fn build_square_stream(
     s
 }
 
+// Keep sub-point dimensions and widths from rounding down to zero.
+fn push_shape_point(s: &mut String, x: f32, y: f32) {
+    let _ = write!(s, "{x} {y}");
+}
+
 fn push_ellipse_path(s: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
     let ox = rx * KAPPA;
     let oy = ry * KAPPA;
-    push_point(s, cx + rx, cy);
+    push_shape_point(s, cx + rx, cy);
     s.push_str(" m\n");
     push_bezier(s, cx + rx, cy + oy, cx + ox, cy + ry, cx, cy + ry);
     push_bezier(s, cx - ox, cy + ry, cx - rx, cy + oy, cx - rx, cy);
@@ -685,11 +757,11 @@ fn push_ellipse_path(s: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
 }
 
 fn push_bezier(s: &mut String, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32) {
-    push_point(s, x1, y1);
+    push_shape_point(s, x1, y1);
     s.push(' ');
-    push_point(s, x2, y2);
+    push_shape_point(s, x2, y2);
     s.push(' ');
-    push_point(s, x3, y3);
+    push_shape_point(s, x3, y3);
     s.push_str(" c\n");
 }
 
@@ -700,6 +772,7 @@ fn build_circle_stream(
     fill_color: Option<RgbColor>,
     border_width: f32,
 ) -> String {
+    let border_width = border_width.min(width.min(height) * 0.5);
     let has_stroke = stroke_color.is_some() && border_width > 0.0;
     let has_fill = fill_color.is_some();
     if !has_stroke && !has_fill {
@@ -718,7 +791,7 @@ fn build_circle_stream(
         push_rgb_fill(&mut s, fc);
     }
     if let Some(sc) = stroke_color.filter(|_| border_width > 0.0) {
-        push_f32(&mut s, border_width);
+        let _ = write!(s, "{border_width}");
         s.push_str(" w\n");
         push_rgb_stroke(&mut s, sc);
     }
@@ -742,7 +815,10 @@ fn build_line_stream(
     stroke_color: RgbColor,
     interior_color: Option<RgbColor>,
 ) -> String {
-    let lw = border_width.max(0.5);
+    if border_width == 0.0 {
+        return String::from("q\n/GS0 gs\nQ\n");
+    }
+    let lw = border_width;
     let p0 = Point::new(start.x - origin.x, start.y - origin.y);
     let p1 = Point::new(end.x - origin.x, end.y - origin.y);
     let dx = p1.x - p0.x;
@@ -751,8 +827,7 @@ fn build_line_stream(
 
     let mut s = String::with_capacity(384);
     s.push_str("q\n/GS0 gs\n1 J 1 j\n");
-    push_f32(&mut s, lw);
-    s.push_str(" w\n");
+    let _ = writeln!(s, "{lw} w");
     push_rgb_stroke(&mut s, stroke_color);
     if let Some(ic) = interior_color {
         push_rgb_fill(&mut s, ic);

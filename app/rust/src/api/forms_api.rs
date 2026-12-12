@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use flutter_rust_bridge::frb;
 use forms::{FieldKind, FieldValue, FormDocument, FormError, FormField};
 
-use super::editor_api::workspace_for_path;
+use super::editor_api::workspace_path_for;
 
 #[frb(opaque)]
 pub struct FormSession {
@@ -13,8 +13,13 @@ pub struct FormSession {
 
 impl FormSession {
     pub fn open(path: String) -> Result<Self, String> {
+        Self::open_in(path, None)
+    }
+
+    pub fn open_in(path: String, workspace: Option<String>) -> Result<Self, String> {
         let path = Path::new(&path);
-        let doc = FormDocument::open_in(path, &workspace_for_path(path)).map_err(form_error)?;
+        let doc = FormDocument::open_in(path, &workspace_path_for(path, workspace))
+            .map_err(form_error)?;
         Ok(Self {
             doc: Mutex::new(doc),
         })

@@ -2,7 +2,7 @@ use std::{env, error::Error, fs, path::PathBuf, sync::Arc};
 
 use annotations::{
     Annotation, AnnotationDocument, AnnotationKind, LineEnding, Point, QuadPoints, Rect, RgbColor,
-    TextIcon,
+    StampPreset, TextIcon,
 };
 use lopdf::{dictionary, Dictionary, Document, Object, Stream};
 
@@ -95,7 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (geometry, x, y, rotation) in [
         ("normal", 0, 0, 0),
         ("crop", 100, 200, 0),
-        ("rotate", 0, 0, 90),
+        ("rotate", 100, 200, 90),
     ] {
         let mut base = base_page(x, y, rotation)?;
         let blank = format!("{geometry}-baseline.pdf");
@@ -112,9 +112,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let line_box = rect(40.0, 90.0, 140.0, 130.0);
         let start = point(52.0, 99.0);
         let end = point(128.0, 120.0);
-        let endings = (LineEnding::None, LineEnding::ClosedArrow);
+        let endings = (LineEnding::OpenArrow, LineEnding::ClosedArrow);
         let line_rect = Annotation::suggested_line_rect(start, end, 3.0, &endings);
-        let cases = [
+        let mut cases = vec![
             (
                 AnnotationKind::Highlight {
                     quad_points: quad(),
@@ -124,12 +124,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             (
                 AnnotationKind::Underline {
                     quad_points: quad(),
+                    border_width: 2.0,
                 },
                 markup,
             ),
             (
                 AnnotationKind::StrikeOut {
                     quad_points: quad(),
+                    border_width: 2.0,
                 },
                 markup,
             ),
@@ -155,7 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             (
                 AnnotationKind::Square {
                     border_width: 3.0,
-                    interior_color: None,
+                    interior_color: Some(RgbColor::BLUE),
                 },
                 line_box,
             ),
@@ -172,14 +174,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                     end,
                     line_endings: endings,
                     border_width: 3.0,
-                    interior_color: None,
+                    interior_color: Some(RgbColor::RED),
                 },
                 line_rect,
             ),
         ];
+        cases.extend(StampPreset::ALL.into_iter().map(|preset| {
+            (
+                AnnotationKind::Stamp { preset },
+                rect(150.0, 90.0, 290.0, 135.0),
+            )
+        }));
         for (kind, rect) in cases {
             let subtype = kind.subtype_name().to_owned();
-            let name = format!("{geometry}-{subtype}");
+            let (name, appearance_text) = match &kind {
+                AnnotationKind::FreeText { .. } => {
+                    (format!("{geometry}-{subtype}"), Some(FREE_TEXT))
+                }
+                AnnotationKind::Stamp { preset } => (
+                    format!("{geometry}-{subtype}-{preset:?}"),
+                    Some(preset.label()),
+                ),
+                _ => (format!("{geometry}-{subtype}"), None),
+            };
             let free = subtype == "FreeText";
             let contents = if free {
                 FREE_TEXT
@@ -190,8 +207,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 id: name.clone(),
                 page: 0,
                 rect,
-                color: (!free).then_some(RgbColor::YELLOW),
-                opacity: 1.0,
+                color: (!free).then_some(if subtype == "Stamp" {
+                    RgbColor::RED
+                } else {
+                    RgbColor::YELLOW
+                }),
+                opacity: if matches!(subtype.as_str(), "Square" | "Circle" | "Line" | "Stamp") {
+                    0.7
+                } else {
+                    1.0
+                },
                 author: None,
                 modified: None,
                 contents: Some(contents.to_owned()),
@@ -203,13 +228,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             fs::write(output.join(format!("{name}.pdf")), doc.save_to_bytes()?)?;
 
             // The manifest uses fixed fixture strings with no JSON control characters.
-            let display = if free {
-                format!("\"{FREE_TEXT}\"")
-            } else {
-                "null".to_owned()
-            };
+            let display =
+                appearance_text.map_or_else(|| "null".to_owned(), |text| format!("\"{text}\""));
             samples.push(format!(
-                r#"  {{"sample":"{name}","pdf":"{name}.pdf","baseline":"{blank}","page":1,"crop_box":[{x},{y},{right},{top}],"rotation":{rotation},"rect":[{},{},{},{}],"subtype":"{subtype}","contents":"{contents}","freetext":{display}}}"#,
+                r#"  {{"sample":"{name}","pdf":"{name}.pdf","baseline":"{blank}","page":1,"crop_box":[{x},{y},{right},{top}],"rotation":{rotation},"rect":[{},{},{},{}],"subtype":"{subtype}","contents":"{contents}","appearance_text":{display}}}"#,
                 rect.x1, rect.y1, rect.x2, rect.y2, right = x + 320, top = y + 240,
             ));
         }

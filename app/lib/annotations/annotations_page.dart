@@ -6,17 +6,22 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
+import '../home/settings_store.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../signature/signature_pad.dart';
 import '../signature/signature_placement.dart';
 import '../signature/signature_store.dart';
 import 'annotation_errors.dart';
 import 'annotation_geometry.dart';
+import 'annotation_shapes.dart';
 import 'annotation_text.dart';
+import 'pen_preset_toolbar.dart';
+import 'pen_presets.dart';
 
 abstract interface class AnnotationStore {
   Future<List<AnnotationDto>> listPage(int page);
   Future<String> add(AnnotationDto annotation, {bool simplifyInk = false});
+  Future<void> update(AnnotationDto annotation);
   Future<void> delete(int page, String id);
   Future<bool> undo();
   Future<bool> redo();
@@ -42,24 +47,40 @@ const _shortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
 };
 
-enum _Tool { note, ink, freeText, highlight, signature }
+enum _Tool {
+  note,
+  ink,
+  freeText,
+  highlight,
+  underline,
+  strikeOut,
+  signature,
+  shape,
+  stamp,
+  move,
+}
 
 enum _AnnotationColor {
-  red('赤', Colors.red, ColorDto(r: 1, g: 0, b: 0)),
-  blue('青', Colors.blue, ColorDto(r: 0, g: 0, b: 1)),
-  black('黒', Colors.black, ColorDto(r: 0, g: 0, b: 0));
+  red('赤', ColorDto(r: 1, g: 0, b: 0)),
+  blue('青', ColorDto(r: 0, g: 0, b: 1)),
+  black('黒', ColorDto(r: 0, g: 0, b: 0));
 
-  const _AnnotationColor(this.label, this.preview, this.pdf);
+  const _AnnotationColor(this.label, this.pdf);
 
   final String label;
-  final Color preview;
   final ColorDto pdf;
 }
 
 const _noteSize = 20.0;
-const _inkWidth = 2.0;
 const _minimumPinchSpan = 8.0;
-const _highlightColor = ColorDto(r: 1, g: 1, b: 0);
+
+extension on PenPreset {
+  Color get previewColor => Color(color.argb).withValues(alpha: opacity);
+  ColorDto get pdfColor {
+    final rgb = previewColor;
+    return ColorDto(r: rgb.r, g: rgb.g, b: rgb.b);
+  }
+}
 
 class AnnotationsPage<T extends Object> extends StatefulWidget {
   const AnnotationsPage({
@@ -72,9 +93,12 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     required this.canOverwrite,
     required this.save,
     this.refreshPreview,
+    this.onEdited,
+    this.restored = false,
     this.textSource,
     this.transformationController,
     this.signatureStore,
+    this.settings,
   });
 
   final String title;
@@ -83,9 +107,12 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final Widget Function(int page) preview;
   final AnnotationStore store;
   final SignatureStore? signatureStore;
+  final SettingsStore? settings;
   final bool canOverwrite;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
+  final VoidCallback? onEdited;
+  final bool restored;
   final AnnotationTextSource? textSource;
   final TransformationController? transformationController;
 
@@ -97,7 +124,28 @@ class _AnnotationsPageState<T extends Object>
     extends State<AnnotationsPage<T>> {
   late int _page = widget.initialPage.clamp(0, widget.pages.length - 1);
   _Tool? _tool;
-  _AnnotationColor _color = _AnnotationColor.black;
+  ShapeTool _shape = ShapeTool.square;
+  StampTool _stamp = StampTool.confirmed;
+  AnnotationDto? _selectedShape;
+  PenPresets _presets = PenPresets.defaults();
+  bool _loadingPresets = false;
+  bool _savingPresets = false;
+
+  PenPreset get _inkPreset => _presets.ink.active(PresetTool.ink);
+  PenPreset get _highlightPreset =>
+      _presets.highlight.active(PresetTool.highlight);
+  PenPreset get _underlinePreset =>
+      _presets.underline.active(PresetTool.underline);
+  PenPreset get _strikeOutPreset =>
+      _presets.strikeOut.active(PresetTool.strikeOut);
+
+  PresetTool? get _presetTool => switch (_tool) {
+    _Tool.ink || _Tool.shape => PresetTool.ink,
+    _Tool.highlight => PresetTool.highlight,
+    _Tool.underline => PresetTool.underline,
+    _Tool.strikeOut => PresetTool.strikeOut,
+    _ => null,
+  };
   // 編集・undo・redo のいずれかが 1 回でも発生したら未保存とみなし、保存成功時にクリアする
   // （undo で最後の保存状態に戻ったかの厳密比較は行わない方針）。
   bool _dirty = false;
@@ -133,16 +181,80 @@ class _AnnotationsPageState<T extends Object>
       widget.transformationController ?? _defaultTransform;
 
   bool get _drawTool =>
-      _tool == _Tool.ink || _tool == _Tool.freeText || _tool == _Tool.highlight;
+      _tool == _Tool.ink ||
+      _tool == _Tool.freeText ||
+      _tool == _Tool.highlight ||
+      _tool == _Tool.underline ||
+      _tool == _Tool.strikeOut ||
+      _tool == _Tool.shape ||
+      _tool == _Tool.move;
+
+  AnnotationSubtype? get _markupSubtype => switch (_tool) {
+    _Tool.highlight => AnnotationSubtype.highlight,
+    _Tool.underline => AnnotationSubtype.underline,
+    _Tool.strikeOut => AnnotationSubtype.strikeOut,
+    _ => null,
+  };
 
   PageGeometry get _geometry => widget.pages[_page];
 
   @override
   void initState() {
     super.initState();
+    final settings = widget.settings;
+    if (settings != null) {
+      _loadingPresets = true;
+      _loadPresets(settings);
+    }
     _loadPageText();
     _loadInitialHistory();
     _loadNotes();
+  }
+
+  Future<void> _loadPresets(SettingsStore settings) async {
+    try {
+      final presets = await settings.loadPenPresets();
+      if (mounted) {
+        setState(() => _presets = presets);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('プリセットを読み込めませんでした。')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loadingPresets = false);
+      }
+    }
+  }
+
+  Future<void> _changePresets(PresetTool tool, PenPresetList list) async {
+    if (_savingPresets) {
+      return;
+    }
+    final next = _presets.update(tool, list);
+    final settings = widget.settings;
+    if (settings == null) {
+      setState(() => _presets = next);
+      return;
+    }
+    setState(() => _savingPresets = true);
+    try {
+      await settings.savePenPresets(next);
+      if (mounted) {
+        setState(() => _presets = next);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('プリセットを保存できませんでした。')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _savingPresets = false);
+      }
+    }
   }
 
   @override
@@ -257,6 +369,7 @@ class _AnnotationsPageState<T extends Object>
   Future<void> _redo() => _applyHistory(widget.store.redo);
 
   Future<void> _applyHistory(Future<bool> Function() step) => _run(() async {
+    _clearMoveSelection();
     final changed = await step();
     final request = ++_historyRequest;
     final canUndo = await widget.store.canUndo();
@@ -275,6 +388,7 @@ class _AnnotationsPageState<T extends Object>
     }
     setState(() {
       _dirty = true;
+      widget.onEdited?.call();
       if (request == _historyRequest) {
         _canUndo = canUndo;
         _canRedo = canRedo;
@@ -328,6 +442,7 @@ class _AnnotationsPageState<T extends Object>
 
   void _move(int page) {
     _resetView();
+    _clearMoveSelection();
     setState(() {
       _page = page;
       _notes = {};
@@ -371,11 +486,85 @@ class _AnnotationsPageState<T extends Object>
         _added[id] = annotation;
       }
       _dirty = true;
+      widget.onEdited?.call();
     });
     if (annotation.subtype == AnnotationSubtype.text) {
       await _loadNotes();
     }
     await _syncHistory();
+  }
+
+  Future<void> _changeAnnotationColor(AnnotationDto annotation) async {
+    final color = await showDialog<PenColor>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('注釈の色'),
+        children: [
+          for (final option in PenColor.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, option),
+              child: Row(
+                children: [
+                  Icon(Icons.circle, color: Color(option.argb)),
+                  const SizedBox(width: 12),
+                  Text(option.label),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || color == null) {
+      return;
+    }
+    final selected = Color(color.argb);
+    final updated = AnnotationDto(
+      id: annotation.id,
+      page: annotation.page,
+      rect: annotation.rect,
+      color: ColorDto(r: selected.r, g: selected.g, b: selected.b),
+      opacity: annotation.opacity,
+      author: annotation.author,
+      contents: annotation.contents,
+      subtype: annotation.subtype,
+      quadPoints: annotation.quadPoints,
+      strokes: annotation.strokes,
+      borderWidth: annotation.borderWidth,
+      text: annotation.text,
+      fontSize: annotation.fontSize,
+      textColor: annotation.textColor,
+      borderColor: annotation.borderColor,
+      icon: annotation.icon,
+      unsupportedSubtype: annotation.unsupportedSubtype,
+    );
+    try {
+      await widget.store.update(updated);
+      if (!mounted) {
+        return;
+      }
+      final refresh = widget.refreshPreview;
+      setState(() {
+        _dirty = true;
+        widget.onEdited?.call();
+        _pageSyncRequest++;
+        if (refresh == null) {
+          _added[updated.id] = updated;
+        }
+      });
+      await _syncHistory();
+      if (refresh != null) {
+        await refresh();
+        if (mounted) {
+          setState(() => _added.remove(updated.id));
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+      }
+    }
   }
 
   Future<void> _addNote(PointDto point) => _run(() async {
@@ -517,17 +706,78 @@ class _AnnotationsPageState<T extends Object>
     );
   });
 
+  AnnotationDto? _shapeBetween(PointDto start, PointDto end) {
+    final preset = _inkPreset;
+    return _shape.annotation(
+      page: _page,
+      start: start,
+      end: end,
+      color: preset.pdfColor,
+      opacity: preset.opacity,
+      width: preset.width.toDouble(),
+    );
+  }
+
+  void _clearMoveSelection() {
+    if (_tool == _Tool.move) {
+      setState(() {
+        _selectedShape = null;
+        _tool = null;
+      });
+    }
+  }
+
+  Future<void> _commitMove(AnnotationDto moved) => _run(() async {
+    await widget.store.update(moved);
+    if (!mounted) return;
+    _clearMoveSelection();
+    setState(() {
+      _pageSyncRequest++;
+      _dirty = true;
+      _added[moved.id] = moved;
+    });
+    await _syncHistory();
+    final refresh = widget.refreshPreview;
+    if (refresh != null) {
+      await refresh();
+      if (mounted) {
+        setState(_added.clear);
+      }
+    }
+  });
+
   void _updateDrag(PointDto point) {
     final start = _dragStart;
     if (start == null) {
       return;
     }
-    _draft.value = _tool == _Tool.freeText
-        ? _AnnotationDraft(box: pdfRectBetween(start, point))
-        : _AnnotationDraft(
-            highlight: selectHighlight(_characters!, start, point),
-          );
+    _draft.value = switch (_tool) {
+      _Tool.freeText => _AnnotationDraft(box: pdfRectBetween(start, point)),
+      _Tool.shape => _AnnotationDraft(shape: _shapeBetween(start, point)),
+      _Tool.move => _AnnotationDraft(
+        shape: _selectedShape?.translated(start, point, _geometry.cropBox),
+      ),
+      _ => _AnnotationDraft(
+        markup: _selection(start, point),
+        markupSubtype: _markupSubtype,
+      ),
+    };
     _drawing.value = true;
+  }
+
+  HighlightSelection? _selection(PointDto start, PointDto end) {
+    final characters = _characters;
+    if (characters == null) {
+      return null;
+    }
+    return selectHighlight(
+      characters,
+      start,
+      end,
+      extraWidth: _tool == _Tool.highlight
+          ? _highlightPreset.width.toDouble()
+          : 0,
+    );
   }
 
   void _cancelDrag() {
@@ -542,13 +792,28 @@ class _AnnotationsPageState<T extends Object>
     if (start == null) {
       return;
     }
-    if (_tool == _Tool.freeText) {
+    if (_tool == _Tool.shape) {
+      final shape = _shapeBetween(start, end);
+      if (shape != null) _run(() => _add(shape));
+    } else if (_tool == _Tool.move) {
+      final selected = _selectedShape;
+      if (selected != null) {
+        final moved = selected.translated(start, end, _geometry.cropBox);
+        if (moved.rect != selected.rect) _commitMove(moved);
+      }
+    } else if (_tool == _Tool.freeText) {
       final rect = pdfRectBetween(start, end);
       if (rect.x2 > rect.x1 && rect.y2 > rect.y1) {
         _addFreeText(rect);
       }
-    } else if (_tool == _Tool.highlight) {
-      final selection = selectHighlight(_characters!, start, end);
+    } else if (_markupSubtype case final subtype?) {
+      final preset = switch (subtype) {
+        AnnotationSubtype.highlight => _highlightPreset,
+        AnnotationSubtype.underline => _underlinePreset,
+        AnnotationSubtype.strikeOut => _strikeOutPreset,
+        _ => _highlightPreset,
+      };
+      final selection = _selection(start, end);
       if (selection != null) {
         _run(
           () => _add(
@@ -556,13 +821,13 @@ class _AnnotationsPageState<T extends Object>
               id: '',
               page: _page,
               rect: selection.bounds,
-              color: _highlightColor,
-              opacity: 1,
+              color: preset.pdfColor,
+              opacity: preset.opacity,
               contents: selection.contents,
-              subtype: AnnotationSubtype.highlight,
+              subtype: subtype,
               quadPoints: selection.quads,
               strokes: const [],
-              borderWidth: 0,
+              borderWidth: preset.width.toDouble(),
               fontSize: 0,
             ),
           ),
@@ -587,7 +852,8 @@ class _AnnotationsPageState<T extends Object>
       maxX = math.max(maxX, point.x);
       maxY = math.max(maxY, point.y);
     }
-    const padding = _inkWidth / 2;
+    final preset = _inkPreset;
+    final padding = preset.width / 2;
     _run(
       () => _add(
         AnnotationDto(
@@ -599,12 +865,12 @@ class _AnnotationsPageState<T extends Object>
             x2: maxX + padding,
             y2: maxY + padding,
           ),
-          color: _color.pdf,
-          opacity: 1,
+          color: preset.pdfColor,
+          opacity: preset.opacity,
           subtype: AnnotationSubtype.ink,
           quadPoints: const [],
           strokes: [points],
-          borderWidth: _inkWidth,
+          borderWidth: preset.width.toDouble(),
           fontSize: 0,
         ),
       ),
@@ -619,7 +885,7 @@ class _AnnotationsPageState<T extends Object>
     if (!mounted) {
       return;
     }
-    final id = await showModalBottomSheet<String>(
+    final action = await showModalBottomSheet<({String id, bool move})>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -643,12 +909,48 @@ class _AnnotationsPageState<T extends Object>
                   ),
                   trailing: annotation.subtype == AnnotationSubtype.unsupported
                       ? null
-                      : IconButton(
-                          key: ValueKey('annotation-delete-${annotation.id}'),
-                          tooltip: '削除',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () =>
-                              Navigator.pop(context, annotation.id),
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (annotation.subtype ==
+                                    AnnotationSubtype.highlight ||
+                                annotation.subtype ==
+                                    AnnotationSubtype.underline ||
+                                annotation.subtype ==
+                                    AnnotationSubtype.strikeOut)
+                              IconButton(
+                                key: ValueKey(
+                                  'annotation-color-${annotation.id}',
+                                ),
+                                tooltip: '色を変更',
+                                icon: const Icon(Icons.palette_outlined),
+                                onPressed: () =>
+                                    _changeAnnotationColor(annotation),
+                              ),
+                            if (annotation.isShapeOrStamp)
+                              IconButton(
+                                key: ValueKey(
+                                  'annotation-move-${annotation.id}',
+                                ),
+                                tooltip: '移動',
+                                icon: const Icon(Icons.open_with),
+                                onPressed: () => Navigator.pop(context, (
+                                  id: annotation.id,
+                                  move: true,
+                                )),
+                              ),
+                            IconButton(
+                              key: ValueKey(
+                                'annotation-delete-${annotation.id}',
+                              ),
+                              tooltip: '削除',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () => Navigator.pop(context, (
+                                id: annotation.id,
+                                move: false,
+                              )),
+                            ),
+                          ],
                         ),
                 ),
             ],
@@ -656,9 +958,21 @@ class _AnnotationsPageState<T extends Object>
         ),
       ),
     );
-    if (!mounted || id == null) {
+    if (!mounted || action == null) {
       return;
     }
+    final id = action.id;
+    if (action.move) {
+      _cancelGesture();
+      setState(() {
+        _tool = _Tool.move;
+        _selectedShape = annotations.firstWhere((item) => item.id == id);
+        _signature = null;
+        _signatureRect.value = null;
+      });
+      return;
+    }
+    if (_selectedShape?.id == id) _clearMoveSelection();
     await widget.store.delete(page, id);
     if (!mounted) {
       return;
@@ -667,6 +981,7 @@ class _AnnotationsPageState<T extends Object>
     setState(() {
       _pageSyncRequest++;
       _dirty = true;
+      widget.onEdited?.call();
       _added.remove(id);
       _notes.remove(id);
     });
@@ -714,6 +1029,7 @@ class _AnnotationsPageState<T extends Object>
     _cancelGesture();
     setState(() {
       _tool = _tool == tool ? null : tool;
+      _selectedShape = null;
       _signature = null;
       _signatureRect.value = null;
     });
@@ -758,6 +1074,7 @@ class _AnnotationsPageState<T extends Object>
     }
     setState(() {
       _tool = _Tool.signature;
+      _selectedShape = null;
       _signature = SignaturePlacement(signature);
       _signatureRect.value = null;
     });
@@ -811,6 +1128,7 @@ class _AnnotationsPageState<T extends Object>
   void _pointerDown(PointerDownEvent event, Rect page) {
     if (page.isEmpty ||
         _busy ||
+        _savingPresets ||
         (event.buttons & kPrimaryButton) == 0 ||
         (_drawingStylus != null && event.kind == PointerDeviceKind.touch)) {
       return;
@@ -819,6 +1137,19 @@ class _AnnotationsPageState<T extends Object>
     if (_pointers.length == 1) {
       final inside = page.contains(_transform.toScene(event.localPosition));
       _pressStart = inside || _tool == _Tool.note ? event.localPosition : null;
+      final selected = _selectedShape;
+      if (selected != null) {
+        final target = localFromPdfRect(
+          selected.rect,
+          _geometry,
+          page.size,
+        ).inflate(kTouchSlop / _transform.value.getMaxScaleOnAxis());
+        if (!target.contains(
+          _transform.toScene(event.localPosition) - page.topLeft,
+        )) {
+          _pressStart = null;
+        }
+      }
       _dragged = false;
       if (_tool == _Tool.signature) {
         _startSignatureDrag(event, page);
@@ -1025,6 +1356,8 @@ class _AnnotationsPageState<T extends Object>
       } else if (_tool == _Tool.note &&
           page.contains(_transform.toScene(start))) {
         _addNote(point);
+      } else if (_tool == _Tool.stamp) {
+        _run(() => _add(_stamp.annotation(_page, point, _geometry)));
       } else if (_tool == _Tool.freeText) {
         _addFreeText(
           anchoredAnnotationRect(point, _geometry, const Size(160, 48)),
@@ -1107,15 +1440,21 @@ class _AnnotationsPageState<T extends Object>
                     child: CustomPaint(
                       foregroundPainter: _AnnotationOverlay(
                         geometry: _geometry,
-                        annotations: [
-                          ..._added.values.where((item) => item.page == _page),
-                          ..._notes.values,
-                        ],
+                        annotations: {
+                          for (final entry in _added.entries)
+                            if (entry.value.page == _page)
+                              entry.key: entry.value,
+                          ..._notes,
+                        },
                         zoom: matrix.getMaxScaleOnAxis(),
                         draft: _draft,
+                        selectedShape: _selectedShape,
                         signature: _signature,
                         signatureRect: _signatureRect,
-                        color: _color.preview,
+                        inkPreset: _inkPreset,
+                        highlightPreset: _highlightPreset,
+                        underlinePreset: _underlinePreset,
+                        strikeOutPreset: _strikeOutPreset,
                       ),
                       child: preview,
                     ),
@@ -1140,11 +1479,12 @@ class _AnnotationsPageState<T extends Object>
   );
 
   Widget _buildScaffold(Widget canvas, bool drawing) {
-    final idle = !_busy && !drawing;
+    final idle = !_busy && !_savingPresets && !drawing;
+    final presetTool = _presetTool;
     return PopScope<T>(
-      canPop: !_dirty && !_busy,
+      canPop: !_dirty && !_busy && !_savingPresets,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
+        if (!didPop && !_savingPresets) {
           _discard();
         }
       },
@@ -1189,7 +1529,7 @@ class _AnnotationsPageState<T extends Object>
                     ),
                   IconButton(
                     tooltip: '別名で保存',
-                    onPressed: idle && _dirty
+                    onPressed: idle && (_dirty || widget.restored)
                         ? () => _save(asCopy: true)
                         : null,
                     icon: const Icon(Icons.save_as_outlined),
@@ -1251,7 +1591,9 @@ class _AnnotationsPageState<T extends Object>
                         IconButton(
                           tooltip: '手書き',
                           isSelected: _tool == _Tool.ink,
-                          onPressed: idle ? () => _selectTool(_Tool.ink) : null,
+                          onPressed: idle && !_loadingPresets
+                              ? () => _selectTool(_Tool.ink)
+                              : null,
                           icon: const Icon(Icons.draw_outlined),
                           selectedIcon: const Icon(Icons.draw),
                         ),
@@ -1266,10 +1608,81 @@ class _AnnotationsPageState<T extends Object>
                         IconButton(
                           tooltip: 'ハイライト',
                           isSelected: _tool == _Tool.highlight,
-                          onPressed: idle && (_characters?.isNotEmpty ?? false)
+                          onPressed:
+                              idle &&
+                                  !_loadingPresets &&
+                                  (_characters?.isNotEmpty ?? false)
                               ? () => _selectTool(_Tool.highlight)
                               : null,
                           icon: const Icon(Icons.highlight),
+                        ),
+                        IconButton(
+                          tooltip: '下線',
+                          isSelected: _tool == _Tool.underline,
+                          onPressed:
+                              idle &&
+                                  !_loadingPresets &&
+                                  (_characters?.isNotEmpty ?? false)
+                              ? () => _selectTool(_Tool.underline)
+                              : null,
+                          icon: const Icon(Icons.format_underlined),
+                        ),
+                        IconButton(
+                          tooltip: '取り消し線',
+                          isSelected: _tool == _Tool.strikeOut,
+                          onPressed:
+                              idle &&
+                                  !_loadingPresets &&
+                                  (_characters?.isNotEmpty ?? false)
+                              ? () => _selectTool(_Tool.strikeOut)
+                              : null,
+                          icon: const Icon(Icons.strikethrough_s),
+                        ),
+                        PopupMenuButton<ShapeTool>(
+                          tooltip: '図形',
+                          enabled: idle && !_loadingPresets,
+                          icon: Icon(
+                            _tool == _Tool.shape
+                                ? Icons.category
+                                : Icons.category_outlined,
+                          ),
+                          initialValue: _tool == _Tool.shape ? _shape : null,
+                          onSelected: (shape) {
+                            if (_tool != _Tool.shape || _shape == shape) {
+                              _selectTool(_Tool.shape);
+                            }
+                            setState(() => _shape = shape);
+                          },
+                          itemBuilder: (context) => [
+                            for (final shape in ShapeTool.values)
+                              PopupMenuItem(
+                                value: shape,
+                                child: Text(shape.label),
+                              ),
+                          ],
+                        ),
+                        PopupMenuButton<StampTool>(
+                          tooltip: 'スタンプ',
+                          enabled: idle,
+                          icon: Icon(
+                            _tool == _Tool.stamp
+                                ? Icons.approval
+                                : Icons.approval_outlined,
+                          ),
+                          initialValue: _tool == _Tool.stamp ? _stamp : null,
+                          onSelected: (stamp) {
+                            if (_tool != _Tool.stamp || _stamp == stamp) {
+                              _selectTool(_Tool.stamp);
+                            }
+                            setState(() => _stamp = stamp);
+                          },
+                          itemBuilder: (context) => [
+                            for (final stamp in StampTool.values)
+                              PopupMenuItem(
+                                value: stamp,
+                                child: Text(stamp.label),
+                              ),
+                          ],
                         ),
                         IconButton(
                           tooltip: '署名',
@@ -1277,24 +1690,27 @@ class _AnnotationsPageState<T extends Object>
                           onPressed: idle ? _selectSignature : null,
                           icon: const Icon(Icons.gesture),
                         ),
-                        if (_tool == _Tool.ink)
-                          DropdownButton<_AnnotationColor>(
-                            value: _color,
-                            items: [
-                              for (final color in _AnnotationColor.values)
-                                DropdownMenuItem(
-                                  value: color,
-                                  child: Text(color.label),
-                                ),
-                            ],
-                            onChanged: idle
-                                ? (value) => setState(() {
-                                    _color = value ?? _color;
-                                  })
-                                : null,
-                          ),
                       ],
                     ),
+                    if (presetTool != null)
+                      PenPresetToolbar(
+                        tool: presetTool,
+                        presets: _presets.forTool(presetTool),
+                        enabled: idle,
+                        onChange: (list) => _changePresets(presetTool, list),
+                      ),
+                    if (_tool == _Tool.move)
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text('注釈をドラッグして移動'),
+                          TextButton(
+                            onPressed: idle ? _clearMoveSelection : null,
+                            child: const Text('キャンセル'),
+                          ),
+                        ],
+                      ),
                     if (_tool == _Tool.signature)
                       Column(
                         children: [
@@ -1341,15 +1757,33 @@ String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
   AnnotationSubtype.underline => '下線',
   AnnotationSubtype.strikeOut => '取り消し線',
   AnnotationSubtype.freeText => 'テキスト',
+  AnnotationSubtype.square => '四角形',
+  AnnotationSubtype.circle => '楕円',
+  AnnotationSubtype.line =>
+    annotation.lineEndEnding == 'OpenArrow' ||
+            annotation.lineEndEnding == 'ClosedArrow' ||
+            annotation.lineStartEnding == 'OpenArrow' ||
+            annotation.lineStartEnding == 'ClosedArrow'
+        ? '矢印'
+        : '直線',
+  AnnotationSubtype.stamp => annotation.stampPreset ?? 'スタンプ',
   AnnotationSubtype.unsupported => annotation.unsupportedSubtype ?? '未対応',
 };
 
 class _AnnotationDraft {
-  const _AnnotationDraft({this.stroke = const [], this.box, this.highlight});
+  const _AnnotationDraft({
+    this.stroke = const [],
+    this.box,
+    this.markup,
+    this.markupSubtype,
+    this.shape,
+  });
 
   final List<PointDto> stroke;
   final RectDto? box;
-  final HighlightSelection? highlight;
+  final HighlightSelection? markup;
+  final AnnotationSubtype? markupSubtype;
+  final AnnotationDto? shape;
 }
 
 Rect _noteBounds(
@@ -1372,16 +1806,24 @@ class _AnnotationOverlay extends CustomPainter {
     required this.annotations,
     required this.zoom,
     required this.draft,
-    required this.color,
+    required this.selectedShape,
+    required this.inkPreset,
+    required this.highlightPreset,
+    required this.underlinePreset,
+    required this.strikeOutPreset,
     required this.signature,
     required this.signatureRect,
   }) : super(repaint: Listenable.merge([draft, signatureRect]));
 
   final PageGeometry geometry;
-  final List<AnnotationDto> annotations;
+  final Map<String, AnnotationDto> annotations;
   final double zoom;
   final ValueNotifier<_AnnotationDraft> draft;
-  final Color color;
+  final AnnotationDto? selectedShape;
+  final PenPreset inkPreset;
+  final PenPreset highlightPreset;
+  final PenPreset underlinePreset;
+  final PenPreset strikeOutPreset;
   final SignaturePlacement? signature;
   final ValueNotifier<Rect?> signatureRect;
 
@@ -1417,9 +1859,9 @@ class _AnnotationOverlay extends CustomPainter {
       );
     }
 
-    void drawHighlight(List<QuadDto> quads, double alpha) {
+    void drawHighlight(List<QuadDto> quads, Color color) {
       final paint = Paint()
-        ..color = const Color(0xFFFFFF00).withValues(alpha: alpha)
+        ..color = color
         ..blendMode = BlendMode.multiply;
       for (final quad in quads) {
         canvas.drawRect(
@@ -1429,8 +1871,63 @@ class _AnnotationOverlay extends CustomPainter {
       }
     }
 
-    for (final annotation in annotations) {
-      if (annotation.subtype == AnnotationSubtype.text) {
+    void drawMarkup(
+      AnnotationSubtype subtype,
+      List<QuadDto> quads,
+      Color color,
+      double lineWidth,
+    ) {
+      if (subtype == AnnotationSubtype.highlight) {
+        drawHighlight(quads, color);
+        return;
+      }
+      if (subtype != AnnotationSubtype.underline &&
+          subtype != AnnotationSubtype.strikeOut) {
+        return;
+      }
+      final paint = Paint()
+        ..color = color
+        ..strokeCap = StrokeCap.round;
+      for (final quad in quads) {
+        if (quad.points.length != 4) {
+          continue;
+        }
+        final topLeft = toLocal(quad.points[0]);
+        final topRight = toLocal(quad.points[1]);
+        final bottomLeft = toLocal(quad.points[2]);
+        final bottomRight = toLocal(quad.points[3]);
+        final height =
+            ((topLeft - bottomLeft).distance +
+                (topRight - bottomRight).distance) /
+            2;
+        paint.strokeWidth = math.max(lineWidth * scale, 1.0 / zoom).toDouble();
+        if (subtype == AnnotationSubtype.underline) {
+          final inset = height > 1e-3
+              ? (lineWidth * scale * 0.75 / height).clamp(0.0, 0.25)
+              : 0.0;
+          canvas.drawLine(
+            Offset.lerp(bottomLeft, topLeft, inset)!,
+            Offset.lerp(bottomRight, topRight, inset)!,
+            paint,
+          );
+        } else {
+          canvas.drawLine(
+            Offset.lerp(bottomLeft, topLeft, 0.45)!,
+            Offset.lerp(bottomRight, topRight, 0.45)!,
+            paint,
+          );
+        }
+      }
+    }
+
+    final current = draft.value;
+    for (final entry in annotations.entries) {
+      final annotation = entry.value;
+      if (annotation.isShapeOrStamp) {
+        if (current.shape == null || entry.key != selectedShape?.id) {
+          annotation.paintShape(canvas, geometry, display);
+        }
+      } else if (annotation.subtype == AnnotationSubtype.text) {
         final rect = _noteBounds(annotation.rect, geometry, display, zoom);
         final fold = rect.width / 4;
         canvas.drawPath(
@@ -1474,22 +1971,53 @@ class _AnnotationOverlay extends CustomPainter {
         painter.paint(canvas, Offset.zero);
         canvas.restore();
         painter.dispose();
-      } else if (annotation.subtype == AnnotationSubtype.highlight) {
-        drawHighlight(annotation.quadPoints, annotation.opacity);
+      } else if (annotation.subtype == AnnotationSubtype.highlight ||
+          annotation.subtype == AnnotationSubtype.underline ||
+          annotation.subtype == AnnotationSubtype.strikeOut) {
+        final color = annotation.color ?? const ColorDto(r: 1, g: 1, b: 0);
+        drawMarkup(
+          annotation.subtype,
+          annotation.quadPoints,
+          Color.from(
+            alpha: annotation.opacity,
+            red: color.r,
+            green: color.g,
+            blue: color.b,
+          ),
+          annotation.borderWidth,
+        );
       }
       final ink = annotation.color;
       if (ink != null) {
         for (final stroke in annotation.strokes) {
           drawStroke(
             stroke,
-            Color.from(alpha: 1, red: ink.r, green: ink.g, blue: ink.b),
+            Color.from(
+              alpha: annotation.opacity,
+              red: ink.r,
+              green: ink.g,
+              blue: ink.b,
+            ),
             annotation.borderWidth,
           );
         }
       }
     }
-    final current = draft.value;
-    drawStroke(current.stroke, color, _inkWidth);
+    current.shape?.paintShape(canvas, geometry, display);
+    if (selectedShape case final selection?) {
+      canvas.drawRect(
+        toLocalRect(current.shape?.rect ?? selection.rect),
+        Paint()
+          ..color = Colors.blue
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / zoom,
+      );
+    }
+    drawStroke(
+      current.stroke,
+      inkPreset.previewColor,
+      inkPreset.width.toDouble(),
+    );
     final box = current.box;
     if (box != null) {
       canvas.drawRect(
@@ -1497,7 +2025,21 @@ class _AnnotationOverlay extends CustomPainter {
         Paint()..color = Colors.blue.withValues(alpha: .18),
       );
     }
-    drawHighlight(current.highlight?.quads ?? const [], .45);
+    final markupSubtype = current.markupSubtype;
+    if (markupSubtype != null) {
+      final preset = switch (markupSubtype) {
+        AnnotationSubtype.highlight => highlightPreset,
+        AnnotationSubtype.underline => underlinePreset,
+        AnnotationSubtype.strikeOut => strikeOutPreset,
+        _ => highlightPreset,
+      };
+      drawMarkup(
+        markupSubtype,
+        current.markup?.quads ?? const [],
+        preset.previewColor,
+        preset.width.toDouble(),
+      );
+    }
     final placement = signatureRect.value;
     if (placement != null) {
       signature?.paint(canvas, placement, scale, zoom);

@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/annotations/annotation_text.dart';
 import 'package:pdf_no_app/annotations/annotations_page.dart';
+import 'package:pdf_no_app/annotations/pen_presets.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/signature/signature.dart';
 import 'package:pdf_no_app/signature/signature_store.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
@@ -69,8 +71,21 @@ class _Store implements AnnotationStore {
       borderColor: annotation.borderColor,
       icon: annotation.icon,
       unsupportedSubtype: annotation.unsupportedSubtype,
+      interiorColor: annotation.interiorColor,
+      lineStart: annotation.lineStart,
+      lineEnd: annotation.lineEnd,
+      lineStartEnding: annotation.lineStartEnding,
+      lineEndEnding: annotation.lineEndEnding,
+      stampPreset: annotation.stampPreset,
     );
     return id;
+  }
+
+  @override
+  Future<void> update(AnnotationDto annotation) async {
+    _undoStack.add(Map<String, AnnotationDto>.of(rows));
+    _redoStack.clear();
+    rows[annotation.id] = annotation;
   }
 
   @override
@@ -139,9 +154,16 @@ Future<void> _open(
   AnnotationTextSource? textSource,
   TransformationController? transformationController,
   Future<void> Function()? refreshPreview,
+  SettingsStore? settings,
+  double textScale = 1,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(
@@ -170,6 +192,7 @@ Future<void> _open(
                   ],
                   preview: (_) => const ColoredBox(color: Colors.white),
                   store: store,
+                  settings: settings,
                   signatureStore: signatureStore,
                   textSource: textSource,
                   transformationController: transformationController,
@@ -660,14 +683,384 @@ void main() {
     expect(note.rect.y2 - note.rect.y1, closeTo(20, .001));
   }, timeout: const Timeout(Duration(seconds: 60)));
 
+  testWidgets('manages and restores pen presets on a narrow screen', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final settings = InMemorySettingsStore();
+    final store = _Store();
+    const custom = 'ピンク、太さ 8 pt、不透明度 60%';
+
+    await _open(tester, store, settings: settings, textScale: 1.3);
+    await tester.tap(_button('手書き'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('プリセットを管理'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('プリセットを追加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('プリセットを追加'));
+    await tester.pumpAndSettle();
+
+    for (final (current, target) in [
+      ('黒', 'ピンク'),
+      ('2 pt', '8 pt'),
+      ('100%', '60%'),
+    ]) {
+      await tester.tap(find.text(current));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(target).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('追加'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_button('4 番目を上へ'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('4 番目を上へ'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_button('2 番目を削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('2 番目を削除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(_button(custom)).isSelected, isTrue);
+    expect(_button('青、太さ 2 pt、不透明度 100%'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(_button('黒、太さ 2 pt、不透明度 100%'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button(custom));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開く'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('手書き'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(_button(custom)).isSelected, isTrue);
+
+    final saved = await settings.loadPenPresets();
+    expect(saved.ink.items.map((preset) => preset.color), [
+      PenColor.black,
+      PenColor.pink,
+      PenColor.red,
+    ]);
+    final start = _at(tester, .25, .25);
+    await tester.dragFrom(start, _at(tester, .75, .75) - start);
+    await tester.pump();
+    final ink = store.rows.values.single;
+    expect(ink.color?.r, 1);
+    expect(ink.opacity, .6);
+    expect(ink.borderWidth, 8);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('applies the selected highlight preset to the saved quad', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('ハイライト'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('ピンク、太さ（追加幅） 4 pt、不透明度 50%'));
+    await tester.pumpAndSettle();
+    final start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .26, .29) - start);
+    await tester.pump();
+    final highlight = store.rows.values.single;
+    expect(highlight.subtype, AnnotationSubtype.highlight);
+    expect(highlight.color?.g, closeTo(105 / 255, .0001));
+    expect(highlight.opacity, .5);
+    expect(highlight.rect, const RectDto(x1: 20, y1: 138, x2: 40, y2: 162));
+    expect(highlight.quadPoints.single.points.first.y, 162);
+  });
+
+  testWidgets('uses the default highlight preset for a saved quad', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('ハイライト'));
+    await tester.pumpAndSettle();
+    final start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .26, .29) - start);
+    await tester.pump();
+    final highlight = store.rows.values.single;
+    expect(highlight.color, const ColorDto(r: 1, g: 1, b: 0));
+    expect(highlight.opacity, .5);
+  });
+
+  testWidgets('creates underline and strikeout with markup history', (
+    tester,
+  ) async {
+    final store = _Store();
+    await _open(
+      tester,
+      store,
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+        (text: 'い', rect: RectDto(x1: 40, y1: 140, x2: 60, y2: 160)),
+      ]),
+    );
+    await tester.tap(_button('下線'));
+    await tester.pumpAndSettle();
+    await tester.tap(_button('青、線幅 3 pt、不透明度 100%'));
+    await tester.pumpAndSettle();
+    var start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .30, .30) - start);
+    await tester.pump();
+
+    final underline = store.rows.values.single;
+    expect(underline.subtype, AnnotationSubtype.underline);
+    expect(underline.color, const ColorDto(r: 0, g: 0, b: 1));
+    expect(underline.opacity, 1);
+    expect(underline.borderWidth, 3);
+    expect(underline.contents, 'あい');
+    expect(underline.quadPoints.single.points, hasLength(4));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('下線'), findsOneWidget);
+    // The annotation list keeps animating (as in the other list tests), so use
+    // fixed pumps instead of pumpAndSettle.
+    await tester.tap(find.byKey(const ValueKey('annotation-color-added')));
+    await _showRoute(tester);
+    await tester.tap(find.text('赤').last);
+    await _showRoute(tester);
+    expect(store.rows['added']?.color, const ColorDto(r: 1, g: 0, b: 0));
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows['added']?.color, const ColorDto(r: 0, g: 0, b: 1));
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows['added']?.color, const ColorDto(r: 1, g: 0, b: 0));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(_button('削除'));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows.keys, ['added']);
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows, isEmpty);
+
+    await tester.tap(_button('取り消し線'));
+    await tester.pumpAndSettle();
+    start = _at(tester, .125, .25);
+    await tester.dragFrom(start, _at(tester, .30, .30) - start);
+    await tester.pump();
+    final strikeOut = store.rows.values.single;
+    expect(strikeOut.subtype, AnnotationSubtype.strikeOut);
+    expect(strikeOut.color, const ColorDto(r: 1, g: 0, b: 0));
+    expect(strikeOut.opacity, 1);
+    expect(strikeOut.borderWidth, 2);
+    expect(strikeOut.quadPoints.single.points, hasLength(4));
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    expect(find.text('取り消し線'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _showRoute(tester);
+    await tester.tap(_button('元に戻す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('やり直す'));
+    await tester.pump();
+    await tester.pump();
+    expect(store.rows.values.single.subtype, AnnotationSubtype.strikeOut);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  testWidgets('selects markup tools on a 320 dp screen', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _open(
+      tester,
+      _Store(),
+      textSource: const _TextSource([
+        (text: 'あ', rect: RectDto(x1: 20, y1: 140, x2: 40, y2: 160)),
+      ]),
+    );
+    for (final (tool, preset) in [
+      ('下線', '青、線幅 2 pt、不透明度 100%'),
+      ('取り消し線', '赤、線幅 2 pt、不透明度 100%'),
+    ]) {
+      final button = _button(tool);
+      expect(tester.widget<IconButton>(button).onPressed, isNotNull);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(button).isSelected, isTrue);
+      expect(tester.widget<IconButton>(_button(preset)).isSelected, isTrue);
+    }
+    await tester.ensureVisible(_button('下線'));
+    await tester.tap(_button('下線'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<IconButton>(_button('青、線幅 2 pt、不透明度 100%')).isSelected,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('creates shapes and stamps through the 320 dp toolbar', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _Store();
+    await _open(tester, store, rotated: true);
+    final canvas = find.byKey(_canvas);
+    for (final (label, subtype) in [
+      ('四角形', AnnotationSubtype.square),
+      ('楕円', AnnotationSubtype.circle),
+      ('直線', AnnotationSubtype.line),
+      ('矢印', AnnotationSubtype.line),
+    ]) {
+      await tester.tap(find.byTooltip('図形'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+
+      final origin = tester.getCenter(canvas) - const Offset(30, 20);
+      final delta = subtype == AnnotationSubtype.line
+          ? const Offset(60, 0)
+          : const Offset(60, 40);
+      await tester.dragFrom(origin, delta);
+      await tester.pumpAndSettle();
+      final created = store.rows.values.last;
+      expect(created.subtype, subtype);
+      expect(created.color, isNotNull);
+      expect(created.borderWidth, greaterThan(0));
+      expect(created.lineEndEnding, label == '矢印' ? 'OpenArrow' : null);
+      if (subtype == AnnotationSubtype.line) {
+        expect(created.lineStart!.x, closeTo(created.lineEnd!.x, .01));
+        expect(created.lineStart!.y, lessThan(created.lineEnd!.y));
+        expect(created.rect.x2, greaterThan(created.rect.x1));
+      }
+    }
+
+    for (final label in ['確認済', '承認', '済', '重要', '下書き']) {
+      await tester.tap(find.byTooltip('スタンプ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(canvas);
+      await tester.pumpAndSettle();
+      final stamp = store.rows.values.last;
+      expect(stamp.subtype, AnnotationSubtype.stamp);
+      expect(stamp.stampPreset, label);
+      expect(stamp.rect.x2 - stamp.rect.x1, closeTo(96, .01));
+      expect(stamp.rect.y2 - stamp.rect.y1, closeTo(32, .01));
+    }
+    expect(store.rows, hasLength(9));
+    final lastStamp = store.rows.values.last;
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    final deleteStamp = find.byKey(
+      ValueKey('annotation-delete-${lastStamp.id}'),
+    );
+    await tester.scrollUntilVisible(deleteStamp, 140);
+    await tester.tap(deleteStamp);
+    await _showRoute(tester);
+    expect(store.rows, hasLength(8));
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows[lastStamp.id]?.stampPreset, '下書き');
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows, hasLength(8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('moves and deletes an arrow with undo and redo', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    final canvas = find.byKey(_canvas);
+    await tester.tap(find.byTooltip('図形'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('矢印'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(
+      tester.getCenter(canvas) - const Offset(30, 0),
+      const Offset(60, 0),
+    );
+    await tester.pumpAndSettle();
+    final original = store.rows.values.single;
+
+    await tester.tap(_button('元に戻す'));
+    await tester.pumpAndSettle();
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('やり直す'));
+    await tester.pumpAndSettle();
+    expect(store.rows.values.single.rect, original.rect);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(find.byKey(ValueKey('annotation-move-${original.id}')));
+    await _showRoute(tester);
+    expect(find.text('注釈をドラッグして移動'), findsOneWidget);
+    await tester.drag(canvas, const Offset(0, 50));
+    await _showRoute(tester);
+    final moved = store.rows.values.single;
+    expect(moved.lineStart!.y, lessThan(original.lineStart!.y));
+    expect(
+      moved.lineEnd!.y - original.lineEnd!.y,
+      closeTo(moved.lineStart!.y - original.lineStart!.y, .01),
+    );
+    expect(moved.lineEndEnding, 'OpenArrow');
+
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, original.rect);
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, moved.rect);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(find.byKey(ValueKey('annotation-delete-${original.id}')));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, moved.rect);
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('maps the pen gesture to a PDF ink stroke', (tester) async {
     final store = _Store();
     await _open(tester, store);
     await tester.tap(_button('手書き'));
     await tester.pump();
-    await tester.tap(find.text('黒'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('青').last);
+    await tester.tap(_button('青、太さ 2 pt、不透明度 100%'));
     await tester.pumpAndSettle();
 
     final start = _at(tester, .25, .25);
@@ -812,7 +1205,8 @@ void main() {
     expect(annotation.subtype, AnnotationSubtype.highlight);
     expect(annotation.contents, 'あい\nう');
     expect(annotation.color, const ColorDto(r: 1, g: 1, b: 0));
-    expect(annotation.opacity, 1);
+    // Highlighter default: yellow at 50% (owner instruction 2026-12-11).
+    expect(annotation.opacity, .5);
     expect(annotation.rect, const RectDto(x1: 20, y1: 100, x2: 65, y2: 160));
     expect(annotation.quadPoints.map((quad) => quad.points), const [
       [

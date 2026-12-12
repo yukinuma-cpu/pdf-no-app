@@ -126,6 +126,7 @@ class PageHistory {
       >[];
   final _selection = <int>{};
   int _nextId;
+  void Function()? onEdited;
 
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
@@ -258,6 +259,7 @@ class PageHistory {
   void _show(List<OrganizedPage> updated) {
     _pages = updated;
     _selection.retainAll(updated.map((page) => page.id));
+    onEdited?.call();
   }
 
   int mappedPosition(int original) {

@@ -2,12 +2,18 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="signatures.json" />
+        <exclude domain="sharedpref" path="ocr_model.xml" />
         <exclude domain="file" path="signatures.json.tmp" />
         <exclude domain="file" path="signatures_corrupt/" />
+        <exclude domain="file" path="edit-drafts/" />
+        <exclude domain="file" path="pdf-editor/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="signatures.json" />
+        <exclude domain="sharedpref" path="ocr_model.xml" />
         <exclude domain="file" path="signatures.json.tmp" />
         <exclude domain="file" path="signatures_corrupt/" />
+        <exclude domain="file" path="edit-drafts/" />
+        <exclude domain="file" path="pdf-editor/" />
     </device-transfer>
 </data-extraction-rules>

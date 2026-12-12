@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../annotations/pen_presets.dart';
 import 'home_layout.dart';
+import 'reader_toolbar_layout.dart';
 
 enum AppTheme { system, light, dark }
 
@@ -35,9 +37,32 @@ class DisplaySettings {
   );
 }
 
+class PurchaseSettings {
+  PurchaseSettings({
+    this.adRemovalPurchased = false,
+    Set<String> processedTransactionIds = const {},
+  }) : processedTransactionIds = Set.unmodifiable(processedTransactionIds);
+
+  final bool adRemovalPurchased;
+  final Set<String> processedTransactionIds;
+
+  PurchaseSettings copyWith({
+    bool? adRemovalPurchased,
+    Set<String>? processedTransactionIds,
+  }) => PurchaseSettings(
+    adRemovalPurchased: adRemovalPurchased ?? this.adRemovalPurchased,
+    processedTransactionIds:
+        processedTransactionIds ?? this.processedTransactionIds,
+  );
+}
+
 abstract interface class SettingsStore {
+  Future<PenPresets> loadPenPresets();
+  Future<void> savePenPresets(PenPresets presets);
   Future<HomeLayout> loadHomeLayout();
   Future<void> saveHomeLayout(HomeLayout layout);
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout();
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout);
   Future<DisplaySettings> loadDisplaySettings();
   Future<void> saveDisplaySettings(DisplaySettings settings);
   Future<BindingDirection?> loadDocumentBindingDirection(String documentKey);
@@ -49,6 +74,8 @@ abstract interface class SettingsStore {
   Future<void> saveAutoRestoreWorkspace(bool enabled);
   Future<bool> loadFormScriptNoticeSeen();
   Future<void> saveFormScriptNoticeSeen();
+  Future<PurchaseSettings> loadPurchaseSettings();
+  Future<void> savePurchaseSettings(PurchaseSettings settings);
 }
 
 class JsonSettingsStore implements SettingsStore {
@@ -56,8 +83,76 @@ class JsonSettingsStore implements SettingsStore {
 
   final File file;
   File get _displayFile => File('${file.path}.display.json');
+  File get _readerToolbarFile => File('${file.path}.toolbar.json');
   File get _startupFile => File('${file.path}.startup.json');
   File get _formNoticeFile => File('${file.path}.form-notice.json');
+  File get _penPresetsFile => File('${file.path}.pen-presets.json');
+  Future<void> _penPresetsWrite = Future.value();
+  File get _purchaseSettingsFile => File('${file.path}.purchases.json');
+  Future<void> _purchaseSettingsWrite = Future.value();
+
+  @override
+  Future<PurchaseSettings> loadPurchaseSettings() async {
+    await _purchaseSettingsWrite;
+    try {
+      final data = jsonDecode(await _purchaseSettingsFile.readAsString());
+      if (data is! Map ||
+          data['adRemovalPurchased'] is! bool ||
+          data['processedTransactionIds'] is! List) {
+        throw const FormatException('Invalid purchase settings');
+      }
+      final ids = data['processedTransactionIds'];
+      if (ids.any((id) => id is! String)) {
+        throw const FormatException('Invalid purchase transaction IDs');
+      }
+      return PurchaseSettings(
+        adRemovalPurchased: data['adRemovalPurchased'] as bool,
+        processedTransactionIds: ids.cast<String>().toSet(),
+      );
+    } on FileSystemException {
+      if (await _purchaseSettingsFile.exists()) rethrow;
+      return PurchaseSettings();
+    }
+  }
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) {
+    final write = _purchaseSettingsWrite.then(
+      (_) => _write(_purchaseSettingsFile, {
+        'adRemovalPurchased': settings.adRemovalPurchased,
+        'processedTransactionIds': settings.processedTransactionIds.toList()
+          ..sort(),
+      }),
+    );
+    _purchaseSettingsWrite = write.catchError((Object _) {});
+    return write;
+  }
+
+  @override
+  Future<PenPresets> loadPenPresets() async {
+    await _penPresetsWrite;
+    try {
+      return PenPresets.fromJson(
+        jsonDecode(await _penPresetsFile.readAsString()),
+      );
+    } on FileSystemException {
+      if (await _penPresetsFile.exists()) {
+        rethrow;
+      }
+      return PenPresets.defaults();
+    } on FormatException {
+      return PenPresets.defaults();
+    }
+  }
+
+  @override
+  Future<void> savePenPresets(PenPresets presets) {
+    final write = _penPresetsWrite.then(
+      (_) => _write(_penPresetsFile, presets.toJson()),
+    );
+    _penPresetsWrite = write.catchError((Object _) {});
+    return write;
+  }
 
   @override
   Future<bool> loadFormScriptNoticeSeen() async {
@@ -189,6 +284,23 @@ class JsonSettingsStore implements SettingsStore {
   Future<void> saveHomeLayout(HomeLayout layout) =>
       _write(file, layout.toJson());
 
+  @override
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout() async {
+    try {
+      return ReaderToolbarLayout.fromJson(
+        jsonDecode(await _readerToolbarFile.readAsString()),
+      );
+    } on FileSystemException {
+      return ReaderToolbarLayout.defaults;
+    } on FormatException {
+      return ReaderToolbarLayout.defaults;
+    }
+  }
+
+  @override
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout) =>
+      _write(_readerToolbarFile, layout.toJson());
+
   Future<void> _write(File destination, Object data) async {
     final temporary = File('${destination.path}.tmp');
     await temporary.writeAsString(jsonEncode(data), flush: true);
@@ -200,7 +312,27 @@ class InMemorySettingsStore implements SettingsStore {
   InMemorySettingsStore([this.layout = HomeLayout.defaults]);
 
   HomeLayout layout;
+  ReaderToolbarLayout readerToolbar = ReaderToolbarLayout.defaults;
   DisplaySettings display = const DisplaySettings();
+  PenPresets _penPresets = PenPresets.defaults();
+  PurchaseSettings purchaseSettings = PurchaseSettings();
+
+  @override
+  Future<PurchaseSettings> loadPurchaseSettings() async => purchaseSettings;
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) async {
+    purchaseSettings = settings;
+  }
+
+  @override
+  Future<PenPresets> loadPenPresets() async => _penPresets;
+
+  @override
+  Future<void> savePenPresets(PenPresets presets) async {
+    _penPresets = presets;
+  }
+
   bool _autoRestoreWorkspace = false;
   bool _formScriptNoticeSeen = false;
 
@@ -249,5 +381,13 @@ class InMemorySettingsStore implements SettingsStore {
   @override
   Future<void> saveHomeLayout(HomeLayout layout) async {
     this.layout = layout;
+  }
+
+  @override
+  Future<ReaderToolbarLayout> loadReaderToolbarLayout() async => readerToolbar;
+
+  @override
+  Future<void> saveReaderToolbarLayout(ReaderToolbarLayout layout) async {
+    readerToolbar = layout;
   }
 }

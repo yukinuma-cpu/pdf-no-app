@@ -179,8 +179,8 @@ def raster_checks(viewer, directory, scratch, sample, errors):
     page = sample["page"]
     if viewer == "MuPDF":
         result.update(subtype=False, contents=False)
-        if sample["freetext"] is not None:
-            result["freetext"] = False
+        if sample["appearance_text"] is not None:
+            result["appearance_text"] = False
     try:
         if viewer == "Poppler":
             run("pdfinfo", source)
@@ -210,14 +210,14 @@ def raster_checks(viewer, directory, scratch, sample, errors):
         item = annotations[0]
         result.update(subtype=item["subtype"] == sample["subtype"],
                       contents=item["contents"] == sample["contents"])
-        if sample["freetext"] is not None:
+        if sample["appearance_text"] is not None:
             try:
                 text = inspect_text_appearance(item)
-                result["freetext"] = text == sample["freetext"]
-                if not result["freetext"]:
-                    errors.append(f"decoded FreeText was {text!r}")
+                result["appearance_text"] = text == sample["appearance_text"]
+                if not result["appearance_text"]:
+                    errors.append(f"decoded appearance text was {text!r}")
             except (KeyError, ValueError) as exc:
-                errors.append(f"invalid FreeText appearance or ToUnicode map: {exc}")
+                errors.append(f"invalid text appearance or ToUnicode map: {exc}")
     return result
 
 
@@ -235,10 +235,10 @@ def check_annotations(directory, samples):
     rows = [
         "# PDF annotation compatibility",
         "",
-        "| Viewer | Sample | Opens | Draws | Subtype | Contents | Rect | FreeText text |",
+        "| Viewer | Sample | Opens | Draws | Subtype | Contents | Rect | Appearance text |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    columns = ("open", "draw", "subtype", "contents", "rect", "freetext")
+    columns = ("open", "draw", "subtype", "contents", "rect", "appearance_text")
     outcomes = {True: "PASS", False: "FAIL", None: "—"}
     failed = False
     with tempfile.TemporaryDirectory() as scratch:

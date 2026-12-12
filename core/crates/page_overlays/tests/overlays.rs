@@ -4,7 +4,9 @@ use std::error::Error;
 use engine_lopdf::LopdfEditor;
 use lopdf::content::Content;
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
-use page_overlays::{add_page_numbers, add_text_watermark};
+use page_overlays::{
+    add_page_numbers, add_searchable_text, add_text_watermark, SearchableLine, SearchablePage,
+};
 use pdfapp_core::editor::PdfEditor;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -134,6 +136,175 @@ fn font_tounicode_map(doc: &Document, font_id: ObjectId) -> TestResult<BTreeMap<
     let tounicode_id = font_dict.get(b"ToUnicode")?.as_reference()?;
     let cmap = decode_stream(doc, tounicode_id)?;
     Ok(parse_tounicode_bfchar(&cmap))
+}
+
+#[test]
+fn searchable_text_round_trips_without_changing_original_streams() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("searchable.pdf");
+    let mut raw = multi_page_doc(&[0, 90, 180, 270, 0], Some([10, 20, 410, 620]));
+    let ids = page_ids(&raw);
+    let parent = raw.get_dictionary(ids[0])?.get(b"Parent")?.as_reference()?;
+    let resources = raw
+        .get_dictionary(parent)?
+        .get(b"Resources")?
+        .as_reference()?;
+    let mut originals = Vec::new();
+    for &page in &ids[..4] {
+        let stream = raw.get_dictionary(page)?.get(b"Contents")?.as_reference()?;
+        let mut existing = Stream::new(Dictionary::new(), b"20 20 70 60 re f\n".to_vec());
+        existing.compress()?;
+        originals.push((stream, existing.content.clone()));
+        raw.objects.insert(stream, existing.into());
+    }
+    let annotation = raw.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![20.into(), 30.into(), 40.into(), 50.into()],
+        "Contents" => Object::string_literal("Keep this annotation"),
+    });
+    raw.get_dictionary_mut(ids[1])?
+        .set("Annots", vec![Object::Reference(annotation)]);
+    let before = to_bytes(&mut raw)?;
+    let mut editor = LopdfEditor::from_document_in(raw, dir.path())?;
+    let recognized = "日本語 OCR 髙崎";
+    let pages = (0..5)
+        .map(|index| SearchablePage {
+            index,
+            lines: vec![SearchableLine {
+                text: recognized.to_owned(),
+                rect: [55., 80., 155., 100.],
+            }],
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(add_searchable_text(&mut editor, &pages)?, 4);
+    editor.save(&target)?;
+    let saved = Document::load(&target)?;
+    let after = std::fs::read(&target)?;
+    for id in [
+        resources,
+        saved
+            .get_dictionary(resources)?
+            .get(b"Font")?
+            .as_dict()?
+            .get(b"F1")?
+            .as_reference()?,
+    ] {
+        assert_eq!(
+            serialized_object(&before, id)?,
+            serialized_object(&after, id)?
+        );
+    }
+    for (id, bytes) in originals {
+        assert_eq!(saved.get_object(id)?.as_stream()?.content, bytes);
+    }
+    assert_eq!(
+        saved.get_dictionary(ids[1])?.get(b"Annots")?.as_array()?,
+        &[Object::Reference(annotation)]
+    );
+    assert_eq!(
+        saved
+            .get_dictionary(annotation)?
+            .get(b"Contents")?
+            .as_str()?,
+        b"Keep this annotation"
+    );
+    for (page, axes) in [
+        (0, [1., 0., 0., 1.]),
+        (1, [0., 1., -1., 0.]),
+        (2, [-1., 0., 0., -1.]),
+        (3, [0., -1., 1., 0.]),
+    ] {
+        assert_eq!(saved.extract_text(&[page as u32 + 1])?.trim(), recognized);
+        let contents = saved.get_page_contents(ids[page]);
+        let stream = decode_stream(&saved, contents[2])?;
+        let ops = Content::decode(stream.as_bytes())?.operations;
+        assert_eq!(
+            ops.iter()
+                .map(|op| op.operator.as_str())
+                .collect::<Vec<_>>(),
+            ["Q", "q", "BT", "Tr", "Tc", "Tw", "Ts", "Tf", "Tz", "Tm", "Tj", "ET", "Q"],
+        );
+        assert!(ops
+            .iter()
+            .any(|op| op.operator == "Tr" && op.operands == [3.into()]));
+        let matrix = ops
+            .iter()
+            .find(|op| op.operator == "Tm")
+            .ok_or("missing Tm")?;
+        for (operand, expected) in matrix.operands.iter().zip(axes) {
+            assert_eq!(operand.as_float()?, expected);
+        }
+        assert!(ops
+            .iter()
+            .any(|op| op.operator == "Tz" && op.operands[0].as_float().is_ok_and(|v| v > 0.0)));
+    }
+    assert_eq!(saved.extract_text(&[5])?.trim(), "Original 4");
+    if std::env::var("PDFAPP_TEST_PDFTOTEXT").as_deref() == Ok("1") {
+        let output = std::process::Command::new("pdftotext")
+            .args(["-enc", "UTF-8", "-nopgbrk"])
+            .arg(&target)
+            .arg("-")
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let extracted = String::from_utf8(output.stdout)?;
+        // Poppler infers word spaces from glyph gaps and drops them on the
+        // 90/270 degree pages; every character must still come back in order.
+        let squash = |line: &str| line.split_whitespace().collect::<String>();
+        assert_eq!(
+            extracted
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(squash)
+                .collect::<Vec<_>>(),
+            [recognized, recognized, recognized, recognized, "Original 4"].map(squash),
+        );
+    }
+    let mut exported = LopdfEditor::open_in(&target, dir.path())?;
+    assert_eq!(add_searchable_text(&mut exported, &pages)?, 0);
+    Ok(())
+}
+
+#[test]
+fn searchable_text_keeps_distinct_unicode_for_shared_fallback_glyphs() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("fallback.pdf");
+    let mut editor = LopdfEditor::new_blank_in(200., 200., 1, dir.path())?;
+    let text = "𠮷🧪🛸";
+    assert_eq!(
+        add_searchable_text(
+            &mut editor,
+            &[SearchablePage {
+                index: 0,
+                lines: vec![SearchableLine {
+                    text: text.to_owned(),
+                    rect: [10., 10., 90., 40.],
+                }],
+            }],
+        )?,
+        1,
+    );
+    editor.save(&target)?;
+    assert_eq!(Document::load(&target)?.extract_text(&[1])?.trim(), text);
+    Ok(())
+}
+
+fn serialized_object(bytes: &[u8], id: ObjectId) -> TestResult<&[u8]> {
+    let marker = format!("\n{} {} obj", id.0, id.1);
+    let start = bytes
+        .windows(marker.len())
+        .position(|window| window == marker.as_bytes())
+        .ok_or("missing serialized object")?;
+    let object = &bytes[start..];
+    let end = object
+        .windows(b"endobj".len())
+        .position(|window| window == b"endobj")
+        .ok_or("missing endobj")?;
+    Ok(&object[..end])
 }
 
 #[test]

@@ -5,6 +5,7 @@ import 'settings_store.dart';
 
 const homeItemLabels = {
   HomeItemType.openFiles: 'PDFを開く',
+  HomeItemType.folders: 'ライブラリ',
   HomeItemType.recentFiles: '最近のファイル',
   HomeItemType.favorites: 'お気に入り',
   HomeItemType.historyTimeline: '履歴のタイムライン',
@@ -58,11 +59,11 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
       canPop: !_saving,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'ホームをカスタマイズ',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 112
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
+          title: const Text('ホームをカスタマイズ'),
         ),
         body: SafeArea(
           child: Center(

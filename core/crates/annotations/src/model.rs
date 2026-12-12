@@ -363,6 +363,45 @@ impl LineEnding {
     }
 }
 
+/// Built-in Japanese stamp labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StampPreset {
+    Confirmed,
+    Approved,
+    Done,
+    Important,
+    Draft,
+}
+
+impl StampPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Confirmed,
+        Self::Approved,
+        Self::Done,
+        Self::Important,
+        Self::Draft,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Confirmed => "確認済",
+            Self::Approved => "承認",
+            Self::Done => "済",
+            Self::Important => "重要",
+            Self::Draft => "下書き",
+        }
+    }
+
+    /// Only presets with a matching standard PDF stamp name emit /Name.
+    pub const fn pdf_name(self) -> Option<&'static str> {
+        match self {
+            Self::Approved => Some("Approved"),
+            Self::Draft => Some("Draft"),
+            _ => None,
+        }
+    }
+}
+
 /// Subtype-specific annotation properties.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnnotationKind {
@@ -371,9 +410,11 @@ pub enum AnnotationKind {
     },
     Underline {
         quad_points: Vec<QuadPoints>,
+        border_width: f32,
     },
     StrikeOut {
         quad_points: Vec<QuadPoints>,
+        border_width: f32,
     },
     Ink {
         strokes: Vec<Vec<Point>>,
@@ -405,6 +446,10 @@ pub enum AnnotationKind {
         border_width: f32,
         interior_color: Option<RgbColor>,
     },
+    /// Built-in stamp drawn as framed text in its appearance stream.
+    Stamp {
+        preset: StampPreset,
+    },
     /// Existing annotation with an unsupported `/Subtype` (preserved on read).
     Unsupported {
         subtype: String,
@@ -423,6 +468,7 @@ impl AnnotationKind {
             Self::Square { .. } => "Square",
             Self::Circle { .. } => "Circle",
             Self::Line { .. } => "Line",
+            Self::Stamp { .. } => "Stamp",
             Self::Unsupported { subtype } => subtype.as_str(),
         }
     }
@@ -471,19 +517,19 @@ impl Annotation {
         }
 
         match &self.kind {
-            AnnotationKind::Highlight { quad_points }
-            | AnnotationKind::Underline { quad_points }
-            | AnnotationKind::StrikeOut { quad_points } => {
-                if quad_points.is_empty() {
-                    return Err(AnnotationError::InvalidGeometry(
-                        "text markup annotation requires at least one QuadPoints entry".to_owned(),
-                    ));
-                }
-                for quad in quad_points {
-                    for &pt in &quad.points {
-                        validate_point(pt, "QuadPoints")?;
-                    }
-                }
+            AnnotationKind::Highlight { quad_points } => {
+                validate_quad_points(quad_points)?;
+            }
+            AnnotationKind::Underline {
+                quad_points,
+                border_width,
+            }
+            | AnnotationKind::StrikeOut {
+                quad_points,
+                border_width,
+            } => {
+                validate_quad_points(quad_points)?;
+                validate_border_width(*border_width)?;
             }
             AnnotationKind::Ink {
                 strokes,
@@ -499,7 +545,7 @@ impl Annotation {
                 }
                 validate_border_width(*border_width)?;
             }
-            AnnotationKind::Text { .. } => {}
+            AnnotationKind::Text { .. } | AnnotationKind::Stamp { .. } => {}
             AnnotationKind::FreeText {
                 font_size,
                 text_color,
@@ -637,6 +683,20 @@ fn validate_rect(rect: Rect) -> Result<(), AnnotationError> {
         return Err(AnnotationError::InvalidGeometry(
             "rect must not be degenerate (zero width or height)".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn validate_quad_points(quad_points: &[QuadPoints]) -> Result<(), AnnotationError> {
+    if quad_points.is_empty() {
+        return Err(AnnotationError::InvalidGeometry(
+            "text markup annotation requires at least one QuadPoints entry".to_owned(),
+        ));
+    }
+    for quad in quad_points {
+        for &pt in &quad.points {
+            validate_point(pt, "QuadPoints")?;
+        }
     }
     Ok(())
 }

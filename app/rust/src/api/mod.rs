@@ -6,4 +6,5 @@ pub mod editor_api;
 pub mod forms_api;
 pub mod history_api;
 pub mod imposition_api;
+pub mod ocr_api;
 pub mod password_api;

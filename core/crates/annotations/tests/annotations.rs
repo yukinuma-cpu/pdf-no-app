@@ -5,7 +5,7 @@ use std::time::Instant;
 use annotations::{
     add_annotation, delete_annotation, delete_annotation_on_page, list_annotations,
     list_page_annotations, Annotation, AnnotationDocument, AnnotationError, AnnotationKind,
-    LineEnding, Point, QuadPoints, Rect, RgbColor, TextIcon, JAPANESE_FONT_NAME,
+    LineEnding, Point, QuadPoints, Rect, RgbColor, StampPreset, TextIcon, JAPANESE_FONT_NAME,
 };
 use lopdf::{
     dictionary, Dictionary, Document, EncryptionState, EncryptionVersion, Object, ObjectId,
@@ -215,6 +215,7 @@ fn round_trip_all_supported_annotation_kinds() -> TestResult {
             contents: Some("Underline note".to_owned()),
             kind: AnnotationKind::Underline {
                 quad_points: vec![QuadPoints::from_rect(ul_rect)],
+                border_width: 2.0,
             },
         },
         Annotation {
@@ -228,6 +229,7 @@ fn round_trip_all_supported_annotation_kinds() -> TestResult {
             contents: None,
             kind: AnnotationKind::StrikeOut {
                 quad_points: vec![QuadPoints::from_rect(so_rect)],
+                border_width: 3.0,
             },
         },
         Annotation {
@@ -355,6 +357,49 @@ fn round_trip_all_supported_annotation_kinds() -> TestResult {
     assert_eq!(reloaded.list_page(0)?.len(), 6);
     assert_eq!(reloaded.list_page(1)?.len(), 4);
 
+    let raw = reloaded.document();
+    for (id, subtype, color, opacity, width) in [
+        (
+            "rt-underline",
+            b"Underline".as_slice(),
+            RgbColor::GREEN,
+            0.9,
+            2.0,
+        ),
+        (
+            "rt-strikeout",
+            b"StrikeOut".as_slice(),
+            RgbColor::RED,
+            0.85,
+            3.0,
+        ),
+    ] {
+        let dict = find_annot_dict_by_nm(raw, id).ok_or("markup annotation missing")?;
+        assert_eq!(dict.get(b"Subtype")?.as_name()?, subtype);
+        assert_eq!(dict.get_deref(b"QuadPoints", raw)?.as_array()?.len(), 8);
+        assert!((dict.get(b"CA")?.as_float()? - opacity).abs() < 1e-4);
+        let actual_color = dict.get(b"C")?.as_array()?;
+        for (actual, expected) in actual_color.iter().zip([color.r, color.g, color.b]) {
+            assert!((actual.as_float()? - expected).abs() < 1e-4);
+        }
+        let bs = dict.get_deref(b"BS", raw)?.as_dict()?;
+        assert!((bs.get(b"W")?.as_float()? - width).abs() < 1e-4);
+
+        let ap_id = assert_has_valid_ap_n(raw, id)?;
+        let ap = raw.get_object(ap_id)?.as_stream()?;
+        let ap_content = ap.decompressed_content()?;
+        let content = String::from_utf8_lossy(&ap_content);
+        assert!(
+            content.contains(&format!("{width} w")),
+            "unexpected AP width: {content}"
+        );
+        let expected_stroke = format!("{} {} {} RG", color.r, color.g, color.b);
+        assert!(
+            content.contains(&expected_stroke),
+            "unexpected AP color: {content}"
+        );
+    }
+
     // Verify /AP /N exists for every annotation and check Highlight Multiply & FreeText CID font.
     let raw = reloaded.document();
     for annot in &expected {
@@ -364,7 +409,9 @@ fn round_trip_all_supported_annotation_kinds() -> TestResult {
         let ext_gs_map = resources.get_deref(b"ExtGState", raw)?.as_dict()?;
         let gs = ext_gs_map.get_deref(b"GS0", raw)?.as_dict()?;
         let ca = gs.get(b"ca")?.as_float()?;
+        let ca_upper = gs.get(b"CA")?.as_float()?;
         assert!((ca - annot.opacity).abs() < 1e-4);
+        assert!((ca_upper - annot.opacity).abs() < 1e-4);
 
         if matches!(annot.kind, AnnotationKind::Highlight { .. }) {
             assert_eq!(gs.get(b"BM")?.as_name()?, b"Multiply");
@@ -506,7 +553,7 @@ fn adding_annotations_preserves_existing_annots_forms_outlines_and_links() -> Te
         "Dest" => vec![Object::Reference(p1), Object::Name(b"Fit".to_vec())],
     });
 
-    // Existing unsupported Stamp annotation on page 0.
+    // Existing standard Approved stamp on page 0.
     let stamp_id = raw.add_object(dictionary! {
         "Type" => "Annot",
         "Subtype" => "Stamp",
@@ -580,8 +627,8 @@ fn adding_annotations_preserves_existing_annots_forms_outlines_and_links() -> Te
     assert_eq!(before[0].rect, Rect::new(20.0, 20.0, 120.0, 40.0));
     assert_eq!(
         before[1].kind,
-        AnnotationKind::Unsupported {
-            subtype: "Stamp".to_owned()
+        AnnotationKind::Stamp {
+            preset: StampPreset::Approved,
         }
     );
     assert_eq!(before[1].rect, Rect::new(200.0, 200.0, 320.0, 260.0));
@@ -1758,6 +1805,7 @@ fn rect_bbox_alignment_oriented_quads_cropbox_and_encoding_extremes() -> TestRes
         contents: None,
         kind: AnnotationKind::Underline {
             quad_points: vec![vert_quad],
+            border_width: 1.5,
         },
     })?;
     let ul_ap_id = assert_has_valid_ap_n(doc.document(), "vert-ul")?;
@@ -1896,6 +1944,189 @@ fn appearance_text<'a>(doc: &'a Document, id: &str) -> TestResult<(&'a Dictionar
         }
     }
     Ok((font, lines))
+}
+
+#[test]
+fn shapes_and_stamps_round_trip_and_edit_on_rotated_crop_box() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    let pdf = doc.document_mut();
+    let page = pdf.get_dictionary_mut(pdf.get_pages()[&1])?;
+    page.set(
+        "CropBox",
+        vec![100.into(), 200.into(), 450.into(), 700.into()],
+    );
+    page.set("Rotate", 90);
+    doc.set_text_font(noto_sans_jp()?);
+
+    let start = Point::new(125.0, 225.0);
+    let end = Point::new(180.0, 250.0);
+    let kinds = [
+        AnnotationKind::Square {
+            border_width: 3.0,
+            interior_color: Some(RgbColor::BLUE),
+        },
+        AnnotationKind::Circle {
+            border_width: 2.0,
+            interior_color: None,
+        },
+        AnnotationKind::Line {
+            start,
+            end,
+            line_endings: (LineEnding::OpenArrow, LineEnding::ClosedArrow),
+            border_width: 2.0,
+            interior_color: None,
+        },
+    ]
+    .into_iter()
+    .chain(StampPreset::ALL.map(|preset| AnnotationKind::Stamp { preset }));
+
+    let mut expected = Vec::new();
+    for kind in kinds {
+        let mut annotation = Annotation {
+            id: String::new(),
+            page: 0,
+            rect: Rect::new(110.0, 210.0, 200.0, 260.0),
+            color: Some(RgbColor::RED),
+            opacity: 0.625,
+            author: Some("著者".to_owned()),
+            modified: None,
+            contents: Some("コメント".to_owned()),
+            kind,
+        };
+        annotation.id = doc.add(&annotation)?;
+        assert!(!annotation.id.is_empty());
+        expected.push(annotation);
+    }
+    let mut doc = AnnotationDocument::from_bytes(&doc.save_to_bytes()?)?;
+    assert_eq!(doc.list(), expected);
+    let geometry = doc
+        .page_geometries()
+        .into_iter()
+        .next()
+        .ok_or("missing page")??;
+    assert_eq!(geometry.rotation, 90);
+    assert_eq!(geometry.crop_box, Rect::new(100.0, 200.0, 450.0, 700.0));
+    for original in expected {
+        let raw = doc.document();
+        let dictionary = find_annot_dict_by_nm(raw, &original.id).ok_or("missing annotation")?;
+        let ap = raw
+            .get_object(assert_has_valid_ap_n(raw, &original.id)?)?
+            .as_stream()?;
+        let bbox = ap.dict.get(b"BBox")?.as_array()?;
+        assert_eq!(
+            bbox.iter()
+                .map(Object::as_float)
+                .collect::<Result<Vec<_>, _>>()?,
+            vec![0.0, 0.0, 90.0, 50.0]
+        );
+        if let AnnotationKind::Stamp { preset } = &original.kind {
+            assert_eq!(
+                dictionary
+                    .get(b"Name")
+                    .ok()
+                    .and_then(|name| name.as_name().ok()),
+                preset.pdf_name().map(str::as_bytes)
+            );
+            let (font, lines) = appearance_text(raw, &original.id)?;
+            assert_eq!(lines[0].len(), preset.label().chars().count() * 2);
+            let cmap = font
+                .get_deref(b"ToUnicode", raw)?
+                .as_stream()?
+                .get_plain_content()?;
+            let cmap = String::from_utf8(cmap)?;
+            for ch in preset.label().chars() {
+                assert!(cmap.contains(&format!("<{:04X}>", u32::from(ch))));
+            }
+        }
+    }
+
+    doc.set_text_font(noto_sans_jp()?);
+    for original in doc.list() {
+        let mut edited = original.clone();
+        edited.opacity = 0.25;
+        if matches!(edited.kind, AnnotationKind::Stamp { .. }) {
+            edited.kind = AnnotationKind::Stamp {
+                preset: StampPreset::Approved,
+            };
+        }
+        doc.update(&edited)?;
+        assert!(doc.list().contains(&edited));
+        assert!(doc.undo()?);
+        assert!(doc.list().contains(&original));
+        assert!(doc.redo()?);
+        assert!(doc.list().contains(&edited));
+        doc.delete(&edited.id)?;
+        assert!(!doc.list().iter().any(|item| item.id == edited.id));
+        assert!(doc.undo()?);
+        assert!(doc.list().contains(&edited));
+        assert!(doc.redo()?);
+        assert!(!doc.list().iter().any(|item| item.id == edited.id));
+    }
+    assert!(doc.list().is_empty());
+    Ok(())
+}
+
+#[test]
+fn zero_width_and_tiny_shape_appearances() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    for (id, kind, paint) in [
+        (
+            "square",
+            AnnotationKind::Square {
+                border_width: 0.0,
+                interior_color: Some(RgbColor::BLUE),
+            },
+            Some("f"),
+        ),
+        (
+            "circle",
+            AnnotationKind::Circle {
+                border_width: 12.0,
+                interior_color: None,
+            },
+            Some("S"),
+        ),
+        (
+            "line",
+            AnnotationKind::Line {
+                start: Point::new(0.0, 0.0),
+                end: Point::new(1.0, 1.0),
+                line_endings: (LineEnding::None, LineEnding::None),
+                border_width: 0.0,
+                interior_color: None,
+            },
+            None,
+        ),
+    ] {
+        let annotation = Annotation {
+            id: id.to_owned(),
+            rect: Rect::new(0.0, 0.0, 0.0001, 0.0002),
+            color: Some(RgbColor::RED),
+            kind,
+            ..freetext_annotation("")
+        };
+        doc.add(&annotation)?;
+        let raw = doc.document();
+        let stream = raw
+            .get_object(assert_has_valid_ap_n(raw, id)?)?
+            .as_stream()?;
+        let content = lopdf::content::Content::decode(&stream.get_plain_content()?)?;
+        let operations = &content.operations;
+        assert_eq!(
+            operations
+                .iter()
+                .find(|op| matches!(op.operator.as_str(), "f" | "S" | "B"))
+                .map(|op| op.operator.as_str()),
+            paint
+        );
+        for stroke in operations.iter().filter(|op| op.operator == "w") {
+            let width = stroke.operands[0].as_float()?;
+            assert!(width > 0.0 && width < annotation.rect.width());
+        }
+    }
+    let saved = AnnotationDocument::from_bytes(&doc.save_to_bytes()?)?;
+    assert_eq!(doc.list(), saved.list());
+    Ok(())
 }
 
 #[test]
@@ -2303,5 +2534,42 @@ fn signature_ink_has_portable_appearance_and_undo_redo() -> TestResult {
         list_page_annotations(&raw, 0)?[0].contents.as_deref(),
         Some("手書き署名"),
     );
+    Ok(())
+}
+
+#[test]
+fn stamp_preset_changes_survive_save_and_reload() -> TestResult {
+    let mut doc = AnnotationDocument::from_bytes(&make_blank_pdf(1)?)?;
+    doc.set_text_font(noto_sans_jp()?);
+    let mut stamp = Annotation {
+        id: "stamp".to_owned(),
+        page: 0,
+        rect: Rect::new(100.0, 600.0, 220.0, 650.0),
+        color: Some(RgbColor::RED),
+        opacity: 1.0,
+        author: None,
+        modified: None,
+        contents: None,
+        kind: AnnotationKind::Stamp {
+            preset: StampPreset::Approved,
+        },
+    };
+    stamp.id = doc.add(&stamp)?;
+    // Named -> unnamed -> named -> unnamed: the stored key must follow each change.
+    for preset in [
+        StampPreset::Confirmed,
+        StampPreset::Draft,
+        StampPreset::Important,
+    ] {
+        stamp.kind = AnnotationKind::Stamp { preset };
+        doc.update(&stamp)?;
+        let reloaded = AnnotationDocument::from_bytes(&doc.save_to_bytes()?)?;
+        let found = reloaded
+            .list()
+            .into_iter()
+            .find(|item| item.id == stamp.id)
+            .ok_or("stamp missing after reload")?;
+        assert_eq!(found.kind, AnnotationKind::Stamp { preset });
+    }
     Ok(())
 }
