@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -990,10 +991,18 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   late int _reservedHeight = widget.initialReservedHeight;
   LoadedAdBanner? _banner;
   bool _loading = false;
+  bool _refreshPending = false;
+  AppLifecycleListener? _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      _lifecycle = AppLifecycleListener(
+        onHide: _clearBanner,
+        onResume: _refreshBanner,
+      );
+    }
     widget.controller.adsReady.addListener(_onAdsReadyChanged);
     unawaited(_measureAndLoad());
   }
@@ -1015,11 +1024,23 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
 
   void _onAdsReadyChanged() {
     if (!widget.controller.adsReady.value) {
-      final banner = _banner;
-      if (banner != null) {
-        setState(() => _banner = null);
-        banner.dispose();
-      }
+      _clearBanner();
+      return;
+    }
+    unawaited(_loadBanner());
+  }
+
+  void _clearBanner() {
+    final banner = _banner;
+    if (banner == null) return;
+    setState(() => _banner = null);
+    banner.dispose();
+  }
+
+  void _refreshBanner() {
+    _clearBanner();
+    if (_loading) {
+      _refreshPending = true;
       return;
     }
     unawaited(_loadBanner());
@@ -1056,11 +1077,16 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
       debugPrint('banner request failed: $error\n$stack');
     } finally {
       _loading = false;
+      if (_refreshPending) {
+        _refreshPending = false;
+        if (mounted && _banner == null) unawaited(_loadBanner());
+      }
     }
   }
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     widget.controller.adsReady.removeListener(_onAdsReadyChanged);
     _banner?.dispose();
     super.dispose();

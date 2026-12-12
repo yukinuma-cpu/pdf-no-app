@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -7,11 +9,24 @@ import 'ad_configuration.dart';
 import 'ad_gateway.dart';
 
 class GoogleMobileAdsGateway implements AdsGateway {
+  static const _trackingChannel = MethodChannel('pdfnoapp/tracking');
   final _pendingBanners = <BannerAd, Completer<LoadedAdBanner?>>{};
   var _bannerRequestGeneration = 0;
+  Future<InitializationStatus>? _initializing;
+  Future<String?>? _trackingResolution;
 
   @override
   Future<AdsConsentResult> requestConsent() async {
+    final generation = _bannerRequestGeneration;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await MobileAds.instance.setSameAppKeyEnabled(false);
+      if (generation != _bannerRequestGeneration) {
+        return const AdsConsentResult(
+          canRequestAds: false,
+          privacyOptionsRequired: false,
+        );
+      }
+    }
     final information = ConsentInformation.instance;
     final updated = Completer<bool>();
     information.requestConsentInfoUpdate(
@@ -25,7 +40,7 @@ class GoogleMobileAdsGateway implements AdsGateway {
         updated.complete(false);
       },
     );
-    if (await updated.future) {
+    if (await updated.future && generation == _bannerRequestGeneration) {
       await ConsentForm.loadAndShowConsentFormIfRequired((error) {
         // The form can fail without changing a valid stored consent.
         if (error != null) {
@@ -59,14 +74,37 @@ class GoogleMobileAdsGateway implements AdsGateway {
     );
   }
 
-  @override
-  Future<void> initialize() async {
-    // A' (P15 §4.4, owner decision 2026-12-12): no ATT prompt, so keep the
-    // SDK's identifiers to a minimum. Turn off the Same App Key (publisher
-    // first-party ID, on by default and persisted) before the SDK starts.
-    // No-op on Android.
-    await MobileAds.instance.setSameAppKeyEnabled(false);
-    await MobileAds.instance.initialize();
+  Future<String?> _resolveTracking(int generation) async {
+    final status = await _trackingChannel.invokeMethod<String>('status');
+    if (status != 'notDetermined' || generation != _bannerRequestGeneration) {
+      return status;
+    }
+    return _trackingChannel.invokeMethod<String>('request');
+  }
+
+  Future<AdRequest?> configureBannerRequest() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return const AdRequest(nonPersonalizedAds: true);
+    }
+    final generation = _bannerRequestGeneration;
+    final pending = _trackingResolution ??= _resolveTracking(generation)
+        .whenComplete(() => _trackingResolution = null);
+    final status = await pending;
+    if (generation != _bannerRequestGeneration) return null;
+    final authorized = status == 'authorized';
+    await MobileAds.instance.setSameAppKeyEnabled(authorized);
+    if (status == 'inactive') return null;
+    // Leave NPA unset when authorized so the SDK applies UMP's choices.
+    return AdRequest(nonPersonalizedAds: authorized ? null : true);
+  }
+
+  Future<InitializationStatus> _initialize() async {
+    try {
+      return await MobileAds.instance.initialize();
+    } catch (_) {
+      _initializing = null;
+      rethrow;
+    }
   }
 
   @override
@@ -97,13 +135,17 @@ class GoogleMobileAdsGateway implements AdsGateway {
       width,
     );
     if (size == null || generation != _bannerRequestGeneration) return null;
+    final request = await configureBannerRequest();
+    if (request == null || generation != _bannerRequestGeneration) return null;
+    await (_initializing ??= _initialize());
+    if (generation != _bannerRequestGeneration) return null;
 
     final loaded = Completer<LoadedAdBanner?>();
     late final BannerAd banner;
     banner = BannerAd(
       adUnitId: AdsConfiguration.testBannerId,
       size: size,
-      request: const AdRequest(nonPersonalizedAds: true),
+      request: request,
       listener: BannerAdListener(
         onAdLoaded: (_) {
           _pendingBanners.remove(banner);

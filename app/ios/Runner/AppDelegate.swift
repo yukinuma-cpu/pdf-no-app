@@ -1,4 +1,5 @@
 import AVFoundation
+import AppTrackingTransparency
 import CryptoKit
 import Darwin
 import Flutter
@@ -13,6 +14,7 @@ import VisionKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var fileAccess: FileAccessChannel?
   private var entitlements: EntitlementsChannel?
+  private var tracking: FlutterMethodChannel?
   private var pendingIncomingURLBatches: [[URL]] = []
 
   func receiveIncomingURLs(_ urls: [URL]) {
@@ -44,6 +46,57 @@ import VisionKit
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppEntitlements") {
       entitlements = EntitlementsChannel(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppTracking") {
+      let channel = FlutterMethodChannel(name: "pdfnoapp/tracking", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        Self.handleTracking(call, result: result)
+      }
+      tracking = channel
+    }
+  }
+
+  private static func handleTracking(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "status" || call.method == "request" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+
+    let defaults = UserDefaults.standard
+    let requestedKey = "adsTrackingAuthorizationRequested"
+    let status = ATTrackingManager.trackingAuthorizationStatus
+    guard status == .notDetermined else {
+      result(trackingStatusName(status))
+      return
+    }
+    guard !defaults.bool(forKey: requestedKey) else {
+      result("alreadyRequested")
+      return
+    }
+    guard UIApplication.shared.applicationState == .active else {
+      result("inactive")
+      return
+    }
+    guard call.method == "request" else {
+      result("notDetermined")
+      return
+    }
+
+    defaults.set(true, forKey: requestedKey)
+    ATTrackingManager.requestTrackingAuthorization { status in
+      DispatchQueue.main.async {
+        result(trackingStatusName(status))
+      }
+    }
+  }
+
+  private static func trackingStatusName(_ status: ATTrackingManager.AuthorizationStatus) -> String {
+    switch status {
+    case .authorized: return "authorized"
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    case .notDetermined: return "notDetermined"
+    @unknown default: return "unknown"
     }
   }
 }

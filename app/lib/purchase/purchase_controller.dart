@@ -43,6 +43,7 @@ class PurchaseController extends ChangeNotifier {
   StreamSubscription<StorePurchaseUpdate>? _subscription;
   Future<void> _eventQueue = Future<void>.value();
   final _settingsReady = Completer<void>();
+  Future<void> get purchaseSettingsReady => _settingsReady.future;
   Future<void>? _initializing;
 
   Future<void> initialize() => _initializing ??= _initialize();
