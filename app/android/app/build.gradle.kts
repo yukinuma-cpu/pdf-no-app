@@ -33,14 +33,18 @@ android {
     // Test Lab performance runs build the instrumentation APKs in profile mode.
     testBuildType = (project.findProperty("pdfTestBuildType") as String?) ?: "debug"
 
+    // D-019: ship 64-bit only (arm64-v8a, x86_64 for Chromebooks). Build with
+    // `--target-platform android-arm64,android-x64`; this exclusion is the
+    // safety net, since Flutter's Gradle plugin adds its own ndk.abiFilters
+    // for every target platform (and abiFilters conflict with --split-per-abi).
+    packaging {
+        jniLibs {
+            excludes += "lib/armeabi-v7a/**"
+        }
+    }
+
     buildTypes {
         release {
-            // D-019: ship 64-bit only (no armeabi-v7a). x86_64 covers Chromebooks;
-            // App Bundles deliver one ABI per device, so ARM downloads do not grow.
-            ndk {
-                abiFilters.clear()
-                abiFilters += listOf("arm64-v8a", "x86_64")
-            }
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
