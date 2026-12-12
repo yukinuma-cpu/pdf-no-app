@@ -355,12 +355,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final password = _passwords.remove(entry.key);
       if (password != null) _passwords[entry.value.documentKey] = password;
     }
-    try {
-      _workspaceChanged(updated);
-      await _autosave?.flush();
-      _refreshRecent();
-    } catch (error) {
-      debugPrint('library relocation follow-up: $error');
+    // Each step runs on its own so one failure does not skip the others. A
+    // failed workspace save is already reported through the autosave notice.
+    for (final step in <FutureOr<void> Function()>[
+      () => _workspaceChanged(updated),
+      () => _autosave?.flush(),
+      _refreshRecent,
+    ]) {
+      try {
+        await step();
+      } catch (error) {
+        debugPrint('library relocation follow-up: $error');
+      }
     }
   }
 
