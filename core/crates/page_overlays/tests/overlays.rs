@@ -252,12 +252,16 @@ fn searchable_text_round_trips_without_changing_original_streams() -> TestResult
             String::from_utf8_lossy(&output.stderr)
         );
         let extracted = String::from_utf8(output.stdout)?;
+        // Poppler infers word spaces from glyph gaps and drops them on the
+        // 90/270 degree pages; every character must still come back in order.
+        let squash = |line: &str| line.split_whitespace().collect::<String>();
         assert_eq!(
             extracted
                 .lines()
                 .filter(|line| !line.trim().is_empty())
+                .map(squash)
                 .collect::<Vec<_>>(),
-            [recognized, recognized, recognized, recognized, "Original 4"],
+            [recognized, recognized, recognized, recognized, "Original 4"].map(squash),
         );
     }
     let mut exported = LopdfEditor::open_in(&target, dir.path())?;
