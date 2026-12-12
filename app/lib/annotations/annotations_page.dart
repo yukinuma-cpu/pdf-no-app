@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_organizer.dart';
+import '../editor/unsaved_edit_dialog.dart';
 import '../home/settings_store.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../signature/signature_pad.dart';
@@ -91,6 +92,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
     required this.preview,
     required this.store,
     required this.canOverwrite,
+    this.discardResult,
     required this.save,
     this.refreshPreview,
     this.onEdited,
@@ -109,6 +111,7 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
   final SignatureStore? signatureStore;
   final SettingsStore? settings;
   final bool canOverwrite;
+  final T? discardResult;
   final Future<T> Function(String? name) save;
   final Future<void> Function()? refreshPreview;
   final VoidCallback? onEdited;
@@ -318,10 +321,16 @@ class _AnnotationsPageState<T extends Object>
       return;
     }
     _confirmingDiscard = true;
-    final accepted = await confirmPageAction(context, '注釈の変更を破棄しますか？', '破棄');
+    final action = await askUnsavedEditAction(context, title: '注釈の変更を破棄しますか？');
     _confirmingDiscard = false;
-    if (accepted && mounted) {
-      Navigator.pop(context);
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    switch (action) {
+      case UnsavedEditAction.discard:
+        Navigator.pop(context, widget.discardResult);
+      case UnsavedEditAction.save:
+        await _save(asCopy: !widget.canOverwrite);
+      case null:
+        break;
     }
   }
 

@@ -63,6 +63,10 @@ void main() {
       reason: 'The first page marker must be visible in the composited viewer',
     );
     final controller = tester.widget<PdfViewer>(viewer).controller!;
+    final firstDocument = tester
+        .widget<PdfViewer>(viewer)
+        .documentRef
+        .resolveListenable();
     expect(controller.pageCount, _pageCount);
     final initialPage = controller.pageNumber!;
     final timings = <ui.FrameTiming>[];
@@ -125,6 +129,19 @@ void main() {
     final rss = ProcessInfo.currentRss;
     expect(rss, greaterThan(0));
 
+    expect(
+      await _poll(tester, () async {
+        return find.byType(PdfViewer, skipOffstage: false).evaluate().length ==
+                1 &&
+            !controller.isReady &&
+            firstDocument.document == null;
+      }),
+      isTrue,
+      reason: 'Only the active viewer and its document should remain mounted',
+    );
+    final dormantRss = ProcessInfo.currentRss;
+    expect(dormantRss, greaterThan(0));
+
     final report = <String, Object>{
       'build_mode': kProfileMode ? 'profile' : 'debug',
       'pdf_pages': _pageCount,
@@ -142,6 +159,7 @@ void main() {
           frameMs.where((ms) => ms > _frameBudgetMs).length / frameMs.length,
       'open_tabs': _tabCount,
       'ten_tabs_rss_bytes': rss,
+      'ten_tabs_dormant_rss_bytes': dormantRss,
     };
     binding.reportData ??= <String, dynamic>{};
     binding.reportData!['pdf_perf'] = report;

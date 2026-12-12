@@ -35,6 +35,12 @@ android {
 
     buildTypes {
         release {
+            // D-019: ship 64-bit only (no armeabi-v7a). x86_64 covers Chromebooks;
+            // App Bundles deliver one ABI per device, so ARM downloads do not grow.
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

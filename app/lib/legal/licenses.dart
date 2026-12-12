@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// アプリ本体（Apache-2.0）と、Flutter の自動収集に含まれないサードパーティ
-/// （Rust クレート・PDFium）のライセンスを LicenseRegistry に登録する。
-/// 生成元: tool/gen_third_party_licenses.py（NOTICE 参照）。
+/// （Rust クレート・PDFium・同梱フォント・Android SDK）のライセンスを登録する。
+/// 生成ファイルの出典は tool/gen_third_party_licenses.py（NOTICE 参照）。
 void registerAppLicenses({AssetBundle? bundle}) {
   final assets = bundle ?? rootBundle;
   LicenseRegistry.addLicense(() async* {
@@ -19,6 +19,10 @@ void registerAppLicenses({AssetBundle? bundle}) {
         yield entry;
       }
     }
+    yield LicenseEntryWithLineBreaks(const [
+      'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
+      'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
+    ], await assets.loadString('assets/licenses/android_ml_kit.txt'));
   });
 }
 

@@ -18,6 +18,7 @@ class ViewState {
     double? zoom,
     this.scrollX = 0,
     this.scrollY = 0,
+    this.hasScrollPosition = false,
   }) : savedZoom = zoom;
 
   final String id;
@@ -29,14 +30,18 @@ class ViewState {
   /// 未表示のビューでは、ビューアが画面に合わせた初期倍率を選ぶ。
   final double? savedZoom;
   double get zoom => savedZoom ?? 1.0;
+
+  /// Viewport origin relative to the current page's top-left in document units.
   final double scrollX;
   final double scrollY;
+  final bool hasScrollPosition;
 
   ViewState copyWith({
     int? page,
     double? zoom,
     double? scrollX,
     double? scrollY,
+    bool? hasScrollPosition,
   }) => ViewState(
     id: id,
     documentKey: documentKey,
@@ -44,6 +49,7 @@ class ViewState {
     zoom: zoom ?? savedZoom,
     scrollX: scrollX ?? this.scrollX,
     scrollY: scrollY ?? this.scrollY,
+    hasScrollPosition: hasScrollPosition ?? this.hasScrollPosition,
   );
 
   Map<String, Object?> toJson() => {
@@ -53,6 +59,7 @@ class ViewState {
     if (savedZoom != null) 'zoom': savedZoom,
     'sx': scrollX,
     'sy': scrollY,
+    if (hasScrollPosition) 'hasScrollPosition': true,
   };
 
   static ViewState fromJson(Map<String, Object?> j) => ViewState(
@@ -62,6 +69,7 @@ class ViewState {
     zoom: (j['zoom'] as num?)?.toDouble(),
     scrollX: (j['sx'] as num?)?.toDouble() ?? 0,
     scrollY: (j['sy'] as num?)?.toDouble() ?? 0,
+    hasScrollPosition: j['hasScrollPosition'] == true,
   );
 }
 

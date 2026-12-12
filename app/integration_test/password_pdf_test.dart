@@ -1,6 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +14,7 @@ import 'package:pdf_no_app/ui/pdf_password.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'acceptance_support.dart';
+import 'test_pdfs.g.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -26,10 +27,7 @@ void main() {
 
     final directory = await Directory.systemTemp.createTemp('password-pdf-');
     addTearDown(() => directory.delete(recursive: true));
-    final data = await rootBundle.load(
-      'integration_test/assets/password_protected.pdf',
-    );
-    final bytes = Uint8List.sublistView(data);
+    final bytes = base64Decode(passwordProtectedPdfBase64);
     final file = await File('${directory.path}/protected.pdf')
         .writeAsBytes(bytes);
     final picked = PickedDocument(

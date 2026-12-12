@@ -1,11 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:pdf_no_app/src/rust/api/forms_api.dart';
 
 import 'acceptance_support.dart';
+import 'test_pdfs.g.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -15,12 +16,7 @@ void main() {
     final directory = await Directory.systemTemp.createTemp('acroform-');
     try {
       final input = File('${directory.path}/input.pdf');
-      final asset = await rootBundle.load(
-        'integration_test/assets/acroform.pdf',
-      );
-      await input.writeAsBytes(
-        asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes),
-      );
+      await input.writeAsBytes(base64Decode(acroformPdfBase64));
       final output = '${directory.path}/output.pdf';
       final editing = await FormSession.open(path: input.path);
       try {

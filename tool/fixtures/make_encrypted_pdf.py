@@ -108,3 +108,7 @@ if __name__ == "__main__":
     )
     fixture.parent.mkdir(parents=True, exist_ok=True)
     fixture.write_bytes(make_pdf())
+
+    from embed_test_pdfs import main as embed
+
+    embed()

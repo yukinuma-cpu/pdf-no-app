@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/editor/edit_autosave.dart';
 import 'package:pdf_no_app/editor/page_edit_dialogs.dart';
+import 'package:pdf_no_app/editor/page_edit_flow.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
 import 'package:pdf_no_app/editor/page_ranges.dart';
@@ -10,6 +14,112 @@ Finder iconButton(String label) => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final exit in ['Android', 'iOS', 'AppBar', 'save', 'clean', 'removed']) {
+    testWidgets('organizer exit: $exit', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('organizer-exit-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final draft = File('${dir.path}/snapshot.pdf');
+      final tracker = EditAutosave(
+        save: () async => draft.writeAsStringSync('working copy'),
+        clear: () async => draft.deleteSync(),
+        onError: () => fail('Autosave failed'),
+      );
+      final history = PageHistory(2)..onEdited = tracker.changed;
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: ThemeData(
+            platform: exit == 'iOS'
+                ? TargetPlatform.iOS
+                : TargetPlatform.android,
+          ),
+          home: const Scaffold(),
+        ),
+      );
+      final route = MaterialPageRoute<Object>(
+        builder: (context) => PageOrganizer(
+          title: 'test.pdf',
+          history: history,
+          thumbnail: (_) => const SizedBox.shrink(),
+          onSaveAs: (_) async {
+            Navigator.pop(context, (history: history, copy: null));
+          },
+          onExtract: (_, _) async {},
+        ),
+      );
+      final result = navigator.currentState!.push(route);
+      final closed = result.then((outcome) async {
+        await route.completed;
+        await tracker.close(
+          clear: shouldClearEditDraft<OrganizerResult>(outcome),
+        );
+      });
+      await tester.pumpAndSettle();
+      if (exit != 'clean') {
+        await tester.tap(iconButton('白紙を挿入'));
+        await tester.pumpAndSettle();
+        await tracker.flush();
+        expect(draft.existsSync(), isTrue);
+      }
+
+      final confirmation = find.text('変更を破棄しますか？');
+      Future<void> back() async {
+        switch (exit) {
+          case 'Android':
+            await tester.binding.handlePopRoute();
+          case 'iOS':
+            await tester.dragFrom(const Offset(4, 160), const Offset(160, 0));
+          default:
+            await tester.tap(find.byType(BackButton));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      if (exit == 'removed') {
+        navigator.currentState!.removeRoute(route);
+        await tester.pumpAndSettle();
+      } else if (exit == 'clean') {
+        await back();
+      } else {
+        await back();
+        expect(confirmation, findsOneWidget);
+        await tester.tap(find.text('キャンセル'));
+        await tester.pumpAndSettle();
+        expect(confirmation, findsNothing);
+        expect(find.byType(PageOrganizer), findsOneWidget);
+        expect(draft.existsSync(), isTrue);
+        await back();
+        expect(confirmation, findsOneWidget);
+        final dialog = find.byType(AlertDialog);
+        if (exit == 'save') {
+          await tester.tap(
+            find.descendant(of: dialog, matching: find.text('保存')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('ファイル名'), findsOneWidget);
+          await tester.tap(find.widgetWithText(FilledButton, '保存'));
+        } else {
+          await tester.tap(find.text('破棄'));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byType(PageOrganizer), findsNothing);
+      expect(confirmation, findsNothing);
+      await closed;
+      expect(draft.existsSync(), exit == 'removed');
+      final outcome = await result;
+      if (exit == 'save') {
+        expect(outcome, isA<OrganizerResult>());
+      } else if (exit == 'clean' || exit == 'removed') {
+        expect(outcome, isNull);
+      } else {
+        expect(outcome, EditExit.discarded);
+      }
+    });
+  }
+
   testWidgets('selects, rotates, deletes, undoes, inserts and extracts', (
     tester,
   ) async {

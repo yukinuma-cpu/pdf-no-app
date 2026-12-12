@@ -29,6 +29,7 @@ Future<FormEditResult?> editForms(
 }) async {
   Directory? directory;
   EditAutosave? autosave;
+  Object? routeResult;
   FormSession? session;
   ValueNotifier<PdfDocument>? preview;
   try {
@@ -130,18 +131,19 @@ Future<FormEditResult?> editForms(
     if (!context.mounted) {
       return null;
     }
-    final route = MaterialPageRoute<FormEditResult>(
+    final route = MaterialPageRoute<Object>(
       builder: (context) => EditActivity(
         autosave: tracker,
         child: ValueListenableBuilder(
           valueListenable: current,
-          builder: (context, document, _) => FormsPage<FormEditResult>(
+          builder: (context, document, _) => FormsPage<Object>(
             title: title,
             initialPage: initialPage,
             pages: pages,
             initialFields: fields,
             store: store,
             canOverwrite: writable,
+            discardResult: EditExit.discarded,
             autosave: tracker,
             refreshPreview: refreshPreview,
             preview: (page) => PdfPageView(
@@ -174,13 +176,9 @@ Future<FormEditResult?> editForms(
         ),
       ),
     );
-    final result = await Navigator.of(context).push(route);
+    routeResult = await Navigator.of(context).push(route);
     await route.completed;
-    if (restored != null && result != null) {
-      await autosave?.close(clear: true);
-      autosave = null;
-    }
-    return result;
+    return routeResult is FormEditResult ? routeResult : null;
   } catch (error) {
     if (context.mounted) {
       final message = formErrorMessage(error, fallback: 'フォーム入力を開けませんでした。');
@@ -188,7 +186,9 @@ Future<FormEditResult?> editForms(
     }
     return null;
   } finally {
-    await autosave?.close(clear: restored == null);
+    await autosave?.close(
+      clear: shouldClearEditDraft<FormEditResult>(routeResult),
+    );
     try {
       session?.dispose();
       await preview?.value.dispose();

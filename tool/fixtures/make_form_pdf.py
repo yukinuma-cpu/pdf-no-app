@@ -58,3 +58,7 @@ def make_pdf() -> bytes:
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
     (root / "app/integration_test/assets/acroform.pdf").write_bytes(make_pdf())
+
+    from embed_test_pdfs import main as embed
+
+    embed()

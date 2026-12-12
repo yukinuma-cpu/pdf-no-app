@@ -57,11 +57,14 @@ def rust_text(offline: bool) -> str:
         # 通常依存（normal）だけを辿る: build/dev 依存はアプリに同梱されない
         nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
         pkgs.update({p["id"]: p for p in meta["packages"]})
+        # 同じクレートでもターゲットによって依存先が異なる。
+        visited = set()
         stack = [meta["resolve"]["root"]]
         while stack:
             nid = stack.pop()
-            if nid in seen:
+            if nid in visited:
                 continue
+            visited.add(nid)
             seen.add(nid)
             for dep in nodes[nid]["deps"]:
                 if any(k.get("kind") in (None, "normal") for k in dep["dep_kinds"]):
