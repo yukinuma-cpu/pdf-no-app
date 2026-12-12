@@ -52,6 +52,7 @@ app.*.map.json
 /app/assets/licenses/NOTICE.txt
 /app/assets/licenses/pdfium.txt
 /app/assets/licenses/rust.txt
+/app/assets/licenses/android_sdk_notices.json
 
 # ---- Rust ----
 target/
