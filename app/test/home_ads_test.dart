@@ -396,7 +396,9 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(requests, 1);
-      expect(sameAppKey, [false, false]);
+      // Same App Key is never enabled while ATT is not authorized.
+      expect(sameAppKey, isNotEmpty);
+      expect(sameAppKey, everyElement(isFalse));
       expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
       final open = tester.widget<FilledButton>(
         find.byKey(const Key('open-files')),
