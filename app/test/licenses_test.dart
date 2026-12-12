@@ -28,41 +28,13 @@ void main() {
     expect(packages.any((p) => p.startsWith('oslog ')), isTrue);
     expect(packages.any((p) => p.startsWith('PDFium')), isTrue);
     expect(packages, contains('Noto Sans JP Regular (Sans2.004)'));
-  });
-
-  testWidgets('Android ML Kit dependencies appear on the license page', (
-    tester,
-  ) async {
-    // Flutter's own license collector uses isolates. Exercise the app's
-    // collector with the real bundled assets and the standard license page.
-    LicenseRegistry.reset();
-    addTearDown(LicenseRegistry.reset);
-    await tester.binding.setSurfaceSize(const Size(500, 600));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.runAsync(() async {
-      for (final file in const [
-        'LICENSE.txt',
-        'NOTICE.txt',
-        'rust.txt',
-        'pdfium.txt',
-        'android_ml_kit.txt',
-      ]) {
-        await rootBundle.loadString('assets/licenses/$file');
-      }
-    });
-    registerAppLicenses();
-    await tester.pumpWidget(
-      const MaterialApp(home: LicensePage(applicationName: 'PDFのアプリ')),
+    // Android ML Kit artifacts added directly in build.gradle.kts.
+    expect(
+      packages,
+      containsAll(const [
+        'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
+        'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
+      ]),
     );
-    await tester.pumpAndSettle();
-
-    for (final name in const [
-      'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0',
-      'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2',
-    ]) {
-      final entry = find.text(name);
-      await tester.scrollUntilVisible(entry, 350);
-      expect(entry, findsOneWidget);
-    }
   });
 }
