@@ -90,6 +90,28 @@ fn entries(rows: Vec<HistoryEntry>) -> Vec<HistoryEntryDto> {
     rows.into_iter().map(Into::into).collect()
 }
 
+pub struct HistoryRelocation {
+    pub old_key: String,
+    pub new_key: String,
+    pub display_name: String,
+    pub path_hint: String,
+}
+
+pub fn history_relocate_documents(changes: Vec<HistoryRelocation>) -> Result<(), String> {
+    let changes: Vec<_> = changes
+        .into_iter()
+        .map(|change| {
+            (
+                change.old_key,
+                change.new_key,
+                change.display_name,
+                change.path_hint,
+            )
+        })
+        .collect();
+    with_store(|history| history.relocate_documents(&changes))
+}
+
 pub fn history_record_open(
     doc_key: String,
     display_name: String,

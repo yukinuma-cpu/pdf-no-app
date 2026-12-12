@@ -21,6 +21,7 @@ import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
 import '../home/library_button.dart';
 import '../home/settings_store.dart';
+import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../platform/incoming_documents.dart';
 import '../purchase/purchase_page.dart';
@@ -142,6 +143,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _workspaceRouteOpen = false;
   late final _editDrafts = widget.services.editDrafts?.drafts();
   bool _drainingIncoming = false;
+  bool _browsingLibrary = false;
   final _incomingQueue = <IncomingDocument>[];
   // Replaced on every push: a closing workspace route keeps its own key while
   // its exit animation runs, so reopening right away cannot reuse it (#94).
@@ -165,7 +167,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (store != null) {
       _autosave = WorkspaceAutosave(
         store: store,
-        onError: (error) => debugPrint('workspace save: $error'),
+        onError: (error) {
+          debugPrint('workspace save: $error');
+          _notice('ワークスペースを保存できませんでした。');
+        },
       );
       WidgetsBinding.instance.addObserver(this);
       _restoring = true;
@@ -325,6 +330,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _reopen(PickedDocument document) =>
       _open(() async => [document], restore: true);
 
+  void _libraryBrowsingChanged(bool browsing) {
+    _browsingLibrary = browsing;
+    if (!browsing && mounted) unawaited(_drainIncoming());
+  }
+
+  Future<void> _libraryRelocated(Map<String, PickedDocument> changes) async {
+    final drafts = await widget.services.editDrafts?.drafts();
+    if (drafts != null &&
+        drafts.any(
+          (draft) =>
+              changes.containsKey(draft.documentKey) ||
+              changes.values.any(
+                (target) => target.documentKey == draft.documentKey,
+              ),
+        )) {
+      throw const LibraryException('未保存の編集があります。編集を復元してから名前変更・移動を行ってください。');
+    }
+    final updated = await _documents.relocate(_workspace, changes);
+    for (final entry in changes.entries) {
+      final password = _passwords.remove(entry.key);
+      if (password != null) _passwords[entry.value.documentKey] = password;
+    }
+    _workspaceChanged(updated);
+    await _autosave?.flush();
+    _refreshRecent();
+  }
+
   Future<void> _takePendingIncoming() async {
     try {
       _incomingQueue.addAll(
@@ -345,6 +377,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_drainingIncoming ||
         _incomingQueue.isEmpty ||
         !_homeReady ||
+        _browsingLibrary ||
         _restoring ||
         _workspaceTransitioning ||
         (_opening && _workspacePageKey.currentState == null)) {
@@ -442,6 +475,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } finally {
       _drainingIncoming = false;
       if (_incomingQueue.isNotEmpty &&
+          !_browsingLibrary &&
           !_workspaceTransitioning &&
           (!_opening || _workspacePageKey.currentState != null)) {
         unawaited(_drainIncoming());
@@ -581,8 +615,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     switch (error.code) {
       case 'cancelled':
         return;
-      case 'permission_lost':
+      case 'shared_copy_missing':
+        _notice('共有されたPDFの一時コピーが見つかりません。元のアプリからもう一度共有してください。');
       case 'not_found':
+      case 'permission_lost':
         _notice('ファイルにアクセスできません。PDFを選び直してください。', retry: true);
       default:
         _notice('PDFを開けませんでした。');
@@ -799,6 +835,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       fileAccess: widget.services.fileAccess,
       libraryStore: widget.services.libraryStore,
       enabled: !_opening && !_restoring,
+      onRelocated: _libraryRelocated,
+      onBrowsingChanged: _libraryBrowsingChanged,
       onOpen: (document) => _open(() async => [document], restore: false),
     ),
     HomeItemType.favorites => OutlinedButton.icon(

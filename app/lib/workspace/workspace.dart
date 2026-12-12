@@ -37,6 +37,7 @@ class ViewState {
   final bool hasScrollPosition;
 
   ViewState copyWith({
+    String? documentKey,
     int? page,
     double? zoom,
     double? scrollX,
@@ -44,7 +45,7 @@ class ViewState {
     bool? hasScrollPosition,
   }) => ViewState(
     id: id,
-    documentKey: documentKey,
+    documentKey: documentKey ?? this.documentKey,
     page: page ?? this.page,
     zoom: zoom ?? savedZoom,
     scrollX: scrollX ?? this.scrollX,
@@ -321,9 +322,11 @@ class Workspace {
     (g) => g.copyWith(activeIndex: index),
   ).copyWith(focusedGroupId: groupId);
 
-  Workspace updateView(String viewId, ViewState Function(ViewState) f) {
-    TabGroup upd(TabGroup g) =>
-        g.copyWith(tabs: [for (final t in g.tabs) t.id == viewId ? f(t) : t]);
+  Workspace updateView(String viewId, ViewState Function(ViewState) f) =>
+      mapViews((view) => view.id == viewId ? f(view) : view);
+
+  Workspace mapViews(ViewState Function(ViewState) f) {
+    TabGroup upd(TabGroup g) => g.copyWith(tabs: g.tabs.map(f).toList());
     return Workspace(
       root: _mapGroups(root, upd),
       floats: [for (final fl in floats) fl.copyWith(group: upd(fl.group))],

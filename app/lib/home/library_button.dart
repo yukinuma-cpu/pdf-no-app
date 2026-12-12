@@ -11,21 +11,35 @@ class HomeLibraryButton extends StatelessWidget {
     required this.onOpen,
     this.enabled = true,
     this.libraryStore,
+    this.onRelocated,
+    this.onBrowsingChanged,
   });
 
   final FileAccessApi fileAccess;
   final Future<void> Function(PickedDocument) onOpen;
   final bool enabled;
   final LibraryStore? libraryStore;
+  final LibraryRelocation? onRelocated;
+  final ValueChanged<bool>? onBrowsingChanged;
 
   Future<void> _browse(BuildContext context) async {
-    final document = await Navigator.of(context).push<PickedDocument>(
-      MaterialPageRoute(
-        builder: (_) =>
-            LibraryPage(fileAccess: fileAccess, store: libraryStore),
-      ),
-    );
-    if (document != null && context.mounted) await onOpen(document);
+    onBrowsingChanged?.call(true);
+    Future<void>? opening;
+    try {
+      final document = await Navigator.of(context).push<PickedDocument>(
+        MaterialPageRoute(
+          builder: (_) => LibraryPage(
+            fileAccess: fileAccess,
+            store: libraryStore,
+            onRelocated: onRelocated,
+          ),
+        ),
+      );
+      if (document != null && context.mounted) opening = onOpen(document);
+    } finally {
+      onBrowsingChanged?.call(false);
+    }
+    await opening;
   }
 
   @override
