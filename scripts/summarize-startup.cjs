@@ -105,4 +105,3 @@ fs.writeFileSync('startup.json', json);
 if (process.env.GITHUB_STEP_SUMMARY) {
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\n### Startup (' + platform + ')\n\n~~~json\n' + json + '~~~\n');
 }
-
