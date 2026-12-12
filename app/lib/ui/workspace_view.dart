@@ -344,7 +344,9 @@ class WorkspacePageState extends State<WorkspacePage>
     try {
       await action();
     } on PlatformException catch (error) {
-      if (error.code != 'cancelled') _notice(failure);
+      if (error.code != 'cancelled') {
+        _notice(pdfReadMessage(error.code) ?? failure);
+      }
     } catch (error) {
       final restriction = pdfEditRestriction(error);
       if (restriction != null) {

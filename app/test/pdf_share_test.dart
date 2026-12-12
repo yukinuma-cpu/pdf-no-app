@@ -247,7 +247,7 @@ void main() {
                 .having(
                   (e) => e.userMessage,
                   'userMessage',
-                  'PDFのサイズが大きすぎるため共有できません。',
+                  'PDFのサイズが大きすぎるため共有できません。ページを分割してからお試しください。',
                 ),
           ),
         );
@@ -476,13 +476,28 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(sharer.calls, isEmpty);
-        expect(
-          find.text('ファイルへのアクセス権限がないため共有できません。PDFを選び直してください。'),
-          findsOneWidget,
-        );
+        expect(find.text('PDFにアクセスできません。ファイルを選び直してください。'), findsOneWidget);
       },
       timeout: const Timeout(Duration(seconds: 60)),
     );
+
+    testWidgets('クラウド取得待ちはダウンロードを案内する', (tester) async {
+      final sharer = _FakePdfSharer();
+      await pumpToolbar(
+        tester,
+        shareDocument: ShareDocumentSource(
+          name: 'cloud.pdf',
+          loadBytes: () async =>
+              throw PlatformException(code: 'download_required'),
+        ),
+        sharer: sharer,
+      );
+      await openMenu(tester);
+      await tester.tap(find.text('共有'));
+      await tester.pumpAndSettle();
+      expect(sharer.calls, isEmpty);
+      expect(find.textContaining('クラウドからPDFをダウンロード'), findsOneWidget);
+    });
 
     testWidgets('shows SnackBar when sharer fails', (tester) async {
       final sharer = _FakePdfSharer(

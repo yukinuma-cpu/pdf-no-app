@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../annotations/annotation_geometry.dart';
 import '../editor/page_edit_files.dart';
+import '../editor/pdf_action_messages.dart';
 import '../home/settings_store.dart';
 import '../editor/edit_autosave.dart';
 import '../platform/file_access.dart';
@@ -181,7 +182,9 @@ Future<FormEditResult?> editForms(
     return routeResult is FormEditResult ? routeResult : null;
   } catch (error) {
     if (context.mounted) {
-      final message = formErrorMessage(error, fallback: 'フォーム入力を開けませんでした。');
+      final message =
+          pdfReadMessage(pdfErrorCode(error)) ??
+          formErrorMessage(error, fallback: 'フォーム入力を開けませんでした。');
       await _notice(context, 'フォーム入力', message);
     }
     return null;

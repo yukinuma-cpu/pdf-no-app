@@ -1,6 +1,17 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+const pdfDownloadMessage = 'クラウドからPDFをダウンロードしてから、もう一度お試しください。';
+const pdfReselectMessage = 'PDFにアクセスできません。ファイルを選び直してください。';
+const pdfExportDestinationMessage = '端末やクラウドの保存先を選びます。';
+
+String? pdfReadMessage(String? code) => switch (code) {
+  'download_required' || 'provider_timeout' => pdfDownloadMessage,
+  'permission_lost' || 'not_found' => pdfReselectMessage,
+  'not_seekable' => 'PDFを端末に保存してから、ファイルを選び直してください。',
+  _ => null,
+};
+
 const signedPdfMessage = '電子署名付きの PDF は編集できません。';
 const protectedPdfMessage = 'パスワードで保護された PDF は編集できません（閲覧のみ対応）';
 

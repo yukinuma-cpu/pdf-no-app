@@ -89,12 +89,14 @@ Future<Uint8List> readDocumentBytes(
   FileAccessApi fileAccess,
   String documentKey, {
   int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+  int? maxKnownSizeBytes,
 }) async {
   final opened = await fileAccess.openForRead(documentKey);
   try {
     return await readFileBytesForPrint(
       File(opened.path),
       maxUnknownSizeBytes: maxUnknownSizeBytes,
+      maxKnownSizeBytes: maxKnownSizeBytes,
     );
   } finally {
     try {
@@ -113,11 +115,16 @@ Future<Uint8List> readDocumentBytes(
 Future<Uint8List> readFileBytesForPrint(
   File file, {
   int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+  int? maxKnownSizeBytes,
 }) async {
   RangeError.checkNotNegative(maxUnknownSizeBytes, 'maxUnknownSizeBytes');
   final stat = await file.stat();
   if (stat.type == FileSystemEntityType.file && stat.size > 0) {
-    return _readKnownSizeFile(file, maxUnknownSizeBytes: maxUnknownSizeBytes);
+    return _readKnownSizeFile(
+      file,
+      maxUnknownSizeBytes: maxUnknownSizeBytes,
+      maxKnownSizeBytes: maxKnownSizeBytes,
+    );
   }
   return readBoundedStreamBytes(file.openRead(), maxBytes: maxUnknownSizeBytes);
 }
@@ -148,6 +155,7 @@ Future<Uint8List> readBoundedStreamBytes(
 Future<Uint8List> _readKnownSizeFile(
   File file, {
   required int maxUnknownSizeBytes,
+  required int? maxKnownSizeBytes,
 }) async {
   final raf = await file.open();
   try {
@@ -167,6 +175,9 @@ Future<Uint8List> _readKnownSizeFile(
       );
     }
 
+    if (maxKnownSizeBytes != null && length > maxKnownSizeBytes) {
+      throw const PdfPrintException(PdfPrintFailureReason.fileTooLarge);
+    }
     final buffer = Uint8List(length);
     var offset = 0;
     while (offset < length) {

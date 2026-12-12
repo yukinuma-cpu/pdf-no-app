@@ -12,6 +12,51 @@ void main() {
   const model = MethodChannel('pdfnoapp/ocr/model');
   const codec = StandardMethodCodec();
 
+  testWidgets('OCRの戻る操作で未保存の結果を保護する', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(ocr, (_) async => {'state': 'ready'});
+    addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            return Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => OcrPage(
+                      pageCount: 2,
+                      currentPage: 1,
+                      recognizePage: (_, _) async =>
+                          OcrResult(blocks: const []),
+                    ),
+                  ),
+                ),
+                child: const Text('OCRを開く'),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('OCRを開く'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('表示中のページから'), findsOneWidget);
+    await tester.tap(find.text('表示中のページを認識'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('結果を破棄しますか？'), findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    await tester.pumpAndSettle();
+    expect(find.text('文字が見つかりませんでした。'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('破棄'));
+    await tester.pumpAndSettle();
+    expect(find.text('OCRを開く'), findsOneWidget);
+  });
+
   testWidgets(
     'signed PDF can be recognized and copied with saving unavailable',
     (tester) async {

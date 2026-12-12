@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'unsaved_edit_dialog.dart';
+
 import '../src/rust/api/compress_api.dart';
 import '../src/rust/api/imposition_api.dart';
 
@@ -202,6 +204,9 @@ Future<CompressionSettings?> askCompression(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('元のサイズ ${_size(originalSize)}'),
+            const Text(
+              '圧縮にはPDF全体を読み込むためのメモリと、作業用の空き容量が必要です。大きなPDFは分割してからお試しください。',
+            ),
             const SizedBox(height: 12),
             _choice('処理方法', lossy, const {
               false: '画質そのまま（可逆）',
@@ -247,6 +252,7 @@ Future<PdfOutputAction?> showCompressionResult(
   required int resultSize,
   required bool writable,
   String? writeBackMessage,
+  String? saveMessage,
 }) {
   final smaller = resultSize < originalSize;
   final reduction = smaller
@@ -264,6 +270,7 @@ Future<PdfOutputAction?> showCompressionResult(
     canSave: smaller,
     writable: writable,
     writeBackMessage: writeBackMessage,
+    saveMessage: saveMessage,
   );
 }
 
@@ -273,6 +280,7 @@ Future<PdfOutputAction?> showImpositionResult(
   required int excludedAnnotations,
   required bool writable,
   String? writeBackMessage,
+  String? saveMessage,
 }) => _showResult(
   context,
   title: 'ページ加工の結果',
@@ -284,6 +292,7 @@ Future<PdfOutputAction?> showImpositionResult(
   canSave: true,
   writable: writable,
   writeBackMessage: writeBackMessage,
+  saveMessage: saveMessage,
 );
 
 Future<PdfOutputAction?> _showResult(
@@ -293,34 +302,51 @@ Future<PdfOutputAction?> _showResult(
   required bool canSave,
   required bool writable,
   String? writeBackMessage,
+  String? saveMessage,
 }) => showDialog<PdfOutputAction>(
   context: context,
-  builder: (context) => AlertDialog(
-    title: Text(title),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ...content,
-        if (writeBackMessage != null) Text(writeBackMessage),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(canSave ? 'キャンセル' : '閉じる'),
+  barrierDismissible: !canSave,
+  builder: (context) {
+    Future<void> close() async {
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      if ((!canSave || await confirmDiscardPdfResult(context)) &&
+          context.mounted) {
+        Navigator.pop(context);
+      }
+    }
+
+    return PopScope(
+      canPop: !canSave,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (!didPop && ModalRoute.of(context)?.isCurrent == true) await close();
+      },
+      child: AlertDialog(
+        title: Text(title),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ...content,
+            if (writeBackMessage != null) Text(writeBackMessage),
+            if (saveMessage != null) Text(saveMessage),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: close, child: const Text('閉じる')),
+          if (canSave && writable && writeBackMessage == null)
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, PdfOutputAction.overwrite),
+              child: const Text('上書き保存'),
+            ),
+          if (canSave)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, PdfOutputAction.saveAs),
+              child: const Text('別名で保存'),
+            ),
+        ],
       ),
-      if (canSave && writable && writeBackMessage == null)
-        TextButton(
-          onPressed: () => Navigator.pop(context, PdfOutputAction.overwrite),
-          child: const Text('上書き保存'),
-        ),
-      if (canSave)
-        FilledButton(
-          onPressed: () => Navigator.pop(context, PdfOutputAction.saveAs),
-          child: const Text('別名で保存'),
-        ),
-    ],
-  ),
+    );
+  },
 );

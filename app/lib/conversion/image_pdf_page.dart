@@ -3,17 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../editor/page_edit_files.dart';
 import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/convert_api.dart';
-
-Future<Directory> conversionLibraryRoot() async {
-  final documents = await getApplicationDocumentsDirectory();
-  return Directory('${documents.path}/ライブラリ').create(recursive: true);
-}
 
 class ImagePdfOptions {
   const ImagePdfOptions(this.size, this.orientation, this.margin, this.fit);

@@ -6,7 +6,6 @@ import '../editor/page_edit_files.dart';
 import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
-import 'image_pdf_page.dart' show conversionLibraryRoot;
 
 const _maxPages = 1000;
 const _maxMillimeters = 5080;

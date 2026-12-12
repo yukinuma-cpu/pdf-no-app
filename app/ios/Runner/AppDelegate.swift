@@ -958,6 +958,14 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     let access = try acquire(key)
     do {
       if access.scoped {
+        let values = try? access.url.resourceValues(
+          forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+        )
+        if values?.isUbiquitousItem == true,
+           values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+          try? FileManager.default.startDownloadingUbiquitousItem(at: access.url)
+          throw AccessError("download_required", "Download the PDF before retrying.")
+        }
         var coordinationError: NSError?
         var readError: Error?
         NSFileCoordinator().coordinate(readingItemAt: access.url, options: [],

@@ -28,15 +28,45 @@ Future<void> _open(
 }
 
 Future<void> _choose(WidgetTester tester, String from, String to) async {
-  final selected = find.text(from).hitTestable();
-  await tester.ensureVisible(selected);
-  await tester.tap(selected);
+  await tester.ensureVisible(find.text(from));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(from).hitTestable());
   await tester.pumpAndSettle();
   await tester.tap(find.text(to).last);
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets('加工結果を閉じる前に破棄を確認する', (tester) async {
+    await _open(tester, (context) async {
+      await showImpositionResult(
+        context,
+        pages: 2,
+        excludedAnnotations: 0,
+        writable: true,
+      );
+    });
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('結果を破棄しますか？'), findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    await tester.pumpAndSettle();
+    expect(find.text('ページ加工の結果'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('破棄'));
+    await tester.pumpAndSettle();
+    expect(find.text('ページ加工の結果'), findsNothing);
+  });
+
+  testWidgets('圧縮の実行前に必要容量と分割を案内する', (tester) async {
+    await _open(tester, (context) async {
+      await askCompression(context, 64 * 1024 * 1024);
+    });
+    expect(find.textContaining('作業用の空き容量'), findsOneWidget);
+    expect(find.textContaining('分割してから'), findsOneWidget);
+  });
+
   for (final (code, message) in [
     ('original_changed', '元の PDF が変更されました。別名で保存してください。'),
     ('read_only', '元の PDF に書き込めません。別名で保存してください。'),

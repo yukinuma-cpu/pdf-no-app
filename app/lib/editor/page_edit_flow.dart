@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -15,6 +16,44 @@ import 'page_organizer.dart';
 import 'pdf_action_messages.dart';
 import 'pdf_password_protection.dart';
 import 'pdf_save_options.dart';
+
+Future<void> exportSplitPdfs(
+  BuildContext context,
+  List<String> paths,
+  Future<void> Function(String path) export,
+) async {
+  var saved = 0;
+  String? errorMessage;
+
+  void showProgress() {
+    final remaining = paths.length - saved;
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            '${errorMessage ?? ''}${paths.length} 件中 $saved 件を書き出しました。残り $remaining 件です。',
+          ),
+        ),
+        snackBarAnimationStyle: AnimationStyle.noAnimation,
+      );
+  }
+
+  try {
+    for (final path in paths) {
+      if (!context.mounted) return;
+      showProgress();
+      await export(path);
+      saved++;
+    }
+  } on PlatformException catch (error) {
+    if (error.code != 'cancelled') {
+      debugPrint('分割したPDFの書き出し: $error');
+      errorMessage = 'PDFを書き出せませんでした。 ';
+    }
+  }
+  if (context.mounted) showProgress();
+}
 
 typedef OrganizerResult = ({PageHistory history, PickedDocument? copy});
 typedef PdfSignatureCheck = Future<bool> Function({required String path});
@@ -220,9 +259,7 @@ Future<OrganizerResult?> organizePdf(
             final pageCount = history.pages.length;
             final excluded = await saveEdits();
             await prepareOutput(editedPath, pageCount, options);
-            final copy = await createPdf(options.name, (path) async {
-              await File(editedPath).copy(path);
-            });
+            final copy = await savePdfCopy(options, File(editedPath));
             if (routeContext.mounted) {
               Navigator.pop(routeContext, (history: history, copy: copy));
               notifyExcludedWidgets(excluded);
@@ -273,10 +310,10 @@ Future<OrganizerResult?> organizePdf(
                   options,
                 );
               }
-              for (final path in paths) {
-                await access.exportPdf(path);
-              }
               notifyExcludedWidgets(excluded);
+              if (routeContext.mounted) {
+                await exportSplitPdfs(routeContext, paths, access.exportPdf);
+              }
             } finally {
               await output.delete(recursive: true);
             }

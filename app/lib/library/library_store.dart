@@ -3,7 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import 'package:path_provider/path_provider.dart';
+
 import '../platform/file_access.dart';
+
+Future<Directory> conversionLibraryRoot() async {
+  final documents = await getApplicationDocumentsDirectory();
+  return Directory('${documents.path}/ライブラリ').create(recursive: true);
+}
 
 typedef LibraryRelocation = Future<void> Function(
   Map<String, PickedDocument> documents,

@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
-import 'image_pdf_page.dart';
+import '../library/library_store.dart';
 
 Future<void> showImageExport(
   BuildContext context, {

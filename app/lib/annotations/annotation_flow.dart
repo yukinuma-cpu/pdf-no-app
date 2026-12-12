@@ -247,8 +247,14 @@ Future<AnnotationEditResult?> editAnnotations(
     return routeResult is AnnotationEditResult ? routeResult : null;
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            pdfReadMessage(pdfErrorCode(error)) ??
+                annotationErrorMessage(error),
+          ),
+        ),
+      );
     }
     return null;
   } finally {

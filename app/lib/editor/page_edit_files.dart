@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
 import 'page_history.dart';
+import 'pdf_save_options.dart';
 
 typedef SavedPdfValidator = Future<bool> Function(String path, int pageCount);
 
@@ -85,6 +87,25 @@ Future<PickedDocument> createPdf(
     await directory.delete(recursive: true);
     rethrow;
   }
+}
+
+Future<PickedDocument> savePdfCopy(PdfSaveOptions options, File source) async {
+  if (options.destination == PdfSaveDestination.library) {
+    final root = await conversionLibraryRoot();
+    final store = LibraryStore(IoLibraryFileSystem(root));
+    final relative = await store.importPdf(
+      source.path,
+      '',
+      pdfName(options.name),
+    );
+    return PickedDocument(
+      documentKey: File('${root.path}/$relative').uri.toString(),
+      displayName: relative,
+    );
+  }
+  return createPdf(options.name, (path) async {
+    await source.copy(path);
+  });
 }
 
 Future<int> writePageEdits(
