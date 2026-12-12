@@ -87,19 +87,12 @@ class GoogleMobileAdsGateway implements AdsGateway {
       return const AdRequest(nonPersonalizedAds: true);
     }
     final generation = _bannerRequestGeneration;
-    debugPrint(
-      '[att-diag] configure start gen=$generation pending=${_trackingResolution != null}',
-    );
     final pending = _trackingResolution ??= _resolveTracking(generation)
         .whenComplete(() => _trackingResolution = null);
     final status = await pending;
-    debugPrint(
-      '[att-diag] status=$status gen=$generation now=$_bannerRequestGeneration',
-    );
     if (generation != _bannerRequestGeneration) return null;
     final authorized = status == 'authorized';
     await MobileAds.instance.setSameAppKeyEnabled(authorized);
-    debugPrint('[att-diag] sameAppKey set $authorized');
     if (status == 'inactive') return null;
     // Leave NPA unset when authorized so the SDK applies UMP's choices.
     return AdRequest(nonPersonalizedAds: authorized ? null : true);

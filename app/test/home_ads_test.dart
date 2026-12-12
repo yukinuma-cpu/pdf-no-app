@@ -279,6 +279,18 @@ void main() {
     },
   );
 
+  Future<void> untilRequests(
+    WidgetTester tester,
+    _Fixture fixture,
+    int count,
+  ) async {
+    for (var i = 0; i < 20; i++) {
+      if (fixture.adsGateway.configuredRequests.length >= count) return;
+      await tester.idle();
+      await tester.pump();
+    }
+  }
+
   void fakeChannels({
     required String Function() status,
     required String Function() request,
@@ -399,8 +411,9 @@ void main() {
 
       active = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      // Finish the channel replies and banner load before settling frames.
-      await tester.idle();
+      // Resume runs three channel round trips (status, request,
+      // setSameAppKeyEnabled) before the banner request exists.
+      await untilRequests(tester, fixture, 1);
       expect(
         fixture.adsGateway.configuredRequests.single.nonPersonalizedAds,
         isTrue,
@@ -413,7 +426,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       active = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.idle();
+      await untilRequests(tester, fixture, 2);
       await tester.pumpAndSettle();
       expect(requests, 1);
       expect(fixture.adsGateway.configuredRequests, hasLength(2));
