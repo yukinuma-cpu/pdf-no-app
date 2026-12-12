@@ -855,6 +855,15 @@ class WorkspacePageState extends State<WorkspacePage> {
                     itemHeight: null,
                     isExpanded: true,
                     value: settings.bindingDirection,
+                    // Disabled in single-page layout: keep the text readable
+                    // (WCAG contrast) and say when it applies.
+                    disabledHint: Text(
+                      '綴じ方向: ${bindingDirectionLabel(settings.bindingDirection)}'
+                      '（見開き表示で変更できます）',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                     items: [
                       for (final direction in BindingDirection.values)
                         DropdownMenuItem(
