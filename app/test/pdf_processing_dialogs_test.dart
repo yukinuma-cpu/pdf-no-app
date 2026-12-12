@@ -28,9 +28,9 @@ Future<void> _open(
 }
 
 Future<void> _choose(WidgetTester tester, String from, String to) async {
-  final selected = find.text(from).hitTestable();
-  await tester.ensureVisible(selected);
-  await tester.tap(selected);
+  await tester.ensureVisible(find.text(from));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(from).hitTestable());
   await tester.pumpAndSettle();
   await tester.tap(find.text(to).last);
   await tester.pumpAndSettle();
