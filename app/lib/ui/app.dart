@@ -1038,6 +1038,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 
   void _refreshBanner() {
+    debugPrint('[att-diag] refresh loading=$_loading');
     _clearBanner();
     if (_loading) {
       _refreshPending = true;
@@ -1047,6 +1048,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 
   Future<void> _loadBanner() async {
+    debugPrint('[att-diag] load loading=$_loading h=$_reservedHeight ready=${widget.controller.adsReady.value} can=${widget.controller.canRequestAds.value}');
     if (_loading ||
         _reservedHeight <= 0 ||
         !widget.controller.adsReady.value ||
@@ -1056,6 +1058,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     _loading = true;
     try {
       final banner = await widget.controller.loadAdaptiveBanner(widget.width);
+      debugPrint('[att-diag] loaded banner=${banner != null}');
       if (!mounted ||
           widget.controller.purchases.adsRemoved.value ||
           !widget.controller.adsReady.value ||
