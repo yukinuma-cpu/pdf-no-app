@@ -66,9 +66,19 @@ class Report:
 
 
 SHIPPED_ABIS = ("arm64-v8a", "x86_64")
+# Every shipped ABI must carry these (Dart AOT, engine, Rust core, PDFium and
+# the native bridges). A missing one means the app cannot start or open PDFs.
+REQUIRED_LIBRARIES = (
+    "libapp.so",
+    "libflutter.so",
+    "librust_lib_pdf_no_app.so",
+    "libpdfium.so",
+    "libpdfrx_pdfium_gate.so",
+    "libdartjni.so",
+)
 
 
-def audit_archive(path, report):
+def audit_archive(path, report, expected_abis):
     report.lines.extend([f"## {path.name}", ""])
     prefix = "base/" if path.suffix == ".aab" else ""
     with ZipFile(path) as archive:
@@ -84,6 +94,14 @@ def audit_archive(path, report):
     report.table("Native libraries", ("Archive entry", "Bytes", "Compressed bytes"), [
         (entry.filename, entry.file_size, entry.compress_size) for entry in libraries
     ] or [("None", "—", "—")])
+    present = {
+        (PurePosixPath(entry.filename).parent.name, PurePosixPath(entry.filename).name)
+        for entry in libraries
+    }
+    for abi in expected_abis:
+        for name in REQUIRED_LIBRARIES:
+            if (abi, name) not in present:
+                report.errors.append(f"{path.name}: missing {abi}/{name}")
     for entry in libraries:
         if DEBUG_LIBRARY.fullmatch(PurePosixPath(entry.filename).name):
             report.errors.append(f"{path.name}: debug-only library {entry.filename}")
@@ -179,8 +197,10 @@ def audit_android(build, report):
         for abi in SHIPPED_ABIS
     )
     for path in paths:
+        # The bundle carries every shipped ABI; a split APK carries its own only.
+        abis = SHIPPED_ABIS if path.suffix == ".aab" else (path.name.removeprefix("app-").removesuffix("-release.apk"),)
         try:
-            audit_archive(path, report)
+            audit_archive(path, report, abis)
             if path.suffix == ".apk":
                 audit_manifest(path, report)
         except (OSError, BadZipFile, ValueError, subprocess.CalledProcessError) as error:
