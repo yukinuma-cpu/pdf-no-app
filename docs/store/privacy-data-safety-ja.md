@@ -114,7 +114,7 @@ Android の広告 ID を OS 設定で削除すると SDK が有効な広告 ID �
 |---|---|---|
 | このアプリまたはサードパーティパートナーはデータを収集しますか？ | **はい** | ホーム画面の Google Mobile Ads SDK と UMP がデータを収集する場合があります。データ型と利用目的は §2.2(B) を参照。 |
 | トラッキング（Data Used to Track You）を行いますか？ | **はい（#96）** | Apple の ATT を許可したユーザーについて、Device ID をトラッキングに使用します。 |
-| `PrivacyInfo.xcprivacy`（Privacy Manifest）の確認 | **配布版で照合** | develop に Runner の `PrivacyInfo.xcprivacy`、追跡対象の Podfile / Podfile.lock はありません。PR #155 の SDK 同梱マニフェストの CI 記録は §2.2(B′) 参照。【要確認】配布アーカイブの SDK マニフェストと Xcode Privacy Report で関連付け・目的・トラッキング・Required Reason API を照合します。 |
+| `PrivacyInfo.xcprivacy`（Privacy Manifest）の確認 | **Runner の宣言を追加済み。配布版で照合** | [Runner のマニフェスト](../../app/ios/Runner/PrivacyInfo.xcprivacy)では、アプリ本体のトラッキングを `false`、トラッキングドメインと収集データ型を空配列とし、Required Reason API を 3 区分で申告しています。[理由コードと呼び出し箇所](../changes/ios-privacy-manifest.md)を参照。広告 SDK の収集・トラッキングの申告には SDK 同梱のマニフェストを使用します（PR #155 の CI 記録は §2.2(B′) 参照）。【要確認】配布アーカイブで Runner と SDK の同梱マニフェストを確認し、Xcode Privacy Report で関連付け・目的・トラッキング・Required Reason API を照合します。 |
 | 子ども向け（Kids Category）に該当しますか？ | **【要確認・本人】** | 対象年齢・Kids Category（#137） |
 
 ---
