@@ -185,10 +185,19 @@ impl EmbeddedFont {
     }
 
     pub fn embed(&self, document: &mut Document) -> Result<ObjectId, AnnotationError> {
+        self.embed_with_maps(document, "Identity-H".into(), &self.unicode)
+    }
+
+    fn embed_with_maps(
+        &self,
+        document: &mut Document,
+        encoding: Object,
+        unicode: &BTreeMap<u16, char>,
+    ) -> Result<ObjectId, AnnotationError> {
         let font_name = subset_name(document)?;
         // subsetter emits CID-keyed CFF and drops the OpenType cmap. Embed the
-        // standalone CFF as CIDFontType0C (ISO 32000-1 §9.9), with the PDF's
-        // Identity-H CMap supplying character code → CID.
+        // standalone CFF as CIDFontType0C (ISO 32000-1 §9.9). The supplied
+        // encoding CMap determines the character code to CID mapping.
         let mut font_file = Stream::new(
             dictionary! { "Subtype" => "CIDFontType0C" },
             self.cff.clone(),
@@ -225,7 +234,7 @@ impl EmbeddedFont {
         )?;
         let unicode_id = add_object(
             document,
-            Stream::new(Dictionary::new(), self.to_unicode().into_bytes()).into(),
+            Stream::new(Dictionary::new(), Self::to_unicode(unicode).into_bytes()).into(),
         )?;
         add_object(
             document,
@@ -233,7 +242,7 @@ impl EmbeddedFont {
                 "Type" => "Font",
                 "Subtype" => "Type0",
                 "BaseFont" => font_name.as_str(),
-                "Encoding" => "Identity-H",
+                "Encoding" => encoding,
                 "DescendantFonts" => vec![Object::Reference(descendant_id)],
                 "ToUnicode" => unicode_id,
             }
@@ -241,14 +250,14 @@ impl EmbeddedFont {
         )
     }
 
-    fn to_unicode(&self) -> String {
+    fn to_unicode(unicode: &BTreeMap<u16, char>) -> String {
         let mut cmap = String::from(concat!(
             "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n",
             "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n",
             "/CMapName /FreeText-UCS def\n/CMapType 2 def\n",
             "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
         ));
-        let entries: Vec<_> = self.unicode.iter().collect();
+        let entries: Vec<_> = unicode.iter().collect();
         for chunk in entries.chunks(100) {
             let _ = writeln!(cmap, "{} beginbfchar", chunk.len());
             for (&cid, &ch) in chunk.iter().copied() {
@@ -262,6 +271,89 @@ impl EmbeddedFont {
         }
         cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
         cmap
+    }
+}
+
+/// Maps the recognition text independently of glyph aliases and fallback
+/// glyphs. The encoding CMap points to the existing subset's CIDs, while
+/// ToUnicode maps each character code to its original Unicode scalar.
+pub struct InvisibleTextFont {
+    font: EmbeddedFont,
+    codes: BTreeMap<char, u16>,
+}
+
+impl InvisibleTextFont {
+    pub fn prepare(bytes: &[u8], text: &str) -> Result<Self, AnnotationError> {
+        let font = EmbeddedFont::prepare(bytes, text)?;
+        let codes = font
+            .glyphs
+            .keys()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .zip(1..)
+            .map(|(ch, code)| {
+                u16::try_from(code)
+                    .map(|code| (ch, code))
+                    .map_err(invalid_font)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { font, codes })
+    }
+
+    pub fn metrics(&self) -> &EmbeddedFont {
+        &self.font
+    }
+
+    pub fn encode_line(&self, line: &str, out: &mut String) -> Result<(), AnnotationError> {
+        out.push('<');
+        for ch in line.chars() {
+            let code = self
+                .codes
+                .get(&ch)
+                .ok_or_else(|| invalid_font("missing OCR character code"))?;
+            let _ = write!(out, "{code:04X}");
+        }
+        out.push_str("> Tj\n");
+        Ok(())
+    }
+
+    pub fn embed(&self, document: &mut Document) -> Result<ObjectId, AnnotationError> {
+        let mut cmap = String::from(concat!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n",
+            "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> def\n",
+            "/CMapName /PdfAppOCR-H def\n/CMapType 1 def\n/WMode 0 def\n",
+            "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+        ));
+        let entries: Vec<_> = self.codes.iter().collect();
+        for chunk in entries.chunks(100) {
+            let _ = writeln!(cmap, "{} begincidchar", chunk.len());
+            for (ch, code) in chunk {
+                let _ = writeln!(cmap, "<{code:04X}> {}", self.font.glyphs[ch].cid);
+            }
+            cmap.push_str("endcidchar\n");
+        }
+        cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+        let encoding = add_object(
+            document,
+            Stream::new(
+                dictionary! {
+                    "Type" => "CMap",
+                    "CMapName" => "PdfAppOCR-H",
+                    "WMode" => 0,
+                    "CIDSystemInfo" => dictionary! {
+                        "Registry" => Object::string_literal("Adobe"),
+                        "Ordering" => Object::string_literal("Identity"),
+                        "Supplement" => 0,
+                    },
+                },
+                cmap.into_bytes(),
+            )
+            .into(),
+        )?;
+        let unicode = self.codes.iter().map(|(&ch, &code)| (code, ch)).collect();
+        self.font
+            .embed_with_maps(document, encoding.into(), &unicode)
     }
 }
 

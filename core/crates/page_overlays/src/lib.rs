@@ -17,6 +17,9 @@ use engine_lopdf::LopdfEditor;
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use pdfapp_core::editor::EditError;
 
+mod searchable_text;
+pub use searchable_text::{add_searchable_text, SearchableLine, SearchablePage};
+
 const DEFAULT_FONT: &[u8] =
     include_bytes!("../../../../app/rust/assets/fonts/NotoSansJP-Regular.otf");
 

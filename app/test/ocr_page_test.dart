@@ -1,12 +1,71 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 import 'package:pdf_no_app/ocr/ocr_page.dart';
 
 void main() {
   const ocr = MethodChannel('pdfnoapp/ocr');
   const model = MethodChannel('pdfnoapp/ocr/model');
   const codec = StandardMethodCodec();
+
+  testWidgets('searchable export reports progress and supports cancellation', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(ocr, (_) async => {'state': 'ready'});
+    addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
+    final pending = Completer<void>();
+    var saves = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OcrPage(
+          pageCount: 1,
+          currentPage: 1,
+          recognizePage: (_, _) async => OcrResult(
+            imageSize: const Size(100, 100),
+            blocks: [
+              OcrBlock(
+                text: '日本語',
+                confidence: 1,
+                direction: OcrWritingDirection.horizontal,
+                corners: const [
+                  Offset(10, 10),
+                  Offset(90, 10),
+                  Offset(90, 30),
+                  Offset(10, 30),
+                ],
+              ),
+            ],
+          ),
+          saveSearchable: (_, results, job, progress) async {
+            expect(results[1]?.text, '日本語');
+            progress(1, 1);
+            if (++saves == 1) await pending.future;
+            job.checkCancelled();
+            return '既存のテキストがある 1 ページをスキップしました。';
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('表示中のページを認識'));
+    await tester.pumpAndSettle();
+    final save = find.text('検索可能な PDF として保存');
+    await tester.tap(save);
+    await tester.pump();
+    expect(find.text('1 / 1 ページを確認中'), findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('保存をキャンセルしました。'), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('既存のテキストがある 1 ページをスキップしました。'), findsOneWidget);
+  });
 
   testWidgets('OCR waits for Download, then copies the page and full text', (
     tester,
@@ -117,5 +176,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Google Play 開発者サービス'), findsOneWidget);
     expect(find.text('OCR モデルをダウンロード'), findsNothing);
+  });
+
+  testWidgets('searchable save passes recognized geometry and blocks repeats', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(ocr, (_) async => {'state': 'ready'});
+    addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
+    final result = OcrResult(
+      imageSize: const Size(100, 200),
+      blocks: [
+        OcrBlock(
+          text: '日本語',
+          corners: const [
+            Offset(10, 10),
+            Offset(50, 10),
+            Offset(50, 20),
+            Offset(10, 20),
+          ],
+          direction: OcrWritingDirection.horizontal,
+          confidence: 1.0,
+        ),
+      ],
+    );
+    final firstSave = Completer<String?>();
+    final received = <Map<int, OcrResult>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OcrPage(
+          pageCount: 2,
+          currentPage: 2,
+          recognizePage: (_, _) async => result,
+          saveSearchable: (_, results, _, _) async {
+            received.add(results);
+            if (received.length == 1) return firstSave.future;
+            return null;
+          },
+        ),
+      ),
+    );
+    final label = find.text('検索可能な PDF として保存');
+    await tester.pumpAndSettle();
+    expect(label, findsNothing);
+    await tester.tap(find.text('表示中のページを認識'));
+    await tester.pumpAndSettle();
+    await tester.tap(label);
+    await tester.pump();
+    expect(received, [
+      {2: result},
+    ]);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.ancestor(of: label, matching: find.byType(OutlinedButton)),
+          )
+          .onPressed,
+      isNull,
+    );
+    firstSave.completeError(StateError('fake write error'));
+    await tester.pumpAndSettle();
+    expect(find.text('検索可能な PDF を保存できませんでした。'), findsOneWidget);
+    await tester.tap(label);
+    await tester.pumpAndSettle();
+    expect(received, [
+      {2: result},
+      {2: result},
+    ]);
+    expect(find.text('日本語'), findsOneWidget);
   });
 }
