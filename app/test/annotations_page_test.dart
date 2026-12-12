@@ -71,6 +71,12 @@ class _Store implements AnnotationStore {
       borderColor: annotation.borderColor,
       icon: annotation.icon,
       unsupportedSubtype: annotation.unsupportedSubtype,
+      interiorColor: annotation.interiorColor,
+      lineStart: annotation.lineStart,
+      lineEnd: annotation.lineEnd,
+      lineStartEnding: annotation.lineStartEnding,
+      lineEndEnding: annotation.lineEndEnding,
+      stampPreset: annotation.stampPreset,
     );
     return id;
   }
@@ -918,6 +924,134 @@ void main() {
       tester.widget<IconButton>(_button('青、線幅 2 pt、不透明度 100%')).isSelected,
       isTrue,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('creates shapes and stamps through the 320 dp toolbar', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _Store();
+    await _open(tester, store, rotated: true);
+    final canvas = find.byKey(_canvas);
+    for (final (label, subtype) in [
+      ('四角形', AnnotationSubtype.square),
+      ('楕円', AnnotationSubtype.circle),
+      ('直線', AnnotationSubtype.line),
+      ('矢印', AnnotationSubtype.line),
+    ]) {
+      await tester.tap(find.byTooltip('図形'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+
+      final origin = tester.getCenter(canvas) - const Offset(30, 20);
+      final delta = subtype == AnnotationSubtype.line
+          ? const Offset(60, 0)
+          : const Offset(60, 40);
+      await tester.dragFrom(origin, delta);
+      await tester.pumpAndSettle();
+      final created = store.rows.values.last;
+      expect(created.subtype, subtype);
+      expect(created.color, isNotNull);
+      expect(created.borderWidth, greaterThan(0));
+      expect(created.lineEndEnding, label == '矢印' ? 'OpenArrow' : null);
+      if (subtype == AnnotationSubtype.line) {
+        expect(created.lineStart!.x, closeTo(created.lineEnd!.x, .01));
+        expect(created.lineStart!.y, lessThan(created.lineEnd!.y));
+        expect(created.rect.x2, greaterThan(created.rect.x1));
+      }
+    }
+
+    for (final label in ['確認済', '承認', '済', '重要', '下書き']) {
+      await tester.tap(find.byTooltip('スタンプ'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(canvas);
+      await tester.pumpAndSettle();
+      final stamp = store.rows.values.last;
+      expect(stamp.subtype, AnnotationSubtype.stamp);
+      expect(stamp.stampPreset, label);
+      expect(stamp.rect.x2 - stamp.rect.x1, closeTo(96, .01));
+      expect(stamp.rect.y2 - stamp.rect.y1, closeTo(32, .01));
+    }
+    expect(store.rows, hasLength(9));
+    final lastStamp = store.rows.values.last;
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    final deleteStamp = find.byKey(
+      ValueKey('annotation-delete-${lastStamp.id}'),
+    );
+    await tester.scrollUntilVisible(deleteStamp, 140);
+    await tester.tap(deleteStamp);
+    await _showRoute(tester);
+    expect(store.rows, hasLength(8));
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows[lastStamp.id]?.stampPreset, '下書き');
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows, hasLength(8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('moves and deletes an arrow with undo and redo', (tester) async {
+    final store = _Store();
+    await _open(tester, store);
+    final canvas = find.byKey(_canvas);
+    await tester.tap(find.byTooltip('図形'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('矢印'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(
+      tester.getCenter(canvas) - const Offset(30, 0),
+      const Offset(60, 0),
+    );
+    await tester.pumpAndSettle();
+    final original = store.rows.values.single;
+
+    await tester.tap(_button('元に戻す'));
+    await tester.pumpAndSettle();
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('やり直す'));
+    await tester.pumpAndSettle();
+    expect(store.rows.values.single.rect, original.rect);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(find.byKey(ValueKey('annotation-move-${original.id}')));
+    await _showRoute(tester);
+    expect(find.text('注釈をドラッグして移動'), findsOneWidget);
+    await tester.drag(canvas, const Offset(0, 50));
+    await _showRoute(tester);
+    final moved = store.rows.values.single;
+    expect(moved.lineStart!.y, lessThan(original.lineStart!.y));
+    expect(
+      moved.lineEnd!.y - original.lineEnd!.y,
+      closeTo(moved.lineStart!.y - original.lineStart!.y, .01),
+    );
+    expect(moved.lineEndEnding, 'OpenArrow');
+
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, original.rect);
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, moved.rect);
+
+    await tester.tap(_button('注釈一覧'));
+    await _showRoute(tester);
+    await tester.tap(find.byKey(ValueKey('annotation-delete-${original.id}')));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
+    await tester.tap(_button('元に戻す'));
+    await _showRoute(tester);
+    expect(store.rows.values.single.rect, moved.rect);
+    await tester.tap(_button('やり直す'));
+    await _showRoute(tester);
+    expect(store.rows, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

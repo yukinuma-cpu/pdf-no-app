@@ -37,11 +37,67 @@ Future<PickedDocument?> pickAndCreateImagePdf(
   ImagePickerApi picker, {
   ImagePdfBuilder build = buildImagePdf,
 }) async {
+  final scanner = picker is DocumentScannerApi
+      ? picker as DocumentScannerApi
+      : null;
+  var scan = false;
+  if (scanner != null) {
+    final choice = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('画像を選択'),
+              onTap: () => Navigator.of(sheetContext).pop(false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: const Text('スキャン'),
+              onTap: () => Navigator.of(sheetContext).pop(true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !context.mounted) return null;
+    scan = choice;
+  }
   final List<PickedImage> images;
   try {
-    images = await picker.pickImages();
+    images = scan ? await scanner!.scanImages() : await picker.pickImages();
   } on PlatformException catch (error) {
-    if (error.code != 'cancelled' && context.mounted) {
+    if (!context.mounted) return null;
+    if (scan) {
+      final message = switch (error.code) {
+        'cancelled' => 'スキャンをキャンセルしました。',
+        'scan_permission' => 'スキャンするには、設定でカメラへのアクセスを許可してください。',
+        _ => error.message ?? 'スキャンできませんでした。',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: error.code == 'scan_permission'
+              ? SnackBarAction(
+                  label: '設定を開く',
+                  onPressed: () async {
+                    try {
+                      await scanner!.openCameraSettings();
+                    } on PlatformException {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('設定を開けませんでした。')),
+                        );
+                      }
+                    }
+                  },
+                )
+              : null,
+        ),
+      );
+    } else if (error.code != 'cancelled') {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(

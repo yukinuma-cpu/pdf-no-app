@@ -13,6 +13,7 @@ import '../signature/signature_placement.dart';
 import '../signature/signature_store.dart';
 import 'annotation_errors.dart';
 import 'annotation_geometry.dart';
+import 'annotation_shapes.dart';
 import 'annotation_text.dart';
 import 'pen_preset_toolbar.dart';
 import 'pen_presets.dart';
@@ -46,7 +47,18 @@ const _shortcuts = <ShortcutActivator, Intent>{
   SingleActivator(LogicalKeyboardKey.keyY, control: true): _RedoIntent(),
 };
 
-enum _Tool { note, ink, freeText, highlight, underline, strikeOut, signature }
+enum _Tool {
+  note,
+  ink,
+  freeText,
+  highlight,
+  underline,
+  strikeOut,
+  signature,
+  shape,
+  stamp,
+  move,
+}
 
 enum _AnnotationColor {
   red('赤', ColorDto(r: 1, g: 0, b: 0)),
@@ -112,6 +124,9 @@ class _AnnotationsPageState<T extends Object>
     extends State<AnnotationsPage<T>> {
   late int _page = widget.initialPage.clamp(0, widget.pages.length - 1);
   _Tool? _tool;
+  ShapeTool _shape = ShapeTool.square;
+  StampTool _stamp = StampTool.confirmed;
+  AnnotationDto? _selectedShape;
   PenPresets _presets = PenPresets.defaults();
   bool _loadingPresets = false;
   bool _savingPresets = false;
@@ -125,7 +140,7 @@ class _AnnotationsPageState<T extends Object>
       _presets.strikeOut.active(PresetTool.strikeOut);
 
   PresetTool? get _presetTool => switch (_tool) {
-    _Tool.ink => PresetTool.ink,
+    _Tool.ink || _Tool.shape => PresetTool.ink,
     _Tool.highlight => PresetTool.highlight,
     _Tool.underline => PresetTool.underline,
     _Tool.strikeOut => PresetTool.strikeOut,
@@ -170,7 +185,9 @@ class _AnnotationsPageState<T extends Object>
       _tool == _Tool.freeText ||
       _tool == _Tool.highlight ||
       _tool == _Tool.underline ||
-      _tool == _Tool.strikeOut;
+      _tool == _Tool.strikeOut ||
+      _tool == _Tool.shape ||
+      _tool == _Tool.move;
 
   AnnotationSubtype? get _markupSubtype => switch (_tool) {
     _Tool.highlight => AnnotationSubtype.highlight,
@@ -352,6 +369,7 @@ class _AnnotationsPageState<T extends Object>
   Future<void> _redo() => _applyHistory(widget.store.redo);
 
   Future<void> _applyHistory(Future<bool> Function() step) => _run(() async {
+    _clearMoveSelection();
     final changed = await step();
     final request = ++_historyRequest;
     final canUndo = await widget.store.canUndo();
@@ -424,6 +442,7 @@ class _AnnotationsPageState<T extends Object>
 
   void _move(int page) {
     _resetView();
+    _clearMoveSelection();
     setState(() {
       _page = page;
       _notes = {};
@@ -687,17 +706,62 @@ class _AnnotationsPageState<T extends Object>
     );
   });
 
+  AnnotationDto? _shapeBetween(PointDto start, PointDto end) {
+    final preset = _inkPreset;
+    return _shape.annotation(
+      page: _page,
+      start: start,
+      end: end,
+      color: preset.pdfColor,
+      opacity: preset.opacity,
+      width: preset.width.toDouble(),
+    );
+  }
+
+  void _clearMoveSelection() {
+    if (_tool == _Tool.move) {
+      setState(() {
+        _selectedShape = null;
+        _tool = null;
+      });
+    }
+  }
+
+  Future<void> _commitMove(AnnotationDto moved) => _run(() async {
+    await widget.store.update(moved);
+    if (!mounted) return;
+    _clearMoveSelection();
+    setState(() {
+      _pageSyncRequest++;
+      _dirty = true;
+      _added[moved.id] = moved;
+    });
+    await _syncHistory();
+    final refresh = widget.refreshPreview;
+    if (refresh != null) {
+      await refresh();
+      if (mounted) {
+        setState(_added.clear);
+      }
+    }
+  });
+
   void _updateDrag(PointDto point) {
     final start = _dragStart;
     if (start == null) {
       return;
     }
-    _draft.value = _tool == _Tool.freeText
-        ? _AnnotationDraft(box: pdfRectBetween(start, point))
-        : _AnnotationDraft(
-            markup: _selection(start, point),
-            markupSubtype: _markupSubtype,
-          );
+    _draft.value = switch (_tool) {
+      _Tool.freeText => _AnnotationDraft(box: pdfRectBetween(start, point)),
+      _Tool.shape => _AnnotationDraft(shape: _shapeBetween(start, point)),
+      _Tool.move => _AnnotationDraft(
+        shape: _selectedShape?.translated(start, point, _geometry.cropBox),
+      ),
+      _ => _AnnotationDraft(
+        markup: _selection(start, point),
+        markupSubtype: _markupSubtype,
+      ),
+    };
     _drawing.value = true;
   }
 
@@ -728,7 +792,16 @@ class _AnnotationsPageState<T extends Object>
     if (start == null) {
       return;
     }
-    if (_tool == _Tool.freeText) {
+    if (_tool == _Tool.shape) {
+      final shape = _shapeBetween(start, end);
+      if (shape != null) _run(() => _add(shape));
+    } else if (_tool == _Tool.move) {
+      final selected = _selectedShape;
+      if (selected != null) {
+        final moved = selected.translated(start, end, _geometry.cropBox);
+        if (moved.rect != selected.rect) _commitMove(moved);
+      }
+    } else if (_tool == _Tool.freeText) {
       final rect = pdfRectBetween(start, end);
       if (rect.x2 > rect.x1 && rect.y2 > rect.y1) {
         _addFreeText(rect);
@@ -812,7 +885,7 @@ class _AnnotationsPageState<T extends Object>
     if (!mounted) {
       return;
     }
-    final id = await showModalBottomSheet<String>(
+    final action = await showModalBottomSheet<({String id, bool move})>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -854,14 +927,28 @@ class _AnnotationsPageState<T extends Object>
                                 onPressed: () =>
                                     _changeAnnotationColor(annotation),
                               ),
+                            if (annotation.isShapeOrStamp)
+                              IconButton(
+                                key: ValueKey(
+                                  'annotation-move-${annotation.id}',
+                                ),
+                                tooltip: '移動',
+                                icon: const Icon(Icons.open_with),
+                                onPressed: () => Navigator.pop(context, (
+                                  id: annotation.id,
+                                  move: true,
+                                )),
+                              ),
                             IconButton(
                               key: ValueKey(
                                 'annotation-delete-${annotation.id}',
                               ),
                               tooltip: '削除',
                               icon: const Icon(Icons.delete_outline),
-                              onPressed: () =>
-                                  Navigator.pop(context, annotation.id),
+                              onPressed: () => Navigator.pop(context, (
+                                id: annotation.id,
+                                move: false,
+                              )),
                             ),
                           ],
                         ),
@@ -871,9 +958,21 @@ class _AnnotationsPageState<T extends Object>
         ),
       ),
     );
-    if (!mounted || id == null) {
+    if (!mounted || action == null) {
       return;
     }
+    final id = action.id;
+    if (action.move) {
+      _cancelGesture();
+      setState(() {
+        _tool = _Tool.move;
+        _selectedShape = annotations.firstWhere((item) => item.id == id);
+        _signature = null;
+        _signatureRect.value = null;
+      });
+      return;
+    }
+    if (_selectedShape?.id == id) _clearMoveSelection();
     await widget.store.delete(page, id);
     if (!mounted) {
       return;
@@ -930,6 +1029,7 @@ class _AnnotationsPageState<T extends Object>
     _cancelGesture();
     setState(() {
       _tool = _tool == tool ? null : tool;
+      _selectedShape = null;
       _signature = null;
       _signatureRect.value = null;
     });
@@ -974,6 +1074,7 @@ class _AnnotationsPageState<T extends Object>
     }
     setState(() {
       _tool = _Tool.signature;
+      _selectedShape = null;
       _signature = SignaturePlacement(signature);
       _signatureRect.value = null;
     });
@@ -1036,6 +1137,19 @@ class _AnnotationsPageState<T extends Object>
     if (_pointers.length == 1) {
       final inside = page.contains(_transform.toScene(event.localPosition));
       _pressStart = inside || _tool == _Tool.note ? event.localPosition : null;
+      final selected = _selectedShape;
+      if (selected != null) {
+        final target = localFromPdfRect(
+          selected.rect,
+          _geometry,
+          page.size,
+        ).inflate(kTouchSlop / _transform.value.getMaxScaleOnAxis());
+        if (!target.contains(
+          _transform.toScene(event.localPosition) - page.topLeft,
+        )) {
+          _pressStart = null;
+        }
+      }
       _dragged = false;
       if (_tool == _Tool.signature) {
         _startSignatureDrag(event, page);
@@ -1242,6 +1356,8 @@ class _AnnotationsPageState<T extends Object>
       } else if (_tool == _Tool.note &&
           page.contains(_transform.toScene(start))) {
         _addNote(point);
+      } else if (_tool == _Tool.stamp) {
+        _run(() => _add(_stamp.annotation(_page, point, _geometry)));
       } else if (_tool == _Tool.freeText) {
         _addFreeText(
           anchoredAnnotationRect(point, _geometry, const Size(160, 48)),
@@ -1324,12 +1440,15 @@ class _AnnotationsPageState<T extends Object>
                     child: CustomPaint(
                       foregroundPainter: _AnnotationOverlay(
                         geometry: _geometry,
-                        annotations: [
-                          ..._added.values.where((item) => item.page == _page),
-                          ..._notes.values,
-                        ],
+                        annotations: {
+                          for (final entry in _added.entries)
+                            if (entry.value.page == _page)
+                              entry.key: entry.value,
+                          ..._notes,
+                        },
                         zoom: matrix.getMaxScaleOnAxis(),
                         draft: _draft,
+                        selectedShape: _selectedShape,
                         signature: _signature,
                         signatureRect: _signatureRect,
                         inkPreset: _inkPreset,
@@ -1519,6 +1638,52 @@ class _AnnotationsPageState<T extends Object>
                               : null,
                           icon: const Icon(Icons.strikethrough_s),
                         ),
+                        PopupMenuButton<ShapeTool>(
+                          tooltip: '図形',
+                          enabled: idle && !_loadingPresets,
+                          icon: Icon(
+                            _tool == _Tool.shape
+                                ? Icons.category
+                                : Icons.category_outlined,
+                          ),
+                          initialValue: _tool == _Tool.shape ? _shape : null,
+                          onSelected: (shape) {
+                            if (_tool != _Tool.shape || _shape == shape) {
+                              _selectTool(_Tool.shape);
+                            }
+                            setState(() => _shape = shape);
+                          },
+                          itemBuilder: (context) => [
+                            for (final shape in ShapeTool.values)
+                              PopupMenuItem(
+                                value: shape,
+                                child: Text(shape.label),
+                              ),
+                          ],
+                        ),
+                        PopupMenuButton<StampTool>(
+                          tooltip: 'スタンプ',
+                          enabled: idle,
+                          icon: Icon(
+                            _tool == _Tool.stamp
+                                ? Icons.approval
+                                : Icons.approval_outlined,
+                          ),
+                          initialValue: _tool == _Tool.stamp ? _stamp : null,
+                          onSelected: (stamp) {
+                            if (_tool != _Tool.stamp || _stamp == stamp) {
+                              _selectTool(_Tool.stamp);
+                            }
+                            setState(() => _stamp = stamp);
+                          },
+                          itemBuilder: (context) => [
+                            for (final stamp in StampTool.values)
+                              PopupMenuItem(
+                                value: stamp,
+                                child: Text(stamp.label),
+                              ),
+                          ],
+                        ),
                         IconButton(
                           tooltip: '署名',
                           isSelected: _tool == _Tool.signature,
@@ -1533,6 +1698,18 @@ class _AnnotationsPageState<T extends Object>
                         presets: _presets.forTool(presetTool),
                         enabled: idle,
                         onChange: (list) => _changePresets(presetTool, list),
+                      ),
+                    if (_tool == _Tool.move)
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text('注釈をドラッグして移動'),
+                          TextButton(
+                            onPressed: idle ? _clearMoveSelection : null,
+                            child: const Text('キャンセル'),
+                          ),
+                        ],
                       ),
                     if (_tool == _Tool.signature)
                       Column(
@@ -1580,6 +1757,16 @@ String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
   AnnotationSubtype.underline => '下線',
   AnnotationSubtype.strikeOut => '取り消し線',
   AnnotationSubtype.freeText => 'テキスト',
+  AnnotationSubtype.square => '四角形',
+  AnnotationSubtype.circle => '楕円',
+  AnnotationSubtype.line =>
+    annotation.lineEndEnding == 'OpenArrow' ||
+            annotation.lineEndEnding == 'ClosedArrow' ||
+            annotation.lineStartEnding == 'OpenArrow' ||
+            annotation.lineStartEnding == 'ClosedArrow'
+        ? '矢印'
+        : '直線',
+  AnnotationSubtype.stamp => annotation.stampPreset ?? 'スタンプ',
   AnnotationSubtype.unsupported => annotation.unsupportedSubtype ?? '未対応',
 };
 
@@ -1589,12 +1776,14 @@ class _AnnotationDraft {
     this.box,
     this.markup,
     this.markupSubtype,
+    this.shape,
   });
 
   final List<PointDto> stroke;
   final RectDto? box;
   final HighlightSelection? markup;
   final AnnotationSubtype? markupSubtype;
+  final AnnotationDto? shape;
 }
 
 Rect _noteBounds(
@@ -1617,6 +1806,7 @@ class _AnnotationOverlay extends CustomPainter {
     required this.annotations,
     required this.zoom,
     required this.draft,
+    required this.selectedShape,
     required this.inkPreset,
     required this.highlightPreset,
     required this.underlinePreset,
@@ -1626,9 +1816,10 @@ class _AnnotationOverlay extends CustomPainter {
   }) : super(repaint: Listenable.merge([draft, signatureRect]));
 
   final PageGeometry geometry;
-  final List<AnnotationDto> annotations;
+  final Map<String, AnnotationDto> annotations;
   final double zoom;
   final ValueNotifier<_AnnotationDraft> draft;
+  final AnnotationDto? selectedShape;
   final PenPreset inkPreset;
   final PenPreset highlightPreset;
   final PenPreset underlinePreset;
@@ -1729,8 +1920,14 @@ class _AnnotationOverlay extends CustomPainter {
       }
     }
 
-    for (final annotation in annotations) {
-      if (annotation.subtype == AnnotationSubtype.text) {
+    final current = draft.value;
+    for (final entry in annotations.entries) {
+      final annotation = entry.value;
+      if (annotation.isShapeOrStamp) {
+        if (current.shape == null || entry.key != selectedShape?.id) {
+          annotation.paintShape(canvas, geometry, display);
+        }
+      } else if (annotation.subtype == AnnotationSubtype.text) {
         final rect = _noteBounds(annotation.rect, geometry, display, zoom);
         final fold = rect.width / 4;
         canvas.drawPath(
@@ -1806,7 +2003,16 @@ class _AnnotationOverlay extends CustomPainter {
         }
       }
     }
-    final current = draft.value;
+    current.shape?.paintShape(canvas, geometry, display);
+    if (selectedShape case final selection?) {
+      canvas.drawRect(
+        toLocalRect(current.shape?.rect ?? selection.rect),
+        Paint()
+          ..color = Colors.blue
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / zoom,
+      );
+    }
     drawStroke(
       current.stroke,
       inkPreset.previewColor,

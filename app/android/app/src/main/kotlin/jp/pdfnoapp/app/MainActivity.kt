@@ -11,6 +11,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var disposeOcr: (() -> Unit)? = null
     private var fileAccess: FileAccessChannel? = null
     private var readerSystemUi: MethodChannel? = null
 
@@ -18,6 +19,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         fileAccess = FileAccessChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         receiveIncomingIntent(intent)
+        disposeOcr = registerOcr(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         readerSystemUi = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "jp.pdfnoapp.app/reader_system_ui",
@@ -48,6 +50,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        disposeOcr?.invoke()
+        disposeOcr = null
         fileAccess?.dispose()
         fileAccess = null
         readerSystemUi?.setMethodCallHandler(null)
@@ -127,6 +131,8 @@ class MainActivity : FlutterActivity() {
             fileAccess?.picked(resultCode == Activity.RESULT_OK, data)
         } else if (requestCode == FileAccessChannel.EXPORT_REQUEST) {
             fileAccess?.exported(resultCode == Activity.RESULT_OK, data?.data)
+        } else if (requestCode == FileAccessChannel.SCAN_REQUEST) {
+            fileAccess?.scanned(resultCode, data)
         }
     }
 }

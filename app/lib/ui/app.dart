@@ -142,7 +142,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final _editDrafts = widget.services.editDrafts?.drafts();
   bool _drainingIncoming = false;
   final _incomingQueue = <IncomingDocument>[];
-  final _workspacePageKey = GlobalKey<WorkspacePageState>();
+  // Replaced on every push: a closing workspace route keeps its own key while
+  // its exit animation runs, so reopening right away cannot reuse it (#94).
+  var _workspacePageKey = GlobalKey<WorkspacePageState>();
 
   HistoryRepository get _history => widget.services.history;
 
@@ -613,10 +615,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       rethrow;
     }
     if (!mounted) return;
+    final pageKey = _workspacePageKey = GlobalKey<WorkspacePageState>();
     final route = Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => WorkspacePage(
-          key: _workspacePageKey,
+          key: pageKey,
           initial: _workspace,
           ids: _ids,
           documents: _documents,
