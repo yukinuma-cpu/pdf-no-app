@@ -29,9 +29,8 @@ Future<FormEditResult?> editForms(
   ValueNotifier<PdfDocument>? preview;
   try {
     final writable = await access.canWrite(documentKey);
-    if (writable &&
-        await access.recoverWriteBack(documentKey) ==
-            WriteBackRecoveryResult.needsReview) {
+    final recovery = await access.recoverWriteBack(documentKey);
+    if (recovery == WriteBackRecoveryResult.needsReview) {
       if (context.mounted) {
         await _notice(
           context,

@@ -22,11 +22,7 @@ Future<bool?> checkPdfWriteAccess(
   FileAccessApi access,
   String documentKey,
 ) async {
-  // 書き込めない文書には復旧状態が無い（従来どおり書き込み可能なときだけ確認する）。
-  final writable = await access.canWrite(documentKey);
-  final recovery = writable
-      ? await access.recoverWriteBack(documentKey)
-      : WriteBackRecoveryResult.resolved;
+  final recovery = await access.recoverWriteBack(documentKey);
   if (!context.mounted) {
     return null;
   }
@@ -47,7 +43,7 @@ Future<bool?> checkPdfWriteAccess(
     );
     return null;
   }
-  return writable;
+  return access.canWrite(documentKey);
 }
 
 Future<OrganizerResult?> organizePdf(

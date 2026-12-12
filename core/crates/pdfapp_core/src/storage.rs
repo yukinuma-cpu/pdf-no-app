@@ -293,8 +293,18 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let t = d.path().join("a.pdf");
         fs::write(&t, b"old").unwrap();
-        let r = atomic_save(&t, |_| Err(io::Error::other("disk full")), |_| Ok(()));
+        let r = atomic_save(
+            &t,
+            |file| {
+                file.write_all(b"partial")?;
+                Err(io::Error::other("disk full"))
+            },
+            |_| panic!("incomplete output must not reach verification"),
+        );
         assert!(r.is_err());
+        let paths = SavePaths::for_target(&t).unwrap();
+        assert_eq!(read(&paths.temp), b"partial");
+        assert_eq!(read(&t), b"old");
         recover(&t).unwrap();
         assert_eq!(read(&t), b"old");
     }
@@ -313,8 +323,15 @@ mod tests {
                 let r =
                     atomic_save_with(&t, |f| f.write_all(b"new"), |_| Ok(()), &mut CrashAt(stage));
                 let crashed = matches!(r, Err(SaveError::SimulatedCrash(_)));
-                recover(&t).unwrap();
                 let p = SavePaths::for_target(&t).unwrap();
+                if existed && crashed {
+                    assert!(
+                        fs::read(&t).is_ok_and(|bytes| bytes == b"old")
+                            || fs::read(&p.backup).is_ok_and(|bytes| bytes == b"old"),
+                        "{stage:?}: original bytes lost before recovery"
+                    );
+                }
+                recover(&t).unwrap();
                 assert!(!p.temp.exists(), "{stage:?}: temp left");
                 assert!(!p.backup.exists(), "{stage:?}: backup left");
                 if !existed && !crashed {
