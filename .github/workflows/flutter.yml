@@ -5,7 +5,6 @@ on:
     branches: [main, develop]
     paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml", ".github/actions/frb-generate/**"]
   pull_request:
-    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml", ".github/actions/frb-generate/**"]
   workflow_dispatch:
 # PR は最新コミットだけ検証し、古いコミットの実行は取り消す。main/develop は統合ごとに全件検証する（取り消さない）。
 concurrency:
@@ -16,7 +15,43 @@ permissions:
 env:
   FLUTTER_CHANNEL: stable
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # PR の分岐点を求めるため、浅い履歴では比較できない。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select validation jobs
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- |
+              bash tool/ci/changed_paths.sh \
+                'app/**' \
+                'core/**' \
+                'tool/**' \
+                'third_party/**' \
+                'LICENSE' \
+                'NOTICE' \
+                '.github/workflows/flutter.yml' \
+                '.github/actions/frb-generate/**'
+          else
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+            printf 'run=true (%s)\n' "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   analyze-test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -68,6 +103,8 @@ jobs:
           path: app/.dart_tool/hooks_runner/shared
           key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
   android:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -136,6 +173,8 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
   ios:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: macos-latest
     defaults:
       run:
@@ -194,6 +233,8 @@ jobs:
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -340,6 +381,8 @@ jobs:
             ${{ runner.temp }}/flutter-*.log
           if-no-files-found: ignore
   android-integration:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -449,17 +492,27 @@ jobs:
 
   result:
     name: Flutter CI result
-    # ジョブ単位の if によるスキップ対象は現在なし。ステップの if はジョブの結果に影響しない。
-    # skipped は成功扱い。paths が対象外ならワークフロー全体が起動しない。
-    needs: [analyze-test, android, ios, ios-integration, android-integration]
+    needs: [changes, analyze-test, android, ios, ios-integration, android-integration]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check job results
+        shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_VALIDATION: ${{ needs.changes.outputs.run }}
         run: |
+          if [[ "$CHANGES_RESULT" != success ]]; then
+            printf '::error::changes: %s\n' "$CHANGES_RESULT"
+            exit 1
+          fi
+          if [[ "$RUN_VALIDATION" != true ]]; then
+            printf '対象外の変更のため検証なし\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           errors=$(jq -r '
             to_entries[]
             | select(.value.result == "failure" or .value.result == "cancelled")

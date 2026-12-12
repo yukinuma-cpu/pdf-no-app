@@ -4,14 +4,43 @@ on:
     branches: [main, develop]
     paths: ["core/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["core/**", ".github/workflows/rust.yml"]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # PR の分岐点を求めるため、浅い履歴では比較できない。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select validation jobs
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- |
+              bash tool/ci/changed_paths.sh \
+                'core/**' \
+                '.github/workflows/rust.yml'
+          else
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+            printf 'run=true (%s)\n' "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +67,8 @@ jobs:
         env:
           PDFAPP_TEST_PDFTOTEXT: ${{ runner.os == 'Linux' && '1' || '' }}
   core-perf:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -55,6 +86,8 @@ jobs:
       - run: cargo test --release --locked -p engine_lopdf -- --ignored --test-threads=1 --show-output
       - run: cargo test --release --locked -p pdfapp_core -- --ignored --test-threads=1 --show-output
   cross-mobile:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     # モバイルターゲット向けにコンパイルできることの確認（リンクは P03 の Flutter ビルドで確認）
     runs-on: macos-latest
     defaults:
@@ -91,6 +124,8 @@ jobs:
       - run: cargo check --locked --target armv7-linux-androideabi
       - run: cargo check --locked --target x86_64-linux-android
   deny:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,17 +138,27 @@ jobs:
 
   result:
     name: Rust CI result
-    # ジョブ単位の if によるスキップ対象は現在なし。skipped は成功扱い。
-    # paths が対象外ならワークフロー全体が起動しない。
-    needs: [test, core-perf, cross-mobile, deny]
+    needs: [changes, test, core-perf, cross-mobile, deny]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check job results
+        shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_VALIDATION: ${{ needs.changes.outputs.run }}
         run: |
+          if [[ "$CHANGES_RESULT" != success ]]; then
+            printf '::error::changes: %s\n' "$CHANGES_RESULT"
+            exit 1
+          fi
+          if [[ "$RUN_VALIDATION" != true ]]; then
+            printf '対象外の変更のため検証なし\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           errors=$(jq -r '
             to_entries[]
             | select(.value.result == "failure" or .value.result == "cancelled")
