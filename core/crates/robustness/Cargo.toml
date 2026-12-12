@@ -1,0 +1,24 @@
+[package]
+name = "robustness"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Malformed-PDF corpus and crash/hang checks for every core entry point the app uses (#147)"
+
+[lints]
+workspace = true
+
+[dependencies]
+annotations = { version = "0.0.1", path = "../annotations" }
+engine_lopdf = { version = "0.0.1", path = "../engine_lopdf" }
+flate2 = "1.1"
+forms = { version = "0.0.1", path = "../forms" }
+page_imposition = { version = "0.0.1", path = "../page_imposition" }
+page_overlays = { version = "0.0.1", path = "../page_overlays" }
+pdf_optimize = { version = "0.0.1", path = "../pdf_optimize" }
+pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
+
+[dev-dependencies]
+tempfile = "3"
