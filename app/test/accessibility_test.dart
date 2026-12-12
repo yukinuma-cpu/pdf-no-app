@@ -34,8 +34,6 @@ void _setViewport(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final handle = tester.ensureSemantics();
-  addTearDown(handle.dispose);
 }
 
 Future<void> _show(
@@ -77,6 +75,7 @@ AppServices _services() => AppServices(
   clock: () => DateTime(2026, 12, 9),
 );
 
+// testWidgets enables semantics and disposes its handle before verification.
 void main() {
   testWidgets('home and compact action menu at 320dp and 200%', (tester) async {
     _setViewport(tester);
@@ -115,7 +114,10 @@ void main() {
     access.files[uri.toFilePath()] = Uint8List(0);
     final workspace = await documents.open(
       Workspace.empty(ids),
-      PickedDocument(documentKey: uri.toString(), displayName: 'sample.pdf'),
+      PickedDocument(
+        documentKey: uri.toString(),
+        displayName: 'long-document-name-for-the-workspace-tab.pdf',
+      ),
       ids,
       restore: false,
     );
@@ -134,7 +136,8 @@ void main() {
       ),
     );
     expect(tester.widget<InputChip>(find.byType(InputChip)).selected, isTrue);
-    expect(find.byTooltip('タブを閉じる').hitTestable(), findsOneWidget);
+    final closeTab = find.byTooltip('タブを閉じる');
+    expect(closeTab.hitTestable(), findsOneWidget);
     await _check(tester);
     await tester.tap(find.byTooltip('ワークスペースの表示と操作'));
     await tester.pumpAndSettle();
@@ -143,6 +146,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ページ色を反転').hitTestable(), findsOneWidget);
     await _check(tester);
+    Navigator.of(tester.element(find.text('ページ色を反転'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(closeTab.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(InputChip), findsNothing);
   }, timeout: _timeout);
 
   testWidgets('reader controls at 320dp and 200% in dark mode', (tester) async {
@@ -177,7 +185,13 @@ void main() {
         onExtract: (_, _) async {},
       ),
     );
-    await tester.tap(find.byType(Checkbox).first);
+    final firstPageCheckbox = find.descendant(
+      of: find.byKey(const ValueKey('organizer-page-0')),
+      matching: find.byType(Checkbox),
+    );
+    await tester.ensureVisible(firstPageCheckbox);
+    await tester.pumpAndSettle();
+    await tester.tap(firstPageCheckbox.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('3 ページ · 1 選択'), findsOneWidget);
     await _check(tester);

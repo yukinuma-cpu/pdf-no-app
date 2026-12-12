@@ -207,26 +207,41 @@ void main() {
       );
       await tester.ensureVisible(day9);
       await _pumpFrames(tester);
-      await tester.tap(day9);
+      await tester.tap(day9.hitTestable());
       await _pumpFrames(tester);
 
-      await tester.drag(
-        find.byKey(const PageStorageKey('history-calendar')),
-        const Offset(0, -240),
+      final calendarScroll = find.descendant(
+        of: find.byKey(const PageStorageKey('history-calendar')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      final dayHistory = find.text('12月9日の履歴');
+      await tester.scrollUntilVisible(
+        dayHistory,
+        120,
+        scrollable: calendarScroll,
       );
       await _pumpFrames(tester);
-      expect(find.text('12月9日の履歴'), findsOneWidget);
+      expect(dayHistory.hitTestable(), findsOneWidget);
 
-      await tester.drag(
-        find.byKey(const PageStorageKey('history-calendar')),
-        const Offset(0, 240),
+      final previousMonth = find.byTooltip('前の月');
+      await tester.scrollUntilVisible(
+        previousMonth,
+        -120,
+        scrollable: calendarScroll,
       );
       await _pumpFrames(tester);
 
-      await tester.tap(_iconButton('前の月'));
+      await tester.tap(previousMonth.hitTestable());
       await _pumpFrames(tester);
       expect(find.text('2026年11月'), findsOneWidget);
-      await tester.tap(_iconButton('次の月'));
+      final nextMonth = find.byTooltip('次の月');
+      await tester.ensureVisible(nextMonth);
+      await _pumpFrames(tester);
+      await tester.tap(nextMonth.hitTestable());
       await _pumpFrames(tester);
       expect(find.text('2026年12月'), findsOneWidget);
     },

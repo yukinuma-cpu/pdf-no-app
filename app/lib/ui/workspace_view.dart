@@ -950,17 +950,28 @@ class WorkspacePageState extends State<WorkspacePage> {
             child: Row(
               children: [
                 Expanded(
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (var i = 0; i < g.tabs.length; i++)
-                        _TabChip(
-                          label: widget.documents.title(g.tabs[i].documentKey),
-                          selected: i == g.activeIndex,
-                          onTap: () => _set(_w.activateTab(g.id, i)),
-                          onClose: () => _close(g.tabs[i].id),
-                        ),
-                    ],
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (var i = 0; i < g.tabs.length; i++)
+                          ConstrainedBox(
+                            // Fit long filenames to the strip. Very narrow
+                            // panes can still scroll to the close target.
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(144, constraints.maxWidth),
+                            ),
+                            child: _TabChip(
+                              label: widget.documents.title(
+                                g.tabs[i].documentKey,
+                              ),
+                              selected: i == g.activeIndex,
+                              onTap: () => _set(_w.activateTab(g.id, i)),
+                              onClose: () => _close(g.tabs[i].id),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 if (active != null && !_fullScreen)
