@@ -127,6 +127,8 @@ class MainActivity : FlutterActivity() {
             fileAccess?.picked(resultCode == Activity.RESULT_OK, data)
         } else if (requestCode == FileAccessChannel.EXPORT_REQUEST) {
             fileAccess?.exported(resultCode == Activity.RESULT_OK, data?.data)
+        } else if (requestCode == FileAccessChannel.SCAN_REQUEST) {
+            fileAccess?.scanned(resultCode, data)
         }
     }
 }
