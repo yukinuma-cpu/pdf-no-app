@@ -134,10 +134,10 @@ class _OcrPageState extends State<OcrPage> {
           error.code == 'unavailable') {
         await _checkAvailability();
       } else {
-        setState(() => _error = '${_recognizing} ページを認識できませんでした。');
+        setState(() => _error = '$_recognizing ページを認識できませんでした。');
       }
     } catch (_) {
-      if (mounted) setState(() => _error = '${_recognizing} ページを認識できませんでした。');
+      if (mounted) setState(() => _error = '$_recognizing ページを認識できませんでした。');
     } finally {
       if (mounted) {
         setState(() {
