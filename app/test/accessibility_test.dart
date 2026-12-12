@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
@@ -77,6 +78,22 @@ AppServices _services() => AppServices(
 
 // testWidgets enables semantics and disposes its handle before verification.
 void main() {
+  // The workspace starts pdfrx, which asks path_provider for a cache folder.
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => Directory.systemTemp.path,
+        );
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+  });
+
   testWidgets('home and compact action menu at 320dp and 200%', (tester) async {
     _setViewport(tester);
     final display = ValueNotifier(const DisplaySettings());
