@@ -15,6 +15,7 @@ import '../editor/pdf_processing_flow.dart';
 import '../forms/form_flow.dart';
 import '../home/reader_toolbar_layout.dart';
 import '../home/settings_store.dart';
+import '../ocr/ocr_page.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
 import '../share/pdf_sharer.dart';
@@ -503,6 +504,32 @@ class WorkspacePageState extends State<WorkspacePage> {
     );
   }, '画像を書き出せませんでした。');
 
+  Future<void> _recognizeText(_PdfReader reader) => _runFileAction(() async {
+    if (!reader._ready || reader.pageCount == 0) return;
+    if (reader.isProtected) {
+      _notice(protectedPdfMessage);
+      return;
+    }
+    final document = reader.controller.documentRef.resolveListenable();
+    final currentPage = reader.page;
+    final pageCount = reader.pageCount;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => OcrPage(
+          currentPage: currentPage,
+          pageCount: pageCount,
+          recognizePage: (page, adapter) async {
+            final result = await document.useDocument(
+              (pdf) => recognizePdfPage(pdf.pages[page - 1], adapter),
+            );
+            if (result == null) throw StateError('PDF unavailable');
+            return result;
+          },
+        ),
+      ),
+    );
+  }, 'OCR を開けませんでした。');
+
   Future<void> _export(ViewState view) => _runFileAction(() async {
     final path = await widget.documents.path(view);
     await widget.documents.services.fileAccess.exportPdf(path);
@@ -626,6 +653,7 @@ class WorkspacePageState extends State<WorkspacePage> {
                               _toolbarLayout.value = layout;
                             },
                             onOrganize: () => _organize(focused),
+                            onOcr: () => _recognizeText(reader),
                             onAnnotations: () =>
                                 _annotate(focused, reader.page - 1),
                             onForms: () => _fillForms(focused, reader.page - 1),

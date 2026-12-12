@@ -20,6 +20,7 @@ enum _ReaderMenuAction {
   bookmarks,
   annotations,
   forms,
+  ocr,
   single(PageLayoutMode.single),
   spread(PageLayoutMode.spread),
   spreadCover(PageLayoutMode.spreadCover),
@@ -66,6 +67,7 @@ class ReaderToolbar extends StatefulWidget {
     this.bookmarks,
     this.onAnnotations,
     this.onForms,
+    this.onOcr,
     this.pageLayout = PageLayoutMode.single,
     this.onPageLayoutChanged,
     this.bindingDirection = BindingDirection.leftToRight,
@@ -83,6 +85,7 @@ class ReaderToolbar extends StatefulWidget {
   final ReaderActions reader;
   final VoidCallback? onAnnotations;
   final VoidCallback? onForms;
+  final VoidCallback? onOcr;
   final PageLayoutMode pageLayout;
   final ValueChanged<PageLayoutMode>? onPageLayoutChanged;
   final BindingDirection bindingDirection;
@@ -489,6 +492,8 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
         _outline();
       case _ReaderMenuAction.thumbnails:
         _thumbnails();
+      case _ReaderMenuAction.ocr:
+        widget.onOcr?.call();
       case _ReaderMenuAction.organize:
         widget.onOrganize?.call();
       case _ReaderMenuAction.customizeToolbar:
@@ -635,6 +640,14 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
             );
           }
       }
+    }
+    if (widget.onOcr != null) {
+      entries.add(
+        const PopupMenuItem(
+          value: _ReaderMenuAction.ocr,
+          child: Text('文字を認識（OCR）'),
+        ),
+      );
     }
     if (widget.settings != null) {
       entries.add(
@@ -796,6 +809,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   );
                   final needsMenu =
                       widget.settings != null ||
+                      widget.onOcr != null ||
                       hidden.isNotEmpty ||
                       visibleWidth > constraints.maxWidth;
                   var remaining = constraints.maxWidth - (needsMenu ? 48 : 0);

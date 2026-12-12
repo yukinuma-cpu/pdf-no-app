@@ -61,6 +61,11 @@ class GoogleMobileAdsGateway implements AdsGateway {
 
   @override
   Future<void> initialize() async {
+    // A' (P15 §4.4, owner decision 2026-12-12): no ATT prompt, so keep the
+    // SDK's identifiers to a minimum. Turn off the Same App Key (publisher
+    // first-party ID, on by default and persisted) before the SDK starts.
+    // No-op on Android.
+    await MobileAds.instance.setSameAppKeyEnabled(false);
     await MobileAds.instance.initialize();
   }
 

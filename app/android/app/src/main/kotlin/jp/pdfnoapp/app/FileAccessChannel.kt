@@ -18,6 +18,12 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -46,6 +52,8 @@ internal class FileAccessChannel(
     companion object {
         const val PICK_REQUEST = 0x5041
         const val EXPORT_REQUEST = 0x5042
+        const val SCAN_REQUEST = 0x5043
+        private const val SCAN_PAGE_LIMIT = 20
         const val MAX_INCOMING_DOCUMENTS = 20
         private const val INCOMING_PROVIDER_TIMEOUT_SECONDS = 300L
         private const val SHARED_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
@@ -112,6 +120,7 @@ internal class FileAccessChannel(
     private var incomingListening = false
     private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
     private var pendingPicker: MethodChannel.Result? = null
+    private var pendingScan: MethodChannel.Result? = null
     private var pickingImages = false
     private var exportSource: File? = null
 
@@ -178,6 +187,8 @@ internal class FileAccessChannel(
         incomingChannel.setMethodCallHandler(null)
         pendingPicker?.error("cancelled", "Picker closed", null)
         pendingPicker = null
+        pendingScan?.error("cancelled", "スキャンをキャンセルしました。", null)
+        pendingScan = null
         io.execute {
             descriptors.values.forEach { runCatching { it.close() } }
             descriptors.clear()
@@ -185,6 +196,10 @@ internal class FileAccessChannel(
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "scanImages") {
+            scan(result)
+            return
+        }
         if (call.method == "pickPdfs" || call.method == "pickImages") {
             val images = call.method == "pickImages"
             pick(images || (call.argument<Boolean>("multiple") ?: true), images, result)
@@ -256,7 +271,7 @@ internal class FileAccessChannel(
 
     @Suppress("DEPRECATION")
     private fun pick(multiple: Boolean, images: Boolean, result: MethodChannel.Result) {
-        if (pendingPicker != null) {
+        if (pendingPicker != null || pendingScan != null) {
             result.error("io_error", "A picker is already open", null)
             return
         }
@@ -278,7 +293,7 @@ internal class FileAccessChannel(
 
     @Suppress("DEPRECATION")
     private fun export(call: MethodCall, result: MethodChannel.Result) {
-        if (pendingPicker != null) {
+        if (pendingPicker != null || pendingScan != null) {
             result.error("io_error", "A picker is already open", null)
             return
         }
@@ -298,6 +313,83 @@ internal class FileAccessChannel(
             pendingPicker = null
             exportSource = null
             result.error("io_error", error.message, null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scan(result: MethodChannel.Result) {
+        if (pendingScan != null || pendingPicker != null) {
+            result.error("scan_busy", "別のファイル操作が進行中です。", null)
+            return
+        }
+        val availability = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity)
+        if (availability != ConnectionResult.SUCCESS) {
+            val message = when (availability) {
+                ConnectionResult.SERVICE_MISSING -> "スキャンには Google Play 開発者サービスが必要です。"
+                ConnectionResult.SERVICE_DISABLED -> "Google Play 開発者サービスを有効にしてください。"
+                ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED -> "Google Play 開発者サービスを更新してください。"
+                else -> "この端末では Google Play 開発者サービスを利用できません。"
+            }
+            result.error("scan_unavailable", message, null)
+            return
+        }
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(false)
+            .setPageLimit(SCAN_PAGE_LIMIT)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_BASE)
+            .build()
+        pendingScan = result
+        fun fail(code: String, message: String) {
+            if (pendingScan !== result) return
+            pendingScan = null
+            result.error(code, message, null)
+        }
+        try {
+            GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+                .addOnSuccessListener { sender ->
+                    if (pendingScan === result) {
+                        try {
+                            activity.startIntentSenderForResult(sender, SCAN_REQUEST, null, 0, 0, 0)
+                        } catch (error: Exception) {
+                            fail("scan_failed", "スキャン画面を開けませんでした。")
+                        }
+                    }
+                }
+                .addOnFailureListener { error ->
+                    if ((error as? MlKitException)?.errorCode == MlKitException.UNSUPPORTED) {
+                        fail("scan_unavailable", "この端末はドキュメントスキャンに対応していません。")
+                    } else {
+                        fail("scan_start_failed", "スキャン機能を準備できませんでした。通信状況を確認して再試行してください。")
+                    }
+                }
+                .addOnCanceledListener { fail("cancelled", "スキャンをキャンセルしました。") }
+        } catch (error: Exception) {
+            fail("scan_failed", "スキャン画面を開けませんでした。")
+        }
+    }
+
+    fun scanned(resultCode: Int, data: Intent?) {
+        val result = pendingScan ?: return
+        pendingScan = null
+        if (resultCode == Activity.RESULT_CANCELED) {
+            result.error("cancelled", "スキャンをキャンセルしました。", null)
+            return
+        }
+        runIo(result) {
+            try {
+                val pages = if (resultCode == Activity.RESULT_OK) {
+                    GmsDocumentScanningResult.fromActivityResultIntent(data)?.pages
+                } else null
+                if (pages.isNullOrEmpty() || pages.size > SCAN_PAGE_LIMIT) {
+                    throw AccessError("scan_failed", "スキャン結果を受け取れませんでした。")
+                }
+                readImages(pages.map { it.imageUri }) { index, _ -> "スキャン ${index + 1}.jpg" }
+            } catch (error: AccessError) {
+                throw error
+            } catch (error: Exception) {
+                throw AccessError("scan_failed", "スキャン画像を読み込めませんでした。")
+            }
         }
     }
 
@@ -529,11 +621,14 @@ internal class FileAccessChannel(
     private fun providerTimeout() =
         AccessError("provider_timeout", "The shared file provider timed out")
 
-    private fun readImages(uris: Set<Uri>): List<Map<String, Any>> {
+    private fun readImages(
+        uris: Collection<Uri>,
+        displayName: (Int, Uri) -> Any = { _, uri -> metadata(uri)["displayName"] ?: "画像" },
+    ): List<Map<String, Any>> {
         if (uris.size > 50) throw AccessError("image_limit", "画像は50枚まで選択できます。")
         var inputRemaining = 64 * 1024 * 1024
         var outputRemaining = inputRemaining
-        return uris.map { uri ->
+        return uris.mapIndexed { index, uri ->
             val bytes = input(uri).use { stream ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(64 * 1024)
@@ -549,7 +644,7 @@ internal class FileAccessChannel(
             val normalized = normalizeImage(bytes)
             outputRemaining -= normalized.size
             if (outputRemaining < 0) throw imageTooLarge()
-            mapOf("displayName" to (metadata(uri)["displayName"] ?: "画像"), "bytes" to normalized)
+            mapOf("displayName" to displayName(index, uri), "bytes" to normalized)
         }
     }
 

@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Darwin
 import Flutter
@@ -5,6 +6,8 @@ import ImageIO
 import StoreKit
 import UIKit
 import UniformTypeIdentifiers
+import Vision
+import VisionKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -34,6 +37,7 @@ import UniformTypeIdentifiers
     if let registrar = registrar {
       let channel = FileAccessChannel(messenger: registrar.messenger())
       fileAccess = channel
+      registerOcr(messenger: registrar.messenger())
       let incoming = pendingIncomingURLBatches
       pendingIncomingURLBatches.removeAll()
       incoming.forEach(channel.receiveIncomingURLs)
@@ -41,6 +45,71 @@ import UniformTypeIdentifiers
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppEntitlements") {
       entitlements = EntitlementsChannel(messenger: registrar.messenger())
     }
+  }
+}
+
+private func registerOcr(messenger: FlutterBinaryMessenger) {
+  let channel = FlutterMethodChannel(name: "pdfnoapp/ocr", binaryMessenger: messenger)
+  let queue = DispatchQueue(label: "pdfnoapp.ocr", qos: .userInitiated)
+  channel.setMethodCallHandler { call, result in
+    guard call.method == "availability" || call.method == "recognize" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    guard #available(iOS 16, *) else {
+      if call.method == "availability" {
+        result(["state": "unavailable", "reason": "unsupportedOs"])
+      } else {
+        result(FlutterError(
+          code: "unavailable", message: "日本語 OCR を使うには iOS 16 以降が必要です。", details: nil))
+      }
+      return
+    }
+    if call.method == "availability" {
+      result(["state": "ready"])
+      return
+    }
+    guard let png = call.arguments as? FlutterStandardTypedData, !png.data.isEmpty
+    else {
+      result(FlutterError(code: "invalid_image", message: "ページ画像が必要です。", details: nil))
+      return
+    }
+    queue.async {
+      let response: Any
+      do {
+        response = ["blocks": try recognizeText(png: png.data)]
+      } catch {
+        response = FlutterError(
+          code: "ocr_failed", message: "画像を読み込めないか、日本語 OCR に失敗しました。", details: nil)
+      }
+      DispatchQueue.main.async { result(response) }
+    }
+  }
+}
+
+@available(iOS 16, *)
+private func recognizeText(png: Data) throws -> [[String: Any]] {
+  // Keep the stored pixel orientation, matching the Android adapter.
+  guard let image = UIImage(data: png)?.cgImage else {
+    throw CocoaError(.fileReadCorruptFile)
+  }
+  let request = VNRecognizeTextRequest()
+  request.revision = VNRecognizeTextRequestRevision3
+  request.recognitionLevel = .accurate
+  request.recognitionLanguages = ["ja-JP", "en-US"]
+  try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
+  return (request.results ?? []).compactMap { observation in
+    guard let candidate = observation.topCandidates(1).first else { return nil }
+    let corners = [observation.topLeft, observation.topRight,
+                   observation.bottomRight, observation.bottomLeft].map { point in
+      [Double(point.x) * Double(image.width), (1 - Double(point.y)) * Double(image.height)]
+    }
+    return [
+      "text": candidate.string,
+      "corners": corners,
+      "confidence": Double(candidate.confidence),
+      "direction": "unknown",
+    ]
   }
 }
 
@@ -97,7 +166,7 @@ final class EntitlementsChannel {
 }
 
 final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
-  UIAdaptivePresentationControllerDelegate
+  UIAdaptivePresentationControllerDelegate, VNDocumentCameraViewControllerDelegate
 {
   struct AccessError: Error {
     let code: String
@@ -141,6 +210,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private let prefix = "ios-bookmark:"
   private var handles: [String: Access] = [:]
   private var pickerResult: FlutterResult?
+  private var scanResult: FlutterResult?
   private var exporting = false
   private var pickingImages = false
 
@@ -372,6 +442,16 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       pick(multiple: arguments["multiple"] as? Bool ?? true, result: result)
     case "pickImages":
       pick(multiple: true, type: .image, result: result)
+    case "scanImages":
+      scan(result)
+    case "openCameraSettings":
+      guard let url = URL(string: UIApplication.openSettingsURLString) else {
+        result(Self.flutterError(AccessError("scan_settings", "設定を開けませんでした。")))
+        return
+      }
+      UIApplication.shared.open(url) { opened in
+        result(opened ? nil : Self.flutterError(AccessError("scan_settings", "設定を開けませんでした。")))
+      }
     case "exportPdf":
       do {
         let path = try string("sourcePath", in: arguments)
@@ -501,23 +581,121 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   private func presentPicker(_ picker: UIDocumentPickerViewController, exporting: Bool,
                              images: Bool = false,
                              result: @escaping FlutterResult) {
-    guard pickerResult == nil,
-      let window = UIApplication.shared.connectedScenes
-        .compactMap({ $0 as? UIWindowScene })
-        .filter({ $0.activationState == .foregroundActive })
-        .compactMap({ $0.windows.first(where: { $0.isKeyWindow }) }).first,
-      var presenter = window.rootViewController
-    else {
+    guard pickerResult == nil, scanResult == nil, let presenter = Self.activePresenter() else {
       result(FlutterError(code: "io_error", message: "PDF picker unavailable", details: nil))
       return
     }
-    while let presented = presenter.presentedViewController { presenter = presented }
     picker.delegate = self
     picker.presentationController?.delegate = self
     pickerResult = result
     self.exporting = exporting
     self.pickingImages = images
     presenter.present(picker, animated: true)
+  }
+
+  private static func activePresenter() -> UIViewController? {
+    guard let window = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .filter({ $0.activationState == .foregroundActive })
+        .compactMap({ $0.windows.first(where: { $0.isKeyWindow }) }).first,
+      var presenter = window.rootViewController
+    else {
+      return nil
+    }
+    while let presented = presenter.presentedViewController { presenter = presented }
+    return presenter
+  }
+
+  private func scan(_ result: @escaping FlutterResult) {
+    guard pickerResult == nil, scanResult == nil, let presenter = Self.activePresenter() else {
+      result(Self.flutterError(AccessError("scan_busy", "スキャン画面を開けませんでした。")))
+      return
+    }
+    guard VNDocumentCameraViewController.isSupported else {
+      result(Self.flutterError(AccessError("scan_unavailable", "この端末は書類のスキャンに対応していません。")))
+      return
+    }
+    scanResult = result
+    let showCamera: (Bool) -> Void = { granted in
+      guard granted else {
+        self.scanResult = nil
+        result(Self.flutterError(AccessError("scan_permission", "カメラへのアクセスが許可されていません。")))
+        return
+      }
+      guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
+        !presenter.isBeingDismissed
+      else {
+        self.scanResult = nil
+        result(Self.flutterError(AccessError("scan_failed", "スキャン画面を開けませんでした。")))
+        return
+      }
+      let camera = VNDocumentCameraViewController()
+      camera.delegate = self
+      camera.modalPresentationStyle = .fullScreen
+      presenter.present(camera, animated: true)
+    }
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized:
+      showCamera(true)
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async { showCamera(granted) }
+      }
+    default:
+      showCamera(false)
+    }
+  }
+
+  private func finishScan(
+    _ controller: VNDocumentCameraViewController, operation: @escaping () throws -> Any?
+  ) {
+    guard let result = scanResult else { return }
+    controller.delegate = nil
+    controller.dismiss(animated: true) {
+      self.runIO({ response in
+        self.scanResult = nil
+        result(response)
+      }, operation)
+    }
+  }
+
+  func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+    finishScan(controller) { throw AccessError("cancelled", "スキャンをキャンセルしました。") }
+  }
+
+  func documentCameraViewController(
+    _ controller: VNDocumentCameraViewController, didFailWithError error: Error
+  ) {
+    finishScan(controller) { throw AccessError("scan_failed", "書類をスキャンできませんでした。") }
+  }
+
+  func documentCameraViewController(
+    _ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan
+  ) {
+    finishScan(controller) {
+      guard scan.pageCount > 0 else {
+        throw AccessError("scan_failed", "スキャン結果を受け取れませんでした。")
+      }
+      guard scan.pageCount <= 50 else {
+        throw AccessError("image_limit", "PDFに変換できるのは50ページまでです。")
+      }
+      var remaining = 64 * 1024 * 1024
+      return try (0..<scan.pageCount).map { index -> [String: Any] in
+        try autoreleasepool {
+          guard let jpeg = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.92) else {
+            throw AccessError("scan_failed", "スキャン画像をJPEGに変換できませんでした。")
+          }
+          remaining -= jpeg.count
+          guard remaining >= 0 else {
+            throw AccessError("image_limit", "スキャン画像の合計サイズが大きすぎます。")
+          }
+          return [
+            "displayName": "スキャン \(index + 1).jpg",
+            "bytes": FlutterStandardTypedData(bytes: jpeg),
+          ]
+        }
+      }
+    }
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {

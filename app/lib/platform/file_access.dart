@@ -54,13 +54,22 @@ abstract class FileAccessApi {
 }
 
 /// Native errors are propagated as [PlatformException] with the channel code.
-class FileAccess implements FileAccessApi, ImagePickerApi {
+class FileAccess implements FileAccessApi, ImagePickerApi, DocumentScannerApi {
   const FileAccess();
 
   @override
-  Future<List<PickedImage>> pickImages() async {
+  Future<List<PickedImage>> pickImages() => _readPickedImages('pickImages');
+
+  @override
+  Future<List<PickedImage>> scanImages() => _readPickedImages('scanImages');
+
+  @override
+  Future<void> openCameraSettings() =>
+      _channel.invokeMethod<void>('openCameraSettings');
+
+  Future<List<PickedImage>> _readPickedImages(String method) async {
     final images = await _channel.invokeListMethod<Map<Object?, Object?>>(
-      'pickImages',
+      method,
     );
     return [
       for (final image in images ?? const [])
@@ -161,4 +170,9 @@ class PickedImage {
 
 abstract interface class ImagePickerApi {
   Future<List<PickedImage>> pickImages();
+}
+
+abstract interface class DocumentScannerApi {
+  Future<List<PickedImage>> scanImages();
+  Future<void> openCameraSettings();
 }
