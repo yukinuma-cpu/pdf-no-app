@@ -5,6 +5,10 @@ name: firebase-test-lab
 on:
   workflow_dispatch:
     inputs:
+      performance:
+        description: "実機性能計測を実行する（Android は instrumentation / PHYSICAL、iOS は性能用エントリ）"
+        type: boolean
+        default: false
       test_type:
         description: "Android のテスト種別（robo: 自動探索、instrumentation: 結合テスト）"
         type: choice
@@ -36,7 +40,10 @@ permissions:
   id-token: write
 env:
   FLUTTER_CHANNEL: stable
-  ANDROID_TEST_TYPE: ${{ inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
+  ANDROID_TEST_TYPE: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
+  # Performance numbers are only meaningful from an AOT build (profile).
+  ANDROID_VARIANT: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'debug' }}
+  ANDROID_ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || 'integration_test/all_test.dart' }}
   GCP_PROJECT: pdf-app-testing
   WIF_PROVIDER: projects/273459635638/locations/global/workloadIdentityPools/github-actions/providers/github
   WIF_SERVICE_ACCOUNT: github-test-lab@pdf-app-testing.iam.gserviceaccount.com
@@ -77,13 +84,21 @@ jobs:
         run: flutter build apk --debug
       - name: Configure Android instrumentation build
         if: env.ANDROID_TEST_TYPE == 'instrumentation'
-        run: flutter build apk --debug --config-only --target integration_test/all_test.dart
+        run: flutter build apk --$ANDROID_VARIANT --config-only --target "$ANDROID_ENTRY"
       - name: Build instrumentation APKs
         if: env.ANDROID_TEST_TYPE == 'instrumentation'
         working-directory: app/android
         run: |
-          ./gradlew app:assembleAndroidTest
-          ./gradlew app:assembleDebug -Ptarget="$PWD/../integration_test/all_test.dart"
+          ./gradlew app:assembleAndroidTest -PpdfTestBuildType=$ANDROID_VARIANT
+          variant="${ANDROID_VARIANT^}"
+          ./gradlew app:assemble$variant -PpdfTestBuildType=$ANDROID_VARIANT -Ptarget="$PWD/../$ANDROID_ENTRY"
+          if [ "$ANDROID_VARIANT" != debug ]; then
+            # Later steps expect the debug file names; keep them for every variant.
+            out=../build/app/outputs/apk
+            mkdir -p $out/debug $out/androidTest/debug
+            cp $out/$ANDROID_VARIANT/app-$ANDROID_VARIANT.apk $out/debug/app-debug.apk
+            cp $out/androidTest/$ANDROID_VARIANT/app-$ANDROID_VARIANT-androidTest.apk $out/androidTest/debug/app-debug-androidTest.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
@@ -125,7 +140,7 @@ jobs:
       - name: Pick a device
         id: device
         env:
-          FORM: ${{ inputs.form || 'PHYSICAL' }}
+          FORM: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'PHYSICAL' || inputs.form || 'PHYSICAL' }}
           FACTOR: ${{ matrix.form_factor }}
         run: |
           gcloud firebase test android models list --format=json > models.json
@@ -195,6 +210,24 @@ jobs:
             fi
             echo '~~~'
           } | tee android-diagnostics.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect Android performance results
+        if: (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          if [ -z "$url" ]; then
+            echo "::error::Test Lab did not report a raw results directory."
+            exit 1
+          fi
+          mkdir -p perf-raw
+          timeout 120s gcloud storage cp -r "gs://${url%/}/" perf-raw/ --no-user-output-enabled
+          grep -arhoE 'PDF_PERF \{[^}]+\}' perf-raw | sed 's/^PDF_PERF //' |
+            jq -es 'unique | if length == 1 then .[0] else error("Expected one PDF_PERF result") end' > perf.json
+          {
+            echo '### Android PDF performance'
+            echo '~~~json'
+            cat perf.json
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -204,6 +237,7 @@ jobs:
             result.json
             models.json
             android-diagnostics.txt
+            perf.json
           retention-days: 14
 
   build-ios-tests:
@@ -214,7 +248,9 @@ jobs:
       run:
         working-directory: app
     env:
-      ENTRY: ${{ inputs.ios_entry || 'integration_test/all_test.dart' }}
+      ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || inputs.ios_entry || 'integration_test/all_test.dart' }}
+      IOS_CONFIGURATION: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'Profile' || 'Release' }}
+      IOS_BUILD_MODE: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'release' }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -233,13 +269,14 @@ jobs:
       # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。
-      - run: flutter build ios --config-only --release --no-codesign "$ENTRY"
+      # watchPerformance uses the Dart VM service, which is absent in release.
+      - run: flutter build ios --config-only "--$IOS_BUILD_MODE" --no-codesign "$ENTRY"
       - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
         working-directory: app/ios
         run: |
           xcodebuild build-for-testing \
             -workspace Runner.xcworkspace -scheme Runner \
-            -xcconfig Flutter/Release.xcconfig -configuration Release \
+            -xcconfig Flutter/Release.xcconfig -configuration "$IOS_CONFIGURATION" \
             -derivedDataPath ../build/ios_integ -sdk iphoneos \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
@@ -250,7 +287,7 @@ jobs:
         working-directory: app/build/ios_integ/Build/Products
         run: |
           ls
-          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" Release-iphoneos ./*.xctestrun
+          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
           ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -334,6 +371,17 @@ jobs:
               echo "===== $f"; tail -60 "$f"
             done
           fi
+      - name: Collect iOS performance results
+        if: (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        run: |
+          grep -arhoE 'PDF_PERF \{[^}]+\}' raw | sed 's/^PDF_PERF //' |
+            jq -es 'unique | if length == 1 then .[0] else error("Expected one PDF_PERF result") end' > perf.json
+          {
+            echo '### iOS PDF performance'
+            echo '~~~json'
+            cat perf.json
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Matrix diagnostics (Testing API / Tool Results)
         if: always()
         run: |
@@ -357,5 +405,6 @@ jobs:
             ios-models.json
             matrix.json
             step.json
+            perf.json
             raw/
           retention-days: 14
