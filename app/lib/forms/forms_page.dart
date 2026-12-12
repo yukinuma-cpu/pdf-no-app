@@ -500,7 +500,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       case UnsavedEditAction.discard:
         Navigator.pop(context, widget.discardResult);
       case UnsavedEditAction.save:
-        await _save(asCopy: !widget.canOverwrite);
+        _save(asCopy: !widget.canOverwrite);
       case null:
         break;
     }
