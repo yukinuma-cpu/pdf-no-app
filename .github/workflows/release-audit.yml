@@ -46,8 +46,8 @@ jobs:
       - name: Build release AAB and APKs
         run: |
           status=0
-          flutter build appbundle --release || status=$?
-          flutter build apk --release --split-per-abi || status=$?
+          flutter build appbundle --release --target-platform android-arm64,android-x64 || status=$?
+          flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64 || status=$?
           exit "$status"
       - name: Audit Android packages
         if: ${{ !cancelled() }}
