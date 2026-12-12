@@ -148,6 +148,18 @@ jobs:
             plutil -convert json -o - "$f" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print('NSPrivacyTracking =', d.get('NSPrivacyTracking')); print('NSPrivacyTrackingDomains =', d.get('NSPrivacyTrackingDomains')); print('NSPrivacyCollectedDataTypes =', [(t.get('NSPrivacyCollectedDataType'), t.get('NSPrivacyCollectedDataTypeTracking'), t.get('NSPrivacyCollectedDataTypePurposes')) for t in d.get('NSPrivacyCollectedDataTypes', [])])" || cat "$f"
             echo "::endgroup::"
           done
+      # ストア申告（P15 §4.4）の前提になる、実際に解決された広告 SDK のバージョン
+      - name: Resolved ad SDK versions (ATT evidence)
+        run: |
+          find ios build -name Package.resolved -path '*xcshareddata*' 2>/dev/null | sort -u | while read -r f; do
+            echo "::group::$f"
+            python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p.get('identity'), p.get('state',{}).get('version')) for p in d.get('pins',[]) if 'google' in p.get('identity','') or 'messaging' in p.get('identity','')]" "$f" || cat "$f"
+            echo "::endgroup::"
+          done
+          grep -iE 'Google-Mobile-Ads-SDK|GoogleUserMessagingPlatform' ios/Podfile.lock 2>/dev/null || true
+          for f in build/ios/iphonesimulator/Runner.app/Frameworks/GoogleMobileAds.framework/Info.plist build/ios/iphonesimulator/Runner.app/Frameworks/UserMessagingPlatform.framework/Info.plist; do
+            [ -f "$f" ] && echo "$f: $(plutil -extract CFBundleShortVersionString raw "$f" 2>/dev/null)"
+          done
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:

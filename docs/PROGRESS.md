@@ -1,6 +1,8 @@
 # 進捗・再開情報（PROGRESS）
 
 > 新しいセッションはここから読む。完了済み作業を繰り返さない。共有メモリ（重要事項のみ）は Notion「PDFアプリ開発構想」、正本はこのリポジトリ。
+>
+> **2026-12-12 から残作業の正本は [GitHub Issues](https://github.com/yukinuma-cpu/pdf-no-app/issues)（[ADR-0012](adr/0012-github-issues-task-management.md)、[運用](ISSUES.md)、[引き継ぎ](HANDOFF.md)）。** 下の「次に実行する具体的な作業」「未検証」「問題・未解決」は移行時点の記録で、対応する Issue は [ISSUES.md の対応表](ISSUES.md#既存のタスク一覧と-issue-の対応表) にある。
 
 最終更新: 2026-12-11
 

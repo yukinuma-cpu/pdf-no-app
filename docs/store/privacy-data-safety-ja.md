@@ -145,6 +145,41 @@ Google の公式開示で確認できるデータ型は、おおよその位置�
 | 配布版 Info.plist | SKAdNetworkItems、NSUserTrackingUsageDescription の有無。広告実装ブランチのソースには前者を記載 |
 | AdMob の本番 IDFA メッセージ設定 | ATT を表示しない方針と整合するか。IDFA メッセージが公開されていないか |
 
+#### (B′) A′ 案（ATT なし）の適合性確認の結果（2026-12-12、#96）
+
+オーナー方針は A′ 案の優先です（2026-12-12）。広告収益の最大化より、プライバシー・操作性・初回起動の快適さを重視します。ただし、非パーソナライズ広告や IDFA を取得しないことだけを根拠に「トラッキングなし」とは判断しません。
+
+**確認した根拠**
+
+| 確認項目 | 結果 |
+|---|---|
+| 採用 SDK | google_mobile_ads 9.2.0 → Google-Mobile-Ads-SDK `~> 13.11`（SPM は 13.11.0 以上）。実際に解決された版は CI の「Resolved ad SDK versions」で記録する |
+| Privacy Manifest（CI 実測、p15 §4.4） | GoogleMobileAds は Device ID を `Tracking = true` で宣言しており、トラッキングドメインはない。UMP・Flutter・その他のプラグインはトラッキングを宣言していない |
+| Google 公式「App Store data disclosure」（SDK 13.12.0 時点） | Device ID は「広告 ID、またはアプリ・開発者単位の端末識別子」で、目的は第三者広告・分析。ATT・npa の有無で申告が変わるとは書いていない。Privacy Manifest を確認し、開示を最新に保つのは開発者の責任 |
+| Google 公式「IDFA」 | ATT が拒否されると、SDK は広告リクエストに IDFA を送らない |
+| Google 公式「Privacy strategies」 | Publisher first-party ID（Same App Key）は既定で有効 → **実装で無効化した**（`setSameAppKeyEnabled(false)`、PR で反映） |
+| Google ヘルプ「Personalized and non-personalized ads」 | npa は識別子をターゲティングには使わない。ただし、頻度制限と集計レポートには Cookie や広告 ID を引き続き使う |
+| Google ヘルプ「Limited ads」 | ローカル識別子を使う機能（頻度制限を含む）をすべて無効にする。主に EEA 向けの仕組みで、iOS で常時使う方法は公式に示されていない |
+| Apple「User Privacy and Data Use」 | トラッキングとは、自社アプリのデータを他社のデータと結び付けて、ターゲティング広告や広告効果測定に使うこと、またはデータブローカーと共有することを指す。例外は、端末内だけでの結び付け、データブローカーによる不正対策・セキュリティ目的の利用、信用調査機関の 3 つだけで、頻度制限や集計レポートは例外に入っていない |
+| 実際の設定 | ATT プロンプトなし、`NSUserTrackingUsageDescription` なし、`AdRequest(nonPersonalizedAds: true)`、Same App Key 無効、UMP は同意更新の失敗時に保存済みの同意で判断する |
+| Xcode Privacy Report | **未確認**。macOS の Xcode Organizer でアーカイブから生成する必要があり、CI（ヘッドレス）では生成できない。代わりに、CI で全 SDK の Privacy Manifest を集約して記録している |
+
+**結論**
+
+- 公式資料からは、A′ 案の構成で Google Mobile Ads SDK が Apple の定義上「トラッキングをしない」ことを**確認できなかった**。
+- Google は SDK が Device ID を `Tracking = true` で宣言していることを開示しているだけで、npa や ATT 拒否時の扱いを明示していない。また npa でも、頻度制限と集計レポートには識別子を使うとしている。
+- したがって、「トラッキングに使用: いいえ」と申告する根拠はない。一方で「はい」と申告すると、ATT による許可が必要になり、A′ 案の前提と矛盾する。
+
+**代替案（提出前にオーナーが選ぶ）**
+
+| 案 | 内容 | プライバシー・初回起動 | 収益 | 適合性 |
+|---|---|---|---|---|
+| **C: iOS は R1 で広告なし**（推奨） | iOS では広告 SDK を組み込まず、応援課金だけにする。Android は現行どおり広告あり。広告削除は Android だけで販売する | 最良（ATT も同意画面も不要） | iOS の広告収益がない | 確実。トラッキングも、SDK によるデータ収集もない |
+| **B: UMP の後に ATT** | 許可されたときだけ IDFA を使い、「トラッキングに使用: はい」と申告する | 初回に ATT のプロンプトが増える | 最大 | 確実（業界標準の構成） |
+| **A′ + Google への照会** | Google（AdMob サポート）に、A′ の構成で Apple の定義上のトラッキングに当たるかを書面で確認する。回答を得られた場合だけ「いいえ」と申告する | A′ のまま | A′ のまま | 回答次第。得られなければ C か B にする |
+
+C は、iOS の収益化の仕様変更です（D-016・D-017）。オーナーの判断が必要です。実装は、iOS で広告 SDK を組み込まない設定に切り替えるだけの小さな変更で済みます。
+
 #### (C) iOS OCR（Apple Vision、D-014・【要確認：R1 搭載】）
 
 | データタイプ | 収集 | ユーザーとの関連付け | トラッキングに使用 | 目的 | 任意開示 / 備考・【要確認】 |
