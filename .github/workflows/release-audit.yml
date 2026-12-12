@@ -1,6 +1,8 @@
 name: release-audit
 on:
   workflow_dispatch:
+  # 既定ブランチが develop になったため、workflow_dispatch でも起動できる。
+  # release-audit/** への push 起動は既存の運用との互換性のために残す。
   push:
     branches: ["release-audit/**"]
 permissions:

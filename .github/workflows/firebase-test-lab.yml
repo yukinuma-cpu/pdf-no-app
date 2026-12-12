@@ -28,8 +28,8 @@ on:
         type: choice
         options: [PHYSICAL, VIRTUAL]
         default: PHYSICAL
-  # workflow_dispatch は既定ブランチ(main)にこのファイルが入るまで使えないため、
-  # testlab/** への push でも起動できるようにしておく。
+  # 既定ブランチが develop になったため、workflow_dispatch でも起動できる。
+  # testlab/** への push 起動は既存の運用スクリプトとの互換性のために残す。
   push:
     branches: ["testlab/**"]
 concurrency:
