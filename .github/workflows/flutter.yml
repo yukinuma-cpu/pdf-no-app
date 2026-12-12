@@ -446,3 +446,26 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+  result:
+    name: Flutter CI result
+    # ジョブ単位の if によるスキップ対象は現在なし。ステップの if はジョブの結果に影響しない。
+    # skipped は成功扱い。paths が対象外ならワークフロー全体が起動しない。
+    needs: [analyze-test, android, ios, ios-integration, android-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          errors=$(jq -r '
+            to_entries[]
+            | select(.value.result == "failure" or .value.result == "cancelled")
+            | "::error::\(.key): \(.value.result)"
+          ' <<< "$NEEDS")
+          if [[ -n "$errors" ]]; then
+            printf '%s\n' "$errors"
+            exit 1
+          fi

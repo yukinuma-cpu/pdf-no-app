@@ -83,3 +83,27 @@ jobs:
           command: check
           arguments: --all-features
           command-arguments: licenses bans advisories sources
+
+  result:
+    name: Rust CI result
+    # ジョブ単位の if によるスキップ対象は現在なし。skipped は成功扱い。
+    # paths が対象外ならワークフロー全体が起動しない。
+    # #204 で core-perf が追加されたら、下の needs に core-perf を追加する。
+    needs: [test, cross-mobile, deny]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          errors=$(jq -r '
+            to_entries[]
+            | select(.value.result == "failure" or .value.result == "cancelled")
+            | "::error::\(.key): \(.value.result)"
+          ' <<< "$NEEDS")
+          if [[ -n "$errors" ]]; then
+            printf '%s\n' "$errors"
+            exit 1
+          fi
