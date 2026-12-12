@@ -45,6 +45,18 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+        if (providers.gradleProperty("pdfStartupBenchmark").orNull == "true") {
+            create("benchmark") {
+                initWith(getByName("release"))
+                isDebuggable = false
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += "release"
+                ndk {
+                    abiFilters.clear()
+                    abiFilters += listOf("arm64-v8a", "x86_64")
+                }
+            }
+        }
     }
 }
 

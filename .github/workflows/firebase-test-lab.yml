@@ -5,6 +5,10 @@ name: firebase-test-lab
 on:
   workflow_dispatch:
     inputs:
+      startup:
+        description: "Android 実機の起動性能を計測する（受入テスト・performance の代わりに実行）"
+        type: boolean
+        default: false
       performance:
         description: "実機性能計測を実行する（Android は instrumentation / PHYSICAL、iOS は性能用エントリ）"
         type: boolean
@@ -40,7 +44,8 @@ permissions:
   id-token: write
 env:
   FLUTTER_CHANNEL: stable
-  ANDROID_TEST_TYPE: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
+  STARTUP: ${{ inputs.startup || startsWith(github.ref_name, 'testlab/startup-') }}
+  ANDROID_TEST_TYPE: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
   # Performance numbers are only meaningful from an AOT build (profile).
   ANDROID_VARIANT: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'debug' }}
   ANDROID_ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || 'integration_test/all_test.dart' }}
@@ -50,7 +55,7 @@ env:
 jobs:
   build-apk:
     # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
-    if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
+    if: inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || ((inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -61,7 +66,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ env.STARTUP == 'true' && '21' || '17' }}
           cache: gradle
           cache-dependency-path: |
             app/android/**/*.gradle*
@@ -80,13 +85,13 @@ jobs:
         with:
           generate-licenses: 'true'
       - name: Build debug app APK
-        if: env.ANDROID_TEST_TYPE != 'instrumentation'
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE != 'instrumentation'
         run: flutter build apk --debug
       - name: Configure Android instrumentation build
-        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE == 'instrumentation'
         run: flutter build apk --$ANDROID_VARIANT --config-only --target "$ANDROID_ENTRY"
       - name: Build instrumentation APKs
-        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE == 'instrumentation'
         working-directory: app/android
         run: |
           ./gradlew app:assembleAndroidTest -PpdfTestBuildType=$ANDROID_VARIANT
@@ -99,17 +104,75 @@ jobs:
             cp $out/$ANDROID_VARIANT/app-$ANDROID_VARIANT.apk $out/debug/app-debug.apk
             cp $out/androidTest/$ANDROID_VARIANT/app-$ANDROID_VARIANT-androidTest.apk $out/androidTest/debug/app-debug-androidTest.apk
           fi
+      - name: Configure Android startup build
+        if: env.STARTUP == 'true'
+        run: flutter build apk --release --config-only --target lib/main.dart --target-platform android-arm64,android-x64
+      - name: Build Android startup APKs
+        if: env.STARTUP == 'true'
+        working-directory: app/android
+        run: |
+          ./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark \
+            -PpdfStartupBenchmark=true -Ptarget-platform=android-arm64,android-x64 -Ptarget="$PWD/../lib/main.dart"
+      - name: Verify Android startup APK
+        if: env.STARTUP == 'true'
+        run: |
+          set -o pipefail
+          apk=build/app/outputs/apk/benchmark/app-benchmark.apk
+          apkanalyzer=
+          for tool in "$ANDROID_HOME"/cmdline-tools/latest/bin/apkanalyzer "$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer; do
+            if [[ -x "$tool" ]]; then
+              apkanalyzer=$tool
+              break
+            fi
+          done
+          if [[ -n "$apkanalyzer" ]]; then
+            debuggable=$("$apkanalyzer" manifest debuggable "$apk")
+            test "$debuggable" = false
+          else
+            aapt2=
+            for tool in "$ANDROID_HOME"/build-tools/*/aapt2; do
+              if [[ -x "$tool" ]]; then
+                aapt2=$tool
+              fi
+            done
+            if [[ -z "$aapt2" ]]; then
+              echo "::error::apkanalyzer and aapt2 were not found under ANDROID_HOME"
+              exit 1
+            fi
+            "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -c '
+          import re
+          import sys
+
+          xml = sys.stdin.read()
+          if not re.search(r"^[ \t]*E: application\b", xml, re.MULTILINE):
+              sys.exit("aapt2 did not find an application element")
+          values = re.findall(
+              r"^[ \t]*A: (?:android|http://schemas\.android\.com/apk/res/android)"
+              r":debuggable(?:\([^)]*\))?=([^\n]*)$",
+              xml, re.MULTILINE,
+          )
+          for value in values:
+              value = value.partition(" (Raw:")[0].strip().removeprefix("(type 0x12)").strip()
+              if value == "false" or (re.fullmatch(r"0x[0-9a-fA-F]+", value) and int(value, 16) == 0):
+                  continue
+              sys.exit(f"Expected a non-debuggable APK, got android:debuggable={value}")
+          '
+          fi
+          zipinfo -1 "$apk" | awk -F/ '
+            $1 == "lib" && NF == 3 && $2 != "arm64-v8a" && $2 != "x86_64" { invalid = 1 }
+            $1 == "lib" && $3 == "libapp.so" { aot[$2] = 1 }
+            END { exit (invalid || !aot["arm64-v8a"] || !aot["x86_64"]) }'
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
-          path: app/build/app/outputs/apk/debug/app-debug.apk
+          path: ${{ env.STARTUP == 'true' && 'app/build/app/outputs/apk/benchmark/app-benchmark.apk' || 'app/build/app/outputs/apk/debug/app-debug.apk' }}
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: env.ANDROID_TEST_TYPE == 'instrumentation'
         with:
           name: testlab-android-test-apk
-          path: app/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          path: ${{ env.STARTUP == 'true' && 'app/build/macrobenchmark/outputs/apk/benchmark/macrobenchmark-benchmark.apk' || 'app/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk' }}
           if-no-files-found: error
           retention-days: 7
 
@@ -122,6 +185,8 @@ jobs:
       matrix:
         form_factor: [PHONE, TABLET]
     steps:
+      - uses: actions/checkout@v4
+        if: env.STARTUP == 'true'
       - uses: actions/download-artifact@v4
         with:
           name: testlab-app-debug-apk
@@ -140,13 +205,14 @@ jobs:
       - name: Pick a device
         id: device
         env:
-          FORM: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'PHYSICAL' || inputs.form || 'PHYSICAL' }}
+          FORM: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'PHYSICAL' || inputs.form || 'PHYSICAL' }}
           FACTOR: ${{ matrix.form_factor }}
         run: |
           gcloud firebase test android models list --format=json > models.json
           # 指定の形態・種別で、API 30 以上をサポートする端末のうち最新 API を選ぶ。
-          pick=$(jq -r --arg form "$FORM" --arg factor "$FACTOR" '
+          pick=$(jq -r --arg form "$FORM" --arg factor "$FACTOR" --arg startup "$STARTUP" '
             [ .[] | select(.form == $form and .formFactor == $factor)
+              | select($startup != "true" or ((.supportedAbis // []) | any(. == "arm64-v8a" or . == "x86_64")))
               | {id, v: ([.supportedVersionIds[] | tonumber] | max)}
               | select(.v >= 30) ]
             | sort_by(.v) | reverse | .[0] | "\(.id) \(.v)"' models.json)
@@ -163,16 +229,24 @@ jobs:
           MODEL: ${{ steps.device.outputs.model }}
           VERSION: ${{ steps.device.outputs.version }}
         run: |
+          app_apk=app-debug.apk
           timeout=3m
           test_args=()
           if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
             timeout=15m
             test_args=(--test app-debug-androidTest.apk --no-use-orchestrator --no-performance-metrics --no-record-video)
           fi
+          if [ "$STARTUP" = true ]; then
+            app_apk=app-benchmark.apk
+            test_args=(--test macrobenchmark-benchmark.apk --no-use-orchestrator
+              --no-performance-metrics --no-record-video --num-flaky-test-attempts=0
+              --directories-to-pull=/sdcard/Download
+              --environment-variables=additionalTestOutputDir=/sdcard/Download,no-isolated-storage=true)
+          fi
           set +e
           gcloud firebase test android run \
             --type "$ANDROID_TEST_TYPE" \
-            --app app-debug.apk \
+            --app "$app_apk" \
             "${test_args[@]}" \
             --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
             --timeout "$timeout" \
@@ -210,8 +284,16 @@ jobs:
             fi
             echo '~~~'
           } | tee android-diagnostics.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect Android startup results
+        if: env.STARTUP == 'true'
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          test -n "$url"
+          mkdir -p startup-raw
+          timeout 120s gcloud storage cp -r "gs://${url%/}/" startup-raw/ --no-user-output-enabled
+          node scripts/summarize-startup.cjs android startup-raw
       - name: Collect Android performance results
-        if: (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        if: env.STARTUP != 'true' && (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
         run: |
           url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
           if [ -z "$url" ]; then
@@ -238,10 +320,12 @@ jobs:
             models.json
             android-diagnostics.txt
             perf.json
+            startup.json
+            startup-raw/**/*-benchmarkData.json
           retention-days: 14
 
   build-ios-tests:
-    if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
+    if: ${{ !inputs.startup && !startsWith(github.ref_name, 'testlab/startup-') && (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-') }}
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:
