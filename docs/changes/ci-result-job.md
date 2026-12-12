@@ -18,4 +18,4 @@
 [GitHub の必須チェックとスキップの仕様](https://docs.github.com/en/enterprise-cloud@latest/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#handling-skipped-but-required-checks)
 
 新しいジョブを追加する PR では、同じワークフローの `result.needs` にジョブ ID を追加する。
-#204 で `core-perf` が入る際も同様に追加する。
+`core-perf`（#204）は追加済み。
