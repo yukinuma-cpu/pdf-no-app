@@ -119,13 +119,14 @@ Future<OrganizerResult?> organizePdf(
       return null;
     }
     final history = PageHistory(count);
-    final tracker = autosave = drafts?.track(
+    final tracker = autosave = await drafts?.track(
       source: source,
       kind: EditKind.pages,
       documentKey: documentKey,
       title: title,
       restored: restored,
       onError: () => showAutosaveError(context),
+      onLimit: (reason) => showAutosaveLimit(context, reason, drafts.maxDrafts),
       save: (path) async {
         final edits = history.edits.toList();
         await writePageEdits(
@@ -300,6 +301,7 @@ Future<OrganizerResult?> organizePdf(
         ),
       ),
     );
+    if (!context.mounted) return null;
     final result = await Navigator.of(context).push(route);
     await route.completed;
     if (restored != null && result != null) {

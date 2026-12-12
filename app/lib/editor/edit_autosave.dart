@@ -10,6 +10,8 @@ import '../src/rust/api/editor_api.dart';
 
 enum EditKind { annotations, pages, forms }
 
+enum AutosaveLimit { size, count }
+
 enum OriginalStatus { unchanged, changed, unavailable }
 
 typedef EditDraft = ({
@@ -50,6 +52,7 @@ class EditDraftStore implements EditRecovery {
   discardCandidate;
   final Future<String> Function({required String path}) hash;
   Future<void> _queue = Future.value();
+  final _waiting = <EditAutosave>{};
 
   Future<T> _serial<T>(Future<T> Function() operation) {
     final result = _queue.then((_) => operation());
@@ -111,27 +114,12 @@ class EditDraftStore implements EditRecovery {
       ? discardCandidate(workspace: workspace, candidatePath: path)
       : File(path).delete().then<void>((_) {});
 
-  Future<List<({int revision, String path, bool pending})>> _boundedVersions(
-    Directory slot,
-    List<PendingPdfEdit> pending,
-  ) async {
-    final retained = <({int revision, String path, bool pending})>[];
-    for (final version in await _versions(slot, pending)) {
-      if (await File(version.path).length() > maxBytesPerDraft) {
-        await _removeVersion(version.path, version.pending);
-      } else {
-        retained.add(version);
-      }
-    }
-    return retained;
-  }
-
   @override
   Future<List<EditDraft>> drafts() => _serial(() async {
     final pending = await recover(workspace: workspace);
     final drafts = <EditDraft>[];
     for (final slot in await _slots()) {
-      final versions = await _boundedVersions(slot, pending);
+      final versions = await _versions(slot, pending);
       EditDraft? draft;
       for (final version in versions) {
         try {
@@ -159,8 +147,6 @@ class EditDraftStore implements EditRecovery {
       }
       if (draft != null) {
         drafts.add(draft);
-      } else if (versions.isEmpty) {
-        await slot.delete(recursive: true);
       }
     }
     return drafts;
@@ -197,26 +183,49 @@ class EditDraftStore implements EditRecovery {
       if (version.pending) await _removeVersion(version.path, true);
     }
     await slot.delete(recursive: true);
+    final waiting = _waiting.toList();
+    _waiting.clear();
+    for (final tracker in waiting) {
+      unawaited(tracker._resume());
+    }
   }
 
-  EditAutosave track({
+  Future<EditAutosave> track({
     required File source,
     required EditKind kind,
     required String documentKey,
     required String title,
     required Future<void> Function(String path) save,
     required VoidCallback onError,
+    required void Function(AutosaveLimit reason) onLimit,
     EditDraft? restored,
-  }) {
+  }) async {
+    final sourceBytes = (await source.stat()).size;
     String? id = restored?.id;
     var lastAttempt = 0;
-    return EditAutosave(
+    late final EditAutosave tracker;
+    tracker = EditAutosave(
+      delay: EditAutosave.delayForSize(sourceBytes),
+      minGap: EditAutosave.minGapForSize(sourceBytes),
       save: () => _serial(() async {
-        if (id == null) {
-          if ((await _slots()).length >= maxDrafts ||
-              await source.length() > maxBytesPerDraft) {
-            throw StateError('Edit draft capacity exceeded');
+        if (sourceBytes > maxBytesPerDraft) throw AutosaveLimit.size;
+        final pending = await recover(workspace: workspace);
+        final versions = id == null
+            ? <({int revision, String path, bool pending})>[]
+            : await _versions(_slot(id!), pending);
+        if (versions.isEmpty) {
+          var occupied = 0;
+          for (final slot in await _slots()) {
+            if ((await _versions(slot, pending)).isNotEmpty) occupied++;
+            if (occupied >= maxDrafts) break;
           }
+          if (occupied >= maxDrafts) {
+            _waiting.add(tracker);
+            throw AutosaveLimit.count;
+          }
+        }
+        _waiting.remove(tracker);
+        if (id == null) {
           final originalHash = await hash(path: source.path);
           final slot = await root.createTemp('draft-');
           try {
@@ -236,13 +245,7 @@ class EditDraftStore implements EditRecovery {
           id = slot.uri.pathSegments.where((s) => s.isNotEmpty).last;
         }
         final slot = _slot(id!);
-        final pending = await recover(workspace: workspace);
-        final versions = await _boundedVersions(slot, pending);
-        // The newest complete or recoverable generation stays available until
-        // its replacement finishes. Retrying a failed save cannot grow the slot.
-        for (final version in versions.skip(1)) {
-          await _removeVersion(version.path, version.pending);
-        }
+        // Keep every recoverable generation until a replacement is committed.
         final revision =
             math.max(lastAttempt, versions.firstOrNull?.revision ?? 0) + 1;
         lastAttempt = revision;
@@ -250,18 +253,21 @@ class EditDraftStore implements EditRecovery {
         await save(output.path);
         if (await output.length() > maxBytesPerDraft) {
           await output.delete();
-          throw StateError('Edit draft capacity exceeded');
+          throw AutosaveLimit.size;
         }
-        if (versions.isNotEmpty) {
-          final previous = versions.first;
+        for (final previous in versions) {
           await _removeVersion(previous.path, previous.pending);
         }
       }),
       clear: () => _serial(() async {
         if (id case final id?) await _discard(id);
+        id = null;
       }),
       onError: onError,
+      onLimit: onLimit,
+      onClose: () => _waiting.remove(tracker),
     );
+    return tracker;
   }
 }
 
@@ -270,7 +276,10 @@ class EditAutosave with WidgetsBindingObserver {
     required this._save,
     required this._clear,
     required this._onError,
-    this.delay = const Duration(seconds: 2),
+    this._onLimit,
+    this._onClose,
+    this.delay = const Duration(seconds: 5),
+    this.minGap = Duration.zero,
   }) {
     WidgetsBinding.instance.addObserver(this);
   }
@@ -278,7 +287,18 @@ class EditAutosave with WidgetsBindingObserver {
   final Future<void> Function() _save;
   final Future<void> Function() _clear;
   final VoidCallback _onError;
+  final void Function(AutosaveLimit reason)? _onLimit;
+  final VoidCallback? _onClose;
   final Duration delay;
+
+  /// Minimum time between foreground saves, to bound flash writes on large
+  /// documents. Moving to the background still saves at once.
+  final Duration minGap;
+  final _sinceSave = Stopwatch();
+  static Duration delayForSize(int bytes) =>
+      Duration(seconds: bytes < 8 * 1024 * 1024 ? 5 : 15);
+  static Duration minGapForSize(int bytes) =>
+      Duration(seconds: bytes < 8 * 1024 * 1024 ? 30 : 180);
   Future<bool> Function()? prepare;
   Timer? _timer;
   Future<void>? _active;
@@ -287,6 +307,8 @@ class EditAutosave with WidgetsBindingObserver {
   bool _closed = false;
   bool _background = false;
   bool _reported = false;
+  bool _limitReported = false;
+  bool _flushAfterSave = false;
 
   void changed() {
     if (_closed) return;
@@ -300,7 +322,13 @@ class EditAutosave with WidgetsBindingObserver {
     if (_background) {
       unawaited(flush());
     } else {
-      _timer = Timer(delay, () => unawaited(flush()));
+      _flushAfterSave = false;
+      var wait = delay;
+      if (_sinceSave.isRunning) {
+        final gap = minGap - _sinceSave.elapsed;
+        if (gap > wait) wait = gap;
+      }
+      _timer = Timer(wait, () => unawaited(flush()));
     }
   }
 
@@ -308,6 +336,7 @@ class EditAutosave with WidgetsBindingObserver {
     _timer?.cancel();
     if (_closed || _saved == _generation) return;
     if (_active case final active?) {
+      _flushAfterSave = true;
       await active;
       return;
     }
@@ -319,9 +348,18 @@ class EditAutosave with WidgetsBindingObserver {
           (_) {
             _saved = generation;
             _reported = false;
+            _sinceSave
+              ..reset()
+              ..start();
           },
           onError: (Object error, StackTrace _) {
-            if (!_reported) {
+            if (_closed) return;
+            if (error is AutosaveLimit) {
+              if (!_limitReported) {
+                _limitReported = true;
+                _onLimit?.call(error);
+              }
+            } else if (!_reported) {
               _reported = true;
               _onError();
             }
@@ -330,7 +368,15 @@ class EditAutosave with WidgetsBindingObserver {
     _active = active;
     await active;
     _active = null;
-    if (_generation != generation) activity();
+    if (_flushAfterSave) {
+      _flushAfterSave = false;
+      if (_generation != generation) await flush();
+    }
+  }
+
+  Future<void> _resume() async {
+    await _active;
+    await flush();
   }
 
   @override
@@ -345,6 +391,7 @@ class EditAutosave with WidgetsBindingObserver {
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     await _active;
+    _onClose?.call();
     if (clear) {
       try {
         await _clear();
@@ -382,4 +429,19 @@ void showAutosaveError(BuildContext context) {
       const SnackBar(content: Text('編集を自動保存できませんでした。必要に応じて別名で保存してください。')),
     );
   }
+}
+
+void showAutosaveLimit(
+  BuildContext context,
+  AutosaveLimit reason,
+  int maxDrafts,
+) {
+  if (!context.mounted) return;
+  final message = switch (reason) {
+    AutosaveLimit.size => 'このPDFは大きいため自動保存の対象外です。編集内容は手動で保存してください。',
+    AutosaveLimit.count =>
+      '自動保存できる編集は同時に$maxDrafts件までです。ほかの編集を保存するか閉じて枠が空くと、自動保存を再開します。',
+  };
+  ScaffoldMessenger.maybeOf(context)
+      ?.showSnackBar(SnackBar(content: Text(message)));
 }

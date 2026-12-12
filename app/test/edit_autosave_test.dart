@@ -55,6 +55,7 @@ void main() {
     expect(saves, hasLength(1));
 
     autosave.changed();
+    autosave.changed();
     autosave.didChangeAppLifecycleState(AppLifecycleState.hidden);
     await tester.pump();
     expect(saves, hasLength(1));
@@ -67,6 +68,35 @@ void main() {
     autosave.didChangeAppLifecycleState(AppLifecycleState.paused);
     await tester.pump();
     expect(saves, hasLength(2));
+  });
+
+  testWidgets('new activity moves a queued save to the new idle deadline', (
+    tester,
+  ) async {
+    final firstSave = Completer<void>();
+    var saves = 0;
+    final tracker = EditAutosave(
+      save: () async {
+        if (++saves == 1) await firstSave.future;
+      },
+      clear: () async {},
+      onError: () => fail('unexpected error'),
+    );
+    addTearDown(() async {
+      if (!firstSave.isCompleted) firstSave.complete();
+      await tracker.close(clear: false);
+    });
+    tracker.changed();
+    await tester.pump(const Duration(seconds: 5));
+    expect(saves, 1);
+    tracker.changed();
+    await tester.pump(const Duration(seconds: 5));
+    tracker.changed();
+    firstSave.complete();
+    await tester.pump(const Duration(seconds: 4));
+    expect(saves, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(saves, 2);
   });
 
   test(
@@ -84,13 +114,14 @@ void main() {
         recover: ({workspace}) async => [],
         hash: ({required path}) => File(path).readAsString(),
       );
-      final autosave = store.track(
+      final autosave = await store.track(
         source: source,
         kind: EditKind.forms,
         documentKey: 'original',
         title: 'test.pdf',
         save: (path) async => File(path).writeAsString('edited'),
         onError: () => fail('unexpected error'),
+        onLimit: (reason) => fail('unexpected limit: $reason'),
       );
       addTearDown(() => autosave.close(clear: false));
       autosave.changed();
@@ -135,7 +166,8 @@ void main() {
       );
       var attempts = 0;
       var errors = 0;
-      final autosave = store.track(
+      final limits = <AutosaveLimit>[];
+      final autosave = await store.track(
         source: source,
         kind: EditKind.pages,
         documentKey: 'original',
@@ -152,6 +184,7 @@ void main() {
           await File(path).writeAsString('this exceeds the draft size');
         },
         onError: () => errors++,
+        onLimit: limits.add,
       );
       addTearDown(() => autosave.close(clear: false));
       autosave.changed();
@@ -162,22 +195,151 @@ void main() {
 
       await autosave.flush();
       expect((await store.drafts()).single.path, draft.path);
-      final blocked = store.track(
+      final blocked = await store.track(
         source: source,
         kind: EditKind.annotations,
         documentKey: 'another document',
         title: 'another.pdf',
         save: (_) async => fail('the quota must reject a second draft'),
         onError: () => errors++,
+        onLimit: limits.add,
       );
       addTearDown(() => blocked.close(clear: false));
       blocked.changed();
       await blocked.flush();
-      expect(errors, 2);
+      expect(errors, 1);
+      expect(limits, [AutosaveLimit.size, AutosaveLimit.count]);
 
+      await blocked.close(clear: false);
       await store.discard(draft);
       expect(pending, isEmpty);
       expect(await source.readAsString(), 'one');
     },
   );
+
+  test(
+    'preserves edits at both limits and resumes when a slot is freed',
+    () async {
+      final support = await Directory.systemTemp.createTemp(
+        'edit-autosave-limit-',
+      );
+      addTearDown(() => support.delete(recursive: true));
+      final source = await File('${support.path}/original.pdf')
+          .writeAsString('original');
+      final large = File('${support.path}/large.pdf');
+      final handle = await large.open(mode: FileMode.write);
+      await handle.truncate(32 * 1024 * 1024 + 1);
+      await handle.close();
+      final store = EditDraftStore(
+        support,
+        recover: ({workspace}) async => [],
+        hash: ({required path}) => File(path).readAsString(),
+      );
+      final edits = [
+        'edit 0',
+        'edit 1',
+        'edit 2',
+        'edit 3',
+        'edit 4',
+        'large edit',
+      ];
+      final limits = List.generate(edits.length, (_) => <AutosaveLimit>[]);
+      final resumed = Completer<void>();
+      final trackers = <EditAutosave>[];
+      for (var i = 0; i < edits.length; i++) {
+        final tracker = await store.track(
+          source: i == 5 ? large : source,
+          kind: EditKind.forms,
+          documentKey: '$i',
+          title: '$i.pdf',
+          save: (path) async {
+            expect(i, isNot(5));
+            await File(path).writeAsString(edits[i]);
+            if (i == 4) resumed.complete();
+          },
+          onError: () => fail('unexpected error'),
+          onLimit: limits[i].add,
+        );
+        trackers.add(tracker);
+        addTearDown(() => tracker.close(clear: false));
+        tracker.changed();
+        await tracker.flush();
+      }
+      final before = await store.drafts();
+      expect(
+        before.map((draft) => draft.documentKey),
+        unorderedEquals(['0', '1', '2', '3']),
+      );
+      for (final index in [4, 5]) {
+        edits[index] += ' updated';
+        trackers[index].changed();
+        await trackers[index].flush();
+      }
+      expect(limits[4], [AutosaveLimit.count]);
+      expect(limits[5], [AutosaveLimit.size]);
+      expect(edits[5], 'large edit updated');
+      expect(await store.drafts(), unorderedEquals(before));
+      await trackers.first.close(clear: true);
+      await resumed.future.timeout(const Duration(seconds: 5));
+      final after = await store.drafts();
+      expect(
+        after.where((draft) => draft.documentKey != '4'),
+        unorderedEquals(before.where((draft) => draft.documentKey != '0')),
+      );
+      final saved = after.singleWhere((draft) => draft.documentKey == '4');
+      expect(await File(saved.path).readAsString(), 'edit 4 updated');
+      expect(await source.readAsString(), 'original');
+    },
+  );
+
+  test(
+    'lists oversized existing snapshots without deleting any version',
+    () async {
+      final support = await Directory.systemTemp.createTemp(
+        'edit-autosave-legacy-',
+      );
+      addTearDown(() => support.delete(recursive: true));
+      final slot = await Directory('${support.path}/edit-drafts/draft-legacy')
+          .create(recursive: true);
+      await File('${slot.path}/source.json').writeAsString(
+        '{"kind":"pages","key":"original","title":"test.pdf","sha256":"hash"}',
+      );
+      final older = await File('${slot.path}/snapshot-1.pdf')
+          .writeAsString('old');
+      final latest = await File('${slot.path}/snapshot-2.pdf')
+          .writeAsString('above limit');
+      final store = EditDraftStore(
+        support,
+        maxBytesPerDraft: 4,
+        recover: ({workspace}) async => [],
+      );
+      expect((await store.drafts()).single.path, latest.path);
+      expect(await latest.readAsString(), 'above limit');
+      expect(await older.readAsString(), 'old');
+    },
+  );
+
+  for (final (bytes, seconds) in [
+    (8 * 1024 * 1024 - 1, 5),
+    (8 * 1024 * 1024, 15),
+    (32 * 1024 * 1024, 15),
+  ]) {
+    testWidgets('waits $seconds seconds of inactivity for $bytes bytes', (
+      tester,
+    ) async {
+      var saves = 0;
+      final tracker = EditAutosave(
+        delay: EditAutosave.delayForSize(bytes),
+        save: () async => saves++,
+        clear: () async {},
+        onError: () => fail('unexpected error'),
+      );
+      addTearDown(() => tracker.close(clear: false));
+      tracker.changed();
+      await tester.pump(Duration(seconds: seconds - 1));
+      expect(saves, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(saves, 1);
+    });
+  }
 }

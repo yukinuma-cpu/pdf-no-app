@@ -98,13 +98,14 @@ Future<FormEditResult?> editForms(
       throw StateError('Form page count differs from the preview.');
     }
     String? previewPath;
-    final tracker = autosave = drafts?.track(
+    final tracker = autosave = await drafts?.track(
       source: source,
       kind: EditKind.forms,
       documentKey: documentKey,
       title: title,
       restored: restored,
       onError: () => showAutosaveError(context),
+      onLimit: (reason) => showAutosaveLimit(context, reason, drafts.maxDrafts),
       save: (path) => editing.save(path: path),
     );
     Future<void> refreshPreview() async {

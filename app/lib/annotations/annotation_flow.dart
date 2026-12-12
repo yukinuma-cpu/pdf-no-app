@@ -174,13 +174,14 @@ Future<AnnotationEditResult?> editAnnotations(
     var revision = 0;
     String nextOutput() => '${working.path}/edited-${revision++}.pdf';
 
-    final tracker = autosave = drafts?.track(
+    final tracker = autosave = await drafts?.track(
       source: source,
       kind: EditKind.annotations,
       documentKey: documentKey,
       title: title,
       restored: restored,
       onError: () => showAutosaveError(context),
+      onLimit: (reason) => showAutosaveLimit(context, reason, drafts.maxDrafts),
       save: (path) => editing.save(path: path),
     );
     Future<void> refreshPreview() async {
@@ -252,6 +253,7 @@ Future<AnnotationEditResult?> editAnnotations(
         ),
       ),
     );
+    if (!context.mounted) return null;
     final result = await Navigator.of(context).push(route);
     await route.completed;
     if (restored != null && result != null) {
