@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/ads/ad_gateway.dart';
 import 'package:pdf_no_app/ads/ads_controller.dart';
+import 'package:pdf_no_app/ads/google_mobile_ads_gateway.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
@@ -94,11 +98,12 @@ class _AdsGateway implements AdsGateway {
   bool loadFails = false;
   bool consentAllowed = true;
   int consentRequests = 0;
-  int initializeCalls = 0;
   int loadCalls = 0;
   int heightCalls = 0;
   int cancelCalls = 0;
   Completer<LoadedAdBanner?>? pendingLoad;
+  Future<void>? pendingConsent;
+  Future<AdRequest?> Function()? configureBannerRequest;
   final widths = <int>[];
   final heightWidths = <int>[];
   final banners = <_TestBanner>[];
@@ -108,6 +113,7 @@ class _AdsGateway implements AdsGateway {
   @override
   Future<AdsConsentResult> requestConsent() async {
     consentRequests++;
+    await pendingConsent;
     return AdsConsentResult(
       canRequestAds: consentAllowed,
       privacyOptionsRequired: false,
@@ -119,11 +125,6 @@ class _AdsGateway implements AdsGateway {
     canRequestAds: consentAllowed,
     privacyOptionsRequired: false,
   );
-
-  @override
-  Future<void> initialize() async {
-    initializeCalls++;
-  }
 
   @override
   void cancelBannerRequests() {
@@ -145,6 +146,9 @@ class _AdsGateway implements AdsGateway {
   Future<LoadedAdBanner?> loadAdaptiveBanner(int width) async {
     loadCalls++;
     widths.add(width);
+    if (configureBannerRequest case final configure?) {
+      if (await configure() == null) return null;
+    }
     final pending = pendingLoad;
     if (pending != null) return pending.future;
     if (loadFails) return null;
@@ -174,6 +178,13 @@ class _Fixture {
     purchases.dispose();
     await purchaseGateway.close();
   }
+}
+
+class _DelayedPurchaseSettings extends InMemorySettingsStore {
+  final loaded = Completer<PurchaseSettings>();
+
+  @override
+  Future<PurchaseSettings> loadPurchaseSettings() => loaded.future;
 }
 
 Future<_Fixture> _fixture({
@@ -218,6 +229,180 @@ Widget _home(_Fixture fixture, ValueNotifier<DisplaySettings> display) =>
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const tracking = MethodChannel('pdfnoapp/tracking');
+  const mobileAds = MethodChannel('plugins.flutter.io/google_mobile_ads');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  test(
+    'saved ad removal blocks all advertising channels during startup',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final calls = <String>[];
+      for (final channel in [
+        tracking,
+        mobileAds,
+        const MethodChannel('plugins.flutter.io/google_mobile_ads/ump'),
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          throw MissingPluginException(call.method);
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final settings = _DelayedPurchaseSettings();
+      final store = _PurchaseGateway();
+      final purchases = PurchaseController(gateway: store, settings: settings);
+      final ads = AdsController(
+        purchases: purchases,
+        gateway: GoogleMobileAdsGateway(),
+      );
+      addTearDown(() async {
+        ads.dispose();
+        purchases.dispose();
+        await store.close();
+      });
+      final starting = purchases.initialize();
+      final preparing = ads.prepare();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, isEmpty);
+      settings.loaded.complete(PurchaseSettings(adRemovalPurchased: true));
+      await starting;
+      expect(await preparing, isFalse);
+      expect(await ads.loadAdaptiveBanner(320), isNull);
+      expect(calls, isEmpty);
+    },
+  );
+
+  void fakeChannels({
+    required String Function() status,
+    required String Function() request,
+    required List<bool> sameAppKey,
+  }) {
+    messenger.setMockMethodCallHandler(tracking, (call) async {
+      return switch (call.method) {
+        'status' => status(),
+        'request' => request(),
+        _ => throw MissingPluginException(call.method),
+      };
+    });
+    messenger.setMockMethodCallHandler(mobileAds, (call) async {
+      expect(call.method, 'MobileAds#setSameAppKeyEnabled');
+      sameAppKey.add(call.arguments['isEnabled'] as bool);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(tracking, null);
+      messenger.setMockMethodCallHandler(mobileAds, null);
+    });
+  }
+
+  for (final initial in [
+    'authorized',
+    'denied',
+    'restricted',
+    'notDetermined',
+  ]) {
+    test('ATT $initial configures banner fields and requests at most once', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      var status = initial;
+      var requests = 0;
+      final sameAppKey = <bool>[];
+      fakeChannels(
+        status: () => status,
+        request: () {
+          requests++;
+          status = 'alreadyRequested';
+          return 'notDetermined';
+        },
+        sameAppKey: sameAppKey,
+      );
+      final authorized = initial == 'authorized';
+      // A new gateway simulates reopening the app with the saved request flag.
+      for (var i = 0; i < 2; i++) {
+        final adRequest = (await GoogleMobileAdsGateway()
+            .configureBannerRequest())!;
+        expect(adRequest.nonPersonalizedAds, authorized ? isNull : isTrue);
+        expect(adRequest.keywords, isNull);
+        expect(adRequest.contentUrl, isNull);
+        expect(adRequest.neighboringContentUrls, isNull);
+        expect(adRequest.extras, isNull);
+      }
+      expect(sameAppKey, [authorized, authorized]);
+      expect(requests, initial == 'notDetermined' ? 1 : 0);
+    });
+  }
+
+  test('Android keeps NPA without using ATT or Same App Key', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final sameAppKey = <bool>[];
+    fakeChannels(
+      status: () => throw StateError('unexpected ATT status check'),
+      request: () => throw StateError('unexpected ATT request'),
+      sameAppKey: sameAppKey,
+    );
+    final request = await GoogleMobileAdsGateway().configureBannerRequest();
+    expect(request?.nonPersonalizedAds, isTrue);
+    expect(sameAppKey, isEmpty);
+  });
+
+  testWidgets(
+    'home waits for UMP and an active app, then loads after ATT denial',
+    (tester) async {
+      final fixture = await _fixture();
+      addTearDown(fixture.dispose);
+      final display = ValueNotifier(const DisplaySettings());
+      addTearDown(display.dispose);
+      final pendingConsent = Completer<void>();
+      final sameAppKey = <bool>[];
+      var active = false;
+      var statusChecks = 0;
+      var requests = 0;
+      fakeChannels(
+        status: () {
+          statusChecks++;
+          return active ? 'notDetermined' : 'inactive';
+        },
+        request: () {
+          requests++;
+          return 'denied';
+        },
+        sameAppKey: sameAppKey,
+      );
+      final gateway = GoogleMobileAdsGateway();
+      fixture.adsGateway
+        ..pendingConsent = pendingConsent.future
+        ..configureBannerRequest = gateway.configureBannerRequest;
+      await tester.pumpWidget(_home(fixture, display));
+      await tester.pumpAndSettle();
+      expect(fixture.adsGateway.consentRequests, 1);
+      expect(statusChecks, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      pendingConsent.complete();
+      await tester.pumpAndSettle();
+      expect(statusChecks, 1);
+      expect(requests, 0);
+      expect(find.byKey(const Key('loaded-test-banner')), findsNothing);
+
+      active = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(sameAppKey, [false, false]);
+      expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+      final open = tester.widget<FilledButton>(
+        find.byKey(const Key('open-files')),
+      );
+      expect(open.onPressed, isNotNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
   testWidgets('a stored ad-removal entitlement never initializes the ads SDK', (
     tester,
   ) async {
@@ -230,7 +415,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fixture.adsGateway.consentRequests, 0);
-    expect(fixture.adsGateway.initializeCalls, 0);
     expect(fixture.adsGateway.loadCalls, 0);
     expect(tester.getSize(find.byType(HomeAdSlot)), Size.zero);
   });
@@ -328,7 +512,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(fixture.adsGateway.consentRequests, 1);
-    expect(fixture.adsGateway.initializeCalls, 0);
     expect(fixture.adsGateway.heightCalls, 0);
     expect(fixture.adsGateway.loadCalls, 0);
     expect(tester.getSize(find.byType(HomeAdSlot)), Size.zero);

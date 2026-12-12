@@ -27,6 +27,8 @@
 	<!-- Test ID mirrors AdsConfiguration.iosTestApplicationId; replace for production. -->
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>許可すると、あなたに合わせた広告の表示に使われます。許可しなくても、アプリのすべての機能を使えます。</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>

@@ -12,7 +12,7 @@
 1. **アプリ本体の設計（D-004）**: アカウント不要・開発者サーバー（バックエンド）なし・独自アナリティクスなし。PDF ファイル本体・画像・注釈・フォーム入力内容・パスワード・閲覧履歴・しおり・設定・ワークスペース・手書き署名（登録署名ライブラリ）は**すべて端末内のみで処理・保存**され、開発者サーバーへ送信されません。端末内完結のデータは、両ストアの定義上「収集（端末外への送信）」に該当しません。
 2. **無料版と広告削除課金後の申告基準**: 広告削除課金後は広告 SDK を初期化しない設計（D-002・P13 調査）であっても、**ストア申告は無料版利用者が該当し得る最大範囲**を基準に回答する必要があります。
 3. **コンポーネントの実装・決定状況（2026-12-12 時点）**:
-   - **広告 SDK**: Google LLC の AdMob（google_mobile_ads 9.2.0）。ホームのバナーのみで非パーソナライズ（nonPersonalizedAds: true）。地域に応じた同意・設定変更は Google UMP を使用し、広告削除済みの場合は起動時の UMP と広告 SDK の初期化を省きます。
+   - **広告 SDK**: Google AdMob のバナーをホームのみに表示します。Android と ATT 未許可の iOS では非パーソナライズ広告を要求し、ATT 許可済みの iOS ではパーソナライズの可否を UMP に委ねます。広告削除済みの場合は UMP・ATT・広告 SDK の初期化を行いません。
    - **アプリ内課金**: Flutter in_app_purchase 3.3.2（Google Play Billing / Apple StoreKit）。D-016 の広告削除（非消費型・購入復元あり）と応援課金（消費型・複数回・特典なし）を実装。月額課金なし。
    - **OCR（Android: Google ML Kit / iOS: Apple Vision）**: D-014 で Android の日本語非バンドル版（明示操作後にモデル取得）、iOS の Apple Vision を選定。**【要確認：初回公開 R1 に含めるか、および P08 通信監査結果に基づき確定】**。初回公開 R1 に OCR を含めない場合、R1 提出時は ML Kit 行を除外し、OCR 追加リリース時に再申告します。
 4. **Google Play と App Store の概念の違い**:
@@ -104,7 +104,7 @@ Android の広告 ID を OS 設定で削除すると SDK が有効な広告 ID �
 | 確認事項 | 回答案 | 根拠・【要確認】 |
 |---|---|---|
 | このアプリまたはサードパーティパートナーはデータを収集しますか？ | **はい** | ホーム画面の Google Mobile Ads SDK が公式開示に記載のデータを収集する場合があります。データ型と利用目的は §2.2(B) を参照。 |
-| トラッキング（Data Used to Track You）を行いますか？ | **【要確認】（#96）** | ATT を表示しない方針。Google Mobile Ads・UMP の Privacy Manifest、Xcode Privacy Report、最終設定を確認して回答を確定します。非パーソナライズ指定や IDFA の不使用だけで判定せず、他社データとの紐付けによるターゲティングや広告効果測定の有無も確認します。該当する場合は ATT の実装・Info.plist・申告を一致させます。 |
+| トラッキング（Data Used to Track You）を行いますか？ | **はい（#96）** | Apple の ATT を許可したユーザーについて、Device ID をトラッキングに使用します。 |
 | `PrivacyInfo.xcprivacy`（Privacy Manifest）の確認 | **必須（実装時）** | 導入する広告 SDK 等の Privacy Manifest と Xcode の Privacy Report 生成結果を、App Store Connect の回答と一致させること【要確認：ビルド時に Xcode Privacy Report で照合】 |
 | 子ども向け（Kids Category）に該当しますか？ | **いいえ** | 一般・ビジネス向けアプリとして配信する方針（13 歳未満対象としない方針）【オーナー記入】（対象年齢・カテゴリ） |
 
@@ -126,12 +126,12 @@ Android の広告 ID を OS 設定で削除すると SDK が有効な広告 ID �
 
 | データタイプ | 収集 | ユーザーとの関連付け（Linked / Not Linked） | トラッキングに使用（Used to Track You） | 目的（想定） | 任意開示該当可否・【要確認】 |
 |---|---|---|---|---|---|
-| **位置情報 ＞ おおよその位置情報**（Coarse Location：IP アドレスからの推定） | **はい** | **関連付けあり（Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外（広告目的・自動送信）。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
-| **識別子 ＞ デバイス ID**（Device ID：アプリまたは開発者単位の識別子、IDFA は許可時のみ） | **はい** | **関連付けあり（Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外。IDFA を利用する場合は ATT 許可ダイアログ必須。【要確認】配布成果物と AdMob の IDFA メッセージ設定を照合（#96） |
-| **使用状況データ ＞ 製品の操作**（Product Interaction：起動・タップ等） | **はい** | **関連付けあり（Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
-| **使用状況データ ＞ 広告データ**（Advertising Data：表示された広告等） | **はい** | **関連付けあり（Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
-| **診断 ＞ クラッシュデータ**（Crash Data） | **はい** | **関連付けなし（Not Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告、アナリティクス、アプリの機能【要確認】 | 任意開示の対象外（自動送信）。AdMob 公式開示ではクラッシュログはユーザー非紐付けとされるが、導入版の `PrivacyInfo.xcprivacy` で最終確認【要確認】 |
-| **診断 ＞ パフォーマンスデータ**（Performance Data：起動時間・ハング率・消費電力等） | **はい** | **関連付けあり（Linked）**【要確認】 | 【要確認】（#96） | サードパーティの広告、アナリティクス、アプリの機能 | 任意開示の対象外。【要確認：導入版の `PrivacyInfo.xcprivacy` で Linked / Tracking 区分を確認】 |
+| **位置情報 ＞ おおよその位置情報**（Coarse Location：IP アドレスからの推定） | **はい** | **関連付けあり（Linked）**【要確認】 | **いいえ**（CI の SDK 宣言） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外（広告目的・自動送信）。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
+| **識別子 ＞ デバイス ID**（Device ID：アプリまたは開発者単位の識別子、IDFA は許可時のみ） | **はい** | **関連付けあり（Linked）**【要確認】 | **はい（ATT 許可時のみ）** | サードパーティの広告、自社の広告またはマーケティング、アナリティクス | 任意開示の対象外。IDFA を利用する場合は ATT 許可ダイアログ必須。【要確認】配布成果物と AdMob の IDFA メッセージ設定を照合（#96） |
+| **使用状況データ ＞ 製品の操作**（Product Interaction：起動・タップ等） | **はい** | **関連付けあり（Linked）**【要確認】 | **いいえ**（CI の SDK 宣言） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
+| **使用状況データ ＞ 広告データ**（Advertising Data：表示された広告等） | **はい** | **関連付けあり（Linked）**【要確認】 | **いいえ**（CI の SDK 宣言） | サードパーティの広告（Third-Party Advertising）、アナリティクス（Analytics） | 任意開示の対象外。【要確認：SDK 同梱 `PrivacyInfo.xcprivacy` と照合】 |
+| **診断 ＞ クラッシュデータ**（Crash Data） | **はい** | **関連付けなし（Not Linked）**【要確認】 | **いいえ**（CI の SDK 宣言） | サードパーティの広告、アナリティクス、アプリの機能【要確認】 | 任意開示の対象外（自動送信）。AdMob 公式開示ではクラッシュログはユーザー非紐付けとされるが、導入版の `PrivacyInfo.xcprivacy` で最終確認【要確認】 |
+| **診断 ＞ パフォーマンスデータ**（Performance Data：起動時間・ハング率・消費電力等） | **はい** | **関連付けあり（Linked）**【要確認】 | **いいえ**（CI の SDK 宣言） | サードパーティの広告、アナリティクス、アプリの機能 | 任意開示の対象外。【要確認：導入版の `PrivacyInfo.xcprivacy` で Linked / Tracking 区分を確認】 |
 | **診断 ＞ その他の診断データ**（Other Diagnostic Data） | **はい**【要確認】 | 【要確認】 | 【要確認】 | サードパーティの広告、アナリティクス、アプリの機能 | 導入版の `PrivacyInfo.xcprivacy` に含まれる場合のみ申告【要確認】 |
 
 Google の公式開示で確認できるデータ型は、おおよその位置情報、デバイス ID、製品の操作、広告データ、クラッシュデータ、パフォーマンスデータです。関連付けとトラッキングの有無は、各 SDK の NSPrivacyTracking、NSPrivacyTrackingDomains、各データ型の 利用目的・関連付け・トラッキングの値 と Xcode の集約結果を照合します（#93・#96）。
@@ -142,12 +142,12 @@ Google の公式開示で確認できるデータ型は、おおよその位置�
 |---|---|
 | Google Mobile Ads と UMP の PrivacyInfo.xcprivacy | NSPrivacyTracking、NSPrivacyTrackingDomains、データ型ごとの関連付け・トラッキングの宣言 |
 | Xcode Privacy Report | アプリ本体と SDK の集約結果が回答案と一致するか |
-| 配布版 Info.plist | SKAdNetworkItems、NSUserTrackingUsageDescription の有無。広告実装ブランチのソースには前者を記載 |
-| AdMob の本番 IDFA メッセージ設定 | ATT を表示しない方針と整合するか。IDFA メッセージが公開されていないか |
+| 配布版 Info.plist | SKAdNetworkItems、NSUserTrackingUsageDescription の有無。両方をソースに記載 |
+| AdMob の本番 IDFA メッセージ設定 | アプリ側が UMP の後に ATT を要求するため、UMP の IDFA メッセージが未公開であること |
 
-#### (B′) A′ 案（ATT なし）の適合性確認の結果（2026-12-12、#96）
+#### (B′) B 案の採用と申告根拠（2026-12-12、#96）
 
-オーナー方針は A′ 案の優先です（2026-12-12）。広告収益の最大化より、プライバシー・操作性・初回起動の快適さを重視します。ただし、非パーソナライズ広告や IDFA を取得しないことだけを根拠に「トラッキングなし」とは判断しません。
+オーナーが B 案を採用（2026-12-12）。Android・iOS ともにホームのバナー、100 円の永久広告削除、任意の応援課金を提供します。
 
 **確認した根拠**
 
@@ -157,28 +157,16 @@ Google の公式開示で確認できるデータ型は、おおよその位置�
 | Privacy Manifest（CI 実測、p15 §4.4） | GoogleMobileAds は Device ID を `Tracking = true` で宣言しており、トラッキングドメインはない。UMP・Flutter・その他のプラグインはトラッキングを宣言していない |
 | Google 公式「App Store data disclosure」（SDK 13.12.0 時点） | Device ID は「広告 ID、またはアプリ・開発者単位の端末識別子」で、目的は第三者広告・分析。ATT・npa の有無で申告が変わるとは書いていない。Privacy Manifest を確認し、開示を最新に保つのは開発者の責任 |
 | Google 公式「IDFA」 | ATT が拒否されると、SDK は広告リクエストに IDFA を送らない |
-| Google 公式「Privacy strategies」 | Publisher first-party ID（Same App Key）は既定で有効 → **実装で無効化した**（`setSameAppKeyEnabled(false)`、PR で反映） |
+| Google 公式「Privacy strategies」 | Publisher first-party ID（Same App Key）は既定で有効。iOS では ATT の許可を確認した場合のみ有効化する |
 | Google ヘルプ「Personalized and non-personalized ads」 | npa は識別子をターゲティングには使わない。ただし、頻度制限と集計レポートには Cookie や広告 ID を引き続き使う |
 | Google ヘルプ「Limited ads」 | ローカル識別子を使う機能（頻度制限を含む）をすべて無効にする。主に EEA 向けの仕組みで、iOS で常時使う方法は公式に示されていない |
 | Apple「User Privacy and Data Use」 | トラッキングとは、自社アプリのデータを他社のデータと結び付けて、ターゲティング広告や広告効果測定に使うこと、またはデータブローカーと共有することを指す。例外は、端末内だけでの結び付け、データブローカーによる不正対策・セキュリティ目的の利用、信用調査機関の 3 つだけで、頻度制限や集計レポートは例外に入っていない |
-| 実際の設定 | ATT プロンプトなし、`NSUserTrackingUsageDescription` なし、`AdRequest(nonPersonalizedAds: true)`、Same App Key 無効、UMP は同意更新の失敗時に保存済みの同意で判断する |
+| 実際の設定 | iOS は UMP の後に ATT を確認する。許可済みの場合は UMP の同意に従い、許可以外は非パーソナライズ広告を指定して Same App Key を無効化する |
 | Xcode Privacy Report | **未確認**。macOS の Xcode Organizer でアーカイブから生成する必要があり、CI（ヘッドレス）では生成できない。代わりに、CI で全 SDK の Privacy Manifest を集約して記録している |
 
 **結論**
 
-- 公式資料からは、A′ 案の構成で Google Mobile Ads SDK が Apple の定義上「トラッキングをしない」ことを**確認できなかった**。
-- Google は SDK が Device ID を `Tracking = true` で宣言していることを開示しているだけで、npa や ATT 拒否時の扱いを明示していない。また npa でも、頻度制限と集計レポートには識別子を使うとしている。
-- したがって、「トラッキングに使用: いいえ」と申告する根拠はない。一方で「はい」と申告すると、ATT による許可が必要になり、A′ 案の前提と矛盾する。
-
-**代替案（提出前にオーナーが選ぶ）**
-
-| 案 | 内容 | プライバシー・初回起動 | 収益 | 適合性 |
-|---|---|---|---|---|
-| **C: iOS は R1 で広告なし**（推奨） | iOS では広告 SDK を組み込まず、応援課金だけにする。Android は現行どおり広告あり。広告削除は Android だけで販売する | 最良（ATT も同意画面も不要） | iOS の広告収益がない | 確実。トラッキングも、SDK によるデータ収集もない |
-| **B: UMP の後に ATT** | 許可されたときだけ IDFA を使い、「トラッキングに使用: はい」と申告する | 初回に ATT のプロンプトが増える | 最大 | 確実（業界標準の構成） |
-| **A′ + Google への照会** | Google（AdMob サポート）に、A′ の構成で Apple の定義上のトラッキングに当たるかを書面で確認する。回答を得られた場合だけ「いいえ」と申告する | A′ のまま | A′ のまま | 回答次第。得られなければ C か B にする |
-
-C は、iOS の収益化の仕様変更です（D-016・D-017）。オーナーの判断が必要です。実装は、iOS で広告 SDK を組み込まない設定に切り替えるだけの小さな変更で済みます。
+オーナーが B 案を採用（2026-12-12）。PR #155 の CI 実測に従い、App Store Connect では Device ID を「トラッキングに使用する」と申告します。実行時の利用は ATT 許可時に限ります。SDK の更新時と提出前に配布版の Privacy Manifest・Xcode Privacy Report を照合します。
 
 #### (C) iOS OCR（Apple Vision、D-014・【要確認：R1 搭載】）
 
@@ -212,7 +200,7 @@ C は、iOS の収益化の仕様変更です（D-016・D-017）。オーナー�
 ### 申告案の根拠
 
 - 広告の依存バージョンと NPA・UMP の実装は origin/feat/ads の app/pubspec.yaml、app/lib/ads/google_mobile_ads_gateway.dart、ads_controller.dart と、[P14](../research/p14-ads-consent.md) に基づきます。
-- iOS の ATT 方針は origin/feat/ads の app/ios/Runner/Info.plist と [P15](../research/p15-att-decision.md) に基づきます。ビルド成果物による最終照合を #93・#96 に残します。
+- iOS の ATT 方針は app/ios/Runner/Info.plist と [P15](../research/p15-att-decision.md) に基づきます。ビルド成果物による最終照合を #93・#96 に残します。
 - 課金のローカル保存・権利確認は origin/feat/iap の app/pubspec.yaml、app/lib/home/settings_store.dart、app/lib/purchase/、app/ios/Runner/AppDelegate.swift に基づきます。公式プラグイン資料でストアとの連携を、各ストアの公式ガイドで収集・共有の判定を確認しました。
 - 共有 PDF の取り扱いは origin/feat/share-in の実装と docs/changes/share-in.md に基づきます。Android の PDF 受信用 Intent は AndroidManifest.xml、キャッシュの整理は Android の FileAccessChannel.kt と iOS の AppDelegate.swift を参照しています。
 

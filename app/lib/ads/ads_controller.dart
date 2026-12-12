@@ -14,10 +14,9 @@ class AdsController {
   final ValueNotifier<bool> canRequestAds = ValueNotifier(false);
   final ValueNotifier<bool> privacyOptionsRequired = ValueNotifier(false);
   Future<bool>? _preparing;
-  bool _sdkInitialized = false;
+  bool _disposed = false;
 
   Future<bool> prepare() {
-    if (purchases.adsRemoved.value) return Future.value(false);
     final pending = _preparing;
     if (pending != null) return pending;
     late final Future<bool> preparation;
@@ -29,12 +28,13 @@ class AdsController {
   }
 
   Future<bool> _prepare() async {
+    await purchases.purchaseSettingsReady;
+    if (_disposed || purchases.adsRemoved.value) return false;
     final consent = await gateway.requestConsent();
+    if (_disposed || purchases.adsRemoved.value) return false;
     privacyOptionsRequired.value = consent.privacyOptionsRequired;
     canRequestAds.value = consent.canRequestAds && !purchases.adsRemoved.value;
     if (!canRequestAds.value) return false;
-    await _initializeIfNeeded();
-    if (purchases.adsRemoved.value) return false;
     adsReady.value = true;
     return true;
   }
@@ -44,6 +44,7 @@ class AdsController {
     adsReady.value = false;
     gateway.cancelBannerRequests();
     final consent = await gateway.showPrivacyOptions();
+    if (_disposed || purchases.adsRemoved.value) return;
     privacyOptionsRequired.value = consent.privacyOptionsRequired;
     canRequestAds.value = consent.canRequestAds && !purchases.adsRemoved.value;
     if (!canRequestAds.value) {
@@ -51,14 +52,7 @@ class AdsController {
       gateway.cancelBannerRequests();
       return;
     }
-    await _initializeIfNeeded();
-    if (!purchases.adsRemoved.value) adsReady.value = true;
-  }
-
-  Future<void> _initializeIfNeeded() async {
-    if (_sdkInitialized || purchases.adsRemoved.value) return;
-    await gateway.initialize();
-    _sdkInitialized = true;
+    adsReady.value = true;
   }
 
   Future<LoadedAdBanner?> loadAdaptiveBanner(int width) async {
@@ -84,6 +78,8 @@ class AdsController {
   }
 
   void dispose() {
+    _disposed = true;
+    gateway.cancelBannerRequests();
     purchases.adsRemoved.removeListener(_onPurchaseChanged);
     adsReady.dispose();
     canRequestAds.dispose();
