@@ -48,6 +48,19 @@ jobs:
             printf 'run=true\n' >> "$GITHUB_OUTPUT"
             printf 'run=true (%s)\n' "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Record shadow selector
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          paths=$(mktemp)
+          trap 'rm -f -- "$paths"' EXIT
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- > "$paths"
+          bash tool/ci/selector_shadow.sh "$PR_NUMBER" "$HEAD_SHA" < "$paths"
 
   analyze-test:
     needs: changes
