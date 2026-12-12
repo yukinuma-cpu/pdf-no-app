@@ -327,6 +327,15 @@ jobs:
           mkdir -p startup-raw
           timeout 120s gcloud storage cp -r "gs://${url%/}/" startup-raw/ --no-user-output-enabled
           node scripts/summarize-startup.cjs android startup-raw
+          cat startup.json
+          # Test Lab names result folders with a timestamp containing ':', which
+          # upload-artifact rejects. Keep the raw JSON under flat, safe names.
+          mkdir -p startup-benchmark
+          find startup-raw -name '*-benchmarkData.json' -print0 |
+            while IFS= read -r -d '' f; do
+              device=$(echo "$f" | sed -nE 's#.*/([^/]+-[0-9]+-[^/]+)/artifacts/.*#\1#p')
+              cp "$f" "startup-benchmark/${device:-unknown}-benchmarkData.json"
+            done
       - name: Collect Android performance results
         if: env.STARTUP != 'true' && (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
         run: |
@@ -356,7 +365,7 @@ jobs:
             android-diagnostics.txt
             perf.json
             startup.json
-            startup-raw/**/*-benchmarkData.json
+            startup-benchmark/*-benchmarkData.json
           retention-days: 14
 
   build-ios-tests:
