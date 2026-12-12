@@ -37,9 +37,7 @@ Future<AnnotationEditResult?> editAnnotations(
   String? previewPath;
   try {
     final writable = await access.canWrite(documentKey);
-    final recovery = writable
-        ? await access.recoverWriteBack(documentKey)
-        : WriteBackRecoveryResult.resolved;
+    final recovery = await access.recoverWriteBack(documentKey);
     if (!context.mounted) {
       return null;
     }

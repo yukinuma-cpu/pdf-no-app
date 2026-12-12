@@ -14,6 +14,11 @@ import 'package:pdf_no_app/platform/file_access.dart';
 class _TrackingFileAccess extends FakeFileAccess {
   int readCalls = 0;
   int writeBackCalls = 0;
+  bool allowWrite = true;
+
+  @override
+  Future<bool> canWrite(String documentKey) async =>
+      allowWrite && await super.canWrite(documentKey);
 
   @override
   Future<OpenedDocument> openForRead(String documentKey) {
@@ -49,40 +54,43 @@ class _DialogObserver extends NavigatorObserver {
 }
 
 void main() {
-  testWidgets('pending recovery blocks the organizer before reading', (
-    tester,
-  ) async {
-    final file = File('original.pdf').absolute;
-    final key = file.uri.toString();
-    final access = _TrackingFileAccess()
-      ..files[file.path] = Uint8List(0)
-      ..pendingWriteBackReviews.add(key);
-    late BuildContext context;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (value) {
-            context = value;
-            return const Scaffold();
-          },
+  for (final writable in [true, false]) {
+    testWidgets('pending recovery blocks the organizer (writable: $writable)', (
+      tester,
+    ) async {
+      final file = File('original.pdf').absolute;
+      final key = file.uri.toString();
+      final access = _TrackingFileAccess()
+        ..allowWrite = writable
+        ..files[file.path] = Uint8List(0)
+        ..pendingWriteBackReviews.add(key);
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (value) {
+              context = value;
+              return const Scaffold();
+            },
+          ),
         ),
-      ),
-    );
+      );
 
-    final result = organizePdf(
-      context,
-      title: 'original.pdf',
-      documentKey: key,
-      access: access,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('前回の保存が中断されました'), findsOneWidget);
-    expect(find.byType(PageOrganizer), findsNothing);
-    expect(access.readCalls, 0);
-    await tester.tap(find.text('閉じる'));
-    await tester.pumpAndSettle();
-    expect(await result, isNull);
-  }, timeout: const Timeout(Duration(seconds: 60)));
+      final result = organizePdf(
+        context,
+        title: 'original.pdf',
+        documentKey: key,
+        access: access,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('前回の保存が中断されました'), findsOneWidget);
+      expect(find.byType(PageOrganizer), findsNothing);
+      expect(access.readCalls, 0);
+      await tester.tap(find.text('閉じる'));
+      await tester.pumpAndSettle();
+      expect(await result, isNull);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  }
 
   testWidgets('cancelling the signature warning returns null', (tester) async {
     final directory = Directory.systemTemp.createTempSync('page-edit-test-');
