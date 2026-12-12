@@ -43,27 +43,29 @@ internal fun registerOcr(context: Context, messenger: BinaryMessenger): () -> Un
                     result.error("invalid_image", "ページ画像が必要です。", null)
                 } else {
                     worker.execute {
+                        // MethodChannel.Result must be answered on the main thread.
+                        val reply = MainThreadResult(result)
                         val current = model.availability()
                         if (current["state"] != "ready") {
-                            result.error("unavailable", "OCR を利用できません。", current)
+                            reply.error("unavailable", "OCR を利用できません。", current)
                             return@execute
                         }
                         try {
-                            result.success(recognize(png))
+                            reply.success(recognize(png))
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
-                            result.error("ocr_failed", "日本語 OCR が中断されました。", null)
+                            reply.error("ocr_failed", "日本語 OCR が中断されました。", null)
                         } catch (error: Exception) {
                             val cause = if (error is ExecutionException) error.cause else error
                             if (cause is MlKitException && isModelFailure(cause.errorCode)) {
                                 model.invalidate()
-                                result.error(
+                                reply.error(
                                     "model_download_required",
                                     "文字認識データを再ダウンロードしてください。",
                                     state("notDownloaded", errorCode = cause.errorCode),
                                 )
                             } else {
-                                result.error("ocr_failed", "画像を読み込めないか、日本語 OCR に失敗しました。", null)
+                                reply.error("ocr_failed", "画像を読み込めないか、日本語 OCR に失敗しました。", null)
                             }
                         }
                     }
@@ -331,5 +333,21 @@ private fun recognize(png: ByteArray): Map<String, Any> {
         }
     } finally {
         bitmap.recycle()
+    }
+}
+
+private class MainThreadResult(private val inner: MethodChannel.Result) : MethodChannel.Result {
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun success(result: Any?) {
+        main.post { inner.success(result) }
+    }
+
+    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+        main.post { inner.error(errorCode, errorMessage, errorDetails) }
+    }
+
+    override fun notImplemented() {
+        main.post { inner.notImplemented() }
     }
 }
