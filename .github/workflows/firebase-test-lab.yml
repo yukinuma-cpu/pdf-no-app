@@ -62,23 +62,31 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
+          cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Build debug app APK
         if: env.ANDROID_TEST_TYPE != 'instrumentation'
         run: flutter build apk --debug
@@ -112,6 +120,14 @@ jobs:
           path: app/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   test-lab:
     needs: build-apk
@@ -256,16 +272,18 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
+          cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。

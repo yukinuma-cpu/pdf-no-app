@@ -31,17 +31,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter --version
-      - name: Cache PDFium downloaded by the pdfium_dart build hook
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
         # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
-        uses: actions/cache@v4
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
         with:
           path: app/.dart_tool/hooks_runner/shared
           key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Verify generated third-party license files
         run: python3 ../tool/gen_third_party_licenses.py --check
       - uses: actions/upload-artifact@v4
@@ -59,6 +61,12 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not -path 'lib/src/rust/*') test integration_test
       - run: flutter analyze
       - run: flutter test
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
   android:
     runs-on: ubuntu-latest
     defaults:
@@ -70,10 +78,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -84,16 +98,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
-      - name: Cache PDFium downloaded by the pdfium_dart build hook
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
         # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
-        uses: actions/cache@v4
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
         with:
           path: app/.dart_tool/hooks_runner/shared
           key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter build apk --debug
       - name: Android native unit tests (JUnit)
         working-directory: app/android
@@ -105,6 +121,20 @@ jobs:
           name: app-debug-apk
           path: app/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 7
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
   ios:
     runs-on: macos-latest
     defaults:
@@ -122,10 +152,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter build ios --simulator --debug --no-codesign
       - name: iOS native unit tests (XCTest RunnerTests)
         # 2026-12-10: 一度シミュレータ接続待ちで3時間ハングしたため、明示ブートと打ち切りを入れる
@@ -185,10 +216,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Boot simulator
         env:
           SIMULATOR_FAMILY: ${{ matrix.device }}
@@ -330,10 +362,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -344,16 +382,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-          save-if: ${{ github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' }}
-      - name: Cache PDFium downloaded by the pdfium_dart build hook
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
         # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
-        uses: actions/cache@v4
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
         with:
           path: app/.dart_tool/hooks_runner/shared
           key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
       - uses: ./.github/actions/frb-generate
         with:
           generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -392,3 +432,17 @@ jobs:
           path: ${{ runner.temp }}/android-logs/
           if-no-files-found: warn
           retention-days: 7
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
