@@ -51,13 +51,24 @@ class OcrBlock {
 }
 
 class OcrResult {
-  OcrResult({required List<OcrBlock> blocks})
+  OcrResult({required List<OcrBlock> blocks, this.imageSize})
     : blocks = List.unmodifiable(blocks);
 
   final List<OcrBlock> blocks;
+  final Size? imageSize;
+
+  Iterable<OcrBlock> get searchableBlocks => _orderedRows().expand(
+    (row) => row.where(
+      (block) =>
+          block.direction != OcrWritingDirection.vertical &&
+          block.corners.length == 4 &&
+          block.corners.every((point) => point.isFinite) &&
+          !(block._bounds?.isEmpty ?? true),
+    ),
+  );
 
   /// Groups fragments in the same horizontal row, then reads left to right.
-  String get text {
+  List<List<OcrBlock>> _orderedRows() {
     final positioned = <({OcrBlock block, Rect bounds, int index})>[];
     final unpositioned = <OcrBlock>[];
     for (final (index, block) in blocks.indexed) {
@@ -73,7 +84,7 @@ class OcrResult {
       final vertical = a.bounds.center.dy.compareTo(b.bounds.center.dy);
       return vertical != 0 ? vertical : a.index.compareTo(b.index);
     });
-    final rows = <String>[];
+    final rows = <List<OcrBlock>>[];
     var start = 0;
     while (start < positioned.length) {
       final anchor = positioned[start].bounds;
@@ -89,11 +100,18 @@ class OcrResult {
           final horizontal = a.bounds.left.compareTo(b.bounds.left);
           return horizontal != 0 ? horizontal : a.index.compareTo(b.index);
         });
-      rows.add(row.map((part) => part.block.text).join(' '));
+      rows.add(row.map((part) => part.block).toList());
       start = end;
     }
-    return [...rows, ...unpositioned.map((block) => block.text)].join('\n');
+    return [
+      ...rows,
+      for (final block in unpositioned) [block],
+    ];
   }
+
+  late final String text = _orderedRows()
+      .map((row) => row.map((block) => block.text).join(' '))
+      .join('\n');
 }
 
 enum OcrState { ready, notDownloaded, downloading, unavailable }

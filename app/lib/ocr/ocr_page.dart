@@ -33,9 +33,26 @@ Future<OcrResult> recognizePdfPage(PdfPage source, OcrAdapter adapter) async {
     bitmap.dispose();
   }
   if (png == null) throw StateError('Page image encoding failed');
-  return adapter.recognize(
+  final result = await adapter.recognize(
     png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
   );
+  return OcrResult(
+    blocks: result.blocks,
+    imageSize: ui.Size(width.toDouble(), height.toDouble()),
+  );
+}
+
+class OcrJob {
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+
+  void checkCancelled() {
+    if (cancelled) throw const OcrCancelled();
+  }
+}
+
+class OcrCancelled implements Exception {
+  const OcrCancelled();
 }
 
 class OcrPage extends StatefulWidget {
@@ -44,6 +61,7 @@ class OcrPage extends StatefulWidget {
     required this.pageCount,
     required this.currentPage,
     required this.recognizePage,
+    this.saveSearchable,
     this.adapter = const PlatformOcrAdapter(),
   });
 
@@ -51,6 +69,13 @@ class OcrPage extends StatefulWidget {
   final int currentPage;
   final OcrAdapter adapter;
   final Future<OcrResult> Function(int page, OcrAdapter adapter) recognizePage;
+  final Future<String?> Function(
+    BuildContext context,
+    Map<int, OcrResult> results,
+    OcrJob job,
+    void Function(int page, int total) progress,
+  )?
+  saveSearchable;
 
   @override
   State<OcrPage> createState() => _OcrPageState();
@@ -60,9 +85,11 @@ class _OcrPageState extends State<OcrPage> {
   OcrAvailability? _availability;
   StreamSubscription<OcrAvailability>? _download;
   bool _busy = false;
+  OcrJob? _job;
+  String? _saveProgress;
   int? _recognizing;
   String? _error;
-  final _results = <int, String>{};
+  final _results = <int, OcrResult>{};
 
   @override
   void initState() {
@@ -72,6 +99,7 @@ class _OcrPageState extends State<OcrPage> {
 
   @override
   void dispose() {
+    _job?._cancelled = true;
     unawaited(_download?.cancel());
     super.dispose();
   }
@@ -115,10 +143,12 @@ class _OcrPageState extends State<OcrPage> {
   }
 
   Future<void> _recognize({required bool allPages}) async {
+    final job = OcrJob();
     final first = allPages ? 1 : widget.currentPage;
     final last = allPages ? widget.pageCount : widget.currentPage;
     setState(() {
       _busy = true;
+      _job = job;
       _error = null;
     });
     try {
@@ -126,8 +156,11 @@ class _OcrPageState extends State<OcrPage> {
         if (allPages && _results.containsKey(page)) continue;
         setState(() => _recognizing = page);
         final result = await widget.recognizePage(page, widget.adapter);
-        if (mounted) setState(() => _results[page] = result.text);
+        job.checkCancelled();
+        if (mounted) setState(() => _results[page] = result);
       }
+    } on OcrCancelled {
+      if (mounted) setState(() => _error = '認識をキャンセルしました。');
     } on PlatformException catch (error) {
       if (!mounted) return;
       if (error.code == ocrModelDownloadRequired ||
@@ -142,7 +175,43 @@ class _OcrPageState extends State<OcrPage> {
       if (mounted) {
         setState(() {
           _recognizing = null;
+          _job = null;
           _busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _saveSearchable() async {
+    final job = OcrJob();
+    setState(() {
+      _busy = true;
+      _job = job;
+      _saveProgress = '検索可能な PDF を保存中';
+      _error = null;
+    });
+    try {
+      final message = await widget.saveSearchable!(
+        context,
+        Map.unmodifiable(_results),
+        job,
+        (page, total) {
+          if (mounted) {
+            setState(() => _saveProgress = '$page / $total ページを確認中');
+          }
+        },
+      );
+      if (mounted) setState(() => _error = message);
+    } on OcrCancelled {
+      if (mounted) setState(() => _error = '保存をキャンセルしました。');
+    } catch (_) {
+      if (mounted) setState(() => _error = '検索可能な PDF を保存できませんでした。');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _job = null;
+          _saveProgress = null;
         });
       }
     }
@@ -166,7 +235,9 @@ class _OcrPageState extends State<OcrPage> {
   Widget build(BuildContext context) {
     final availability = _availability;
     final pages = _results.keys.toList()..sort();
-    final hasText = _results.values.any((text) => text.isNotEmpty);
+    final texts = _results.map((page, result) => MapEntry(page, result.text));
+    final hasText = texts.values.any((text) => text.isNotEmpty);
+    final canSave = widget.saveSearchable != null && _results.isNotEmpty;
     final message = switch (availability?.reason) {
       OcrUnavailableReason.noPlayServices =>
         'OCR には利用可能な Google Play 開発者サービスが必要です。',
@@ -181,83 +252,101 @@ class _OcrPageState extends State<OcrPage> {
     final canDownload =
         availability?.state == OcrState.notDownloaded ||
         availability?.reason == OcrUnavailableReason.downloadFailed;
-    return Scaffold(
-      appBar: AppBar(title: const Text('文字を認識（OCR）')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (message != null) Text(message),
-            if (_error case final error?) Text(error),
-            if (_busy) ...[
-              LinearProgressIndicator(value: availability?.progress),
-              if (_recognizing case final page?)
-                Text('$page / ${widget.pageCount} ページを認識中'),
-              if (_download != null) const Text('OCR モデルをダウンロード中'),
-            ],
-            Wrap(
-              spacing: 8,
-              children: [
-                if (canDownload)
-                  FilledButton(
-                    onPressed: _busy ? null : _downloadModel,
-                    child: const Text('OCR モデルをダウンロード'),
-                  ),
-                if (availability == null && !_busy)
+    return PopScope(
+      canPop: _saveProgress == null,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('文字を認識（OCR）')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (message != null) Text(message),
+              if (_error case final error?) Text(error),
+              if (_busy) ...[
+                LinearProgressIndicator(value: availability?.progress),
+                if (_recognizing case final page?)
+                  Text('$page / ${widget.pageCount} ページを認識中'),
+                if (_download != null) const Text('OCR モデルをダウンロード中'),
+                if (_saveProgress case final progress?) Text(progress),
+                if (_job case final job?)
                   TextButton(
-                    onPressed: _checkAvailability,
-                    child: const Text('再確認'),
-                  ),
-                if (availability?.state == OcrState.ready) ...[
-                  FilledButton(
-                    onPressed: _busy ? null : () => _recognize(allPages: false),
-                    child: const Text('表示中のページを認識'),
-                  ),
-                  if (widget.pageCount > 1)
-                    OutlinedButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _recognize(allPages: true),
-                      child: const Text('全ページを認識'),
-                    ),
-                ],
-                if (hasText)
-                  TextButton(
-                    onPressed: _busy
+                    onPressed: job.cancelled
                         ? null
-                        : () => _copy(
-                            pages
-                                .map((page) => _results[page]!)
-                                .where((text) => text.isNotEmpty)
-                                .join('\n\n'),
-                          ),
-                    child: const Text('全文をコピー'),
+                        : () => setState(() => job._cancelled = true),
+                    child: Text(job.cancelled ? 'キャンセル中' : 'キャンセル'),
                   ),
               ],
-            ),
-            for (final page in pages) ...[
-              const Divider(),
               Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 8,
                 children: [
-                  Text(
-                    '$page ページ',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  TextButton(
-                    onPressed: _results[page]!.isEmpty
-                        ? null
-                        : () => _copy(_results[page]!),
-                    child: const Text('ページをコピー'),
-                  ),
+                  if (canDownload)
+                    FilledButton(
+                      onPressed: _busy ? null : _downloadModel,
+                      child: const Text('OCR モデルをダウンロード'),
+                    ),
+                  if (availability == null && !_busy)
+                    TextButton(
+                      onPressed: _checkAvailability,
+                      child: const Text('再確認'),
+                    ),
+                  if (availability?.state == OcrState.ready) ...[
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _recognize(allPages: false),
+                      child: const Text('表示中のページを認識'),
+                    ),
+                    if (widget.pageCount > 1)
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _recognize(allPages: true),
+                        child: const Text('全ページを認識'),
+                      ),
+                  ],
+                  if (hasText)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _copy(
+                              pages
+                                  .map((page) => texts[page]!)
+                                  .where((text) => text.isNotEmpty)
+                                  .join('\n\n'),
+                            ),
+                      child: const Text('全文をコピー'),
+                    ),
+                  if (canSave)
+                    OutlinedButton(
+                      onPressed: _busy ? null : _saveSearchable,
+                      child: const Text('検索可能な PDF として保存'),
+                    ),
                 ],
               ),
-              SelectableText(
-                _results[page]!.isEmpty ? '文字が見つかりませんでした。' : _results[page]!,
-              ),
+              for (final page in pages) ...[
+                const Divider(),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      '$page ページ',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    TextButton(
+                      onPressed: texts[page]!.isEmpty
+                          ? null
+                          : () => _copy(texts[page]!),
+                      child: const Text('ページをコピー'),
+                    ),
+                  ],
+                ),
+                SelectableText(
+                  texts[page]!.isEmpty ? '文字が見つかりませんでした。' : texts[page]!,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

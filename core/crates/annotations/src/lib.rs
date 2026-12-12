@@ -19,7 +19,7 @@ mod write;
 
 /// Shared CFF font support for PDF text appearances.
 pub mod text_font {
-    pub use super::embedded_font::{EmbeddedFont, RESOURCE_NAME};
+    pub use super::embedded_font::{EmbeddedFont, InvisibleTextFont, RESOURCE_NAME};
 }
 
 use std::fs;
