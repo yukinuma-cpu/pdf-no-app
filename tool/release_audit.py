@@ -65,6 +65,9 @@ class Report:
             print(f"::error::{error}")
 
 
+SHIPPED_ABIS = ("arm64-v8a", "x86_64")
+
+
 def audit_archive(path, report):
     report.lines.extend([f"## {path.name}", ""])
     prefix = "base/" if path.suffix == ".aab" else ""
@@ -84,6 +87,10 @@ def audit_archive(path, report):
     for entry in libraries:
         if DEBUG_LIBRARY.fullmatch(PurePosixPath(entry.filename).name):
             report.errors.append(f"{path.name}: debug-only library {entry.filename}")
+        # D-019: the first release ships 64-bit ABIs only.
+        abi = PurePosixPath(entry.filename).parent.name
+        if abi not in SHIPPED_ABIS:
+            report.errors.append(f"{path.name}: library for unshipped ABI {entry.filename}")
     sizes = {entry.filename: entry.file_size for entry in entries}
     report.licenses({
         name: sizes.get(f"{prefix}assets/flutter_assets/{name}") for name in LICENSE_ASSETS
@@ -169,7 +176,7 @@ def audit_android(build, report):
     paths = [build / "outputs/bundle/release/app-release.aab"]
     paths.extend(
         build / "outputs/flutter-apk" / f"app-{abi}-release.apk"
-        for abi in ("armeabi-v7a", "arm64-v8a", "x86_64")
+        for abi in SHIPPED_ABIS
     )
     for path in paths:
         try:
