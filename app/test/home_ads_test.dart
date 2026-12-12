@@ -289,6 +289,9 @@ void main() {
       };
     });
     messenger.setMockMethodCallHandler(mobileAds, (call) async {
+      // MobileAds.instance sends `_init` once, on whichever test touches it
+      // first.
+      if (call.method == '_init') return null;
       expect(call.method, 'MobileAds#setSameAppKeyEnabled');
       sameAppKey.add(call.arguments['isEnabled'] as bool);
       return null;
