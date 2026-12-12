@@ -693,6 +693,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "robustness"
+version = "0.0.1"
+dependencies = [
+ "annotations",
+ "engine_lopdf",
+ "flate2",
+ "forms",
+ "page_imposition",
+ "page_overlays",
+ "pdf_optimize",
+ "pdfapp_core",
+ "tempfile",
+]
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
