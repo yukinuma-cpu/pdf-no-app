@@ -67,6 +67,8 @@
 
 ## ユーザーの判断・操作が必要
 
+本人が行う作業の順序と手順は [OWNER_RUNBOOK](OWNER_RUNBOOK.md) を参照。
+
 | 項目 | 根拠・公開条件 | Issue |
 |---|---|---|
 | ストアアカウント・識別子・配布署名 | [ADR-0006](adr/0006-app-identifier.md) | [#133](https://github.com/yukinuma-cpu/pdf-no-app/issues/133) |
