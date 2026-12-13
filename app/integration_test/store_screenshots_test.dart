@@ -351,8 +351,42 @@ void main() {
         .create(recursive: true);
     Future<void> capture(String name) async {
       await settle(tester);
-      // Let PDF tiles finish rasterizing after the viewport has settled.
-      await tester.pump(const Duration(milliseconds: 800));
+      final thumbnails = find.byType(PdfPageView);
+      final thumbnailImages = find.descendant(
+        of: thumbnails,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RawImage && widget.image != null,
+        ),
+      );
+      var renderStates = <PdfVisibleRenderState>[];
+      var renderedThumbnails = 0;
+      var thumbnailCount = 0;
+      const renderTimeout = Duration(seconds: 30);
+      final ready = await pumpUntil(tester, '$name PDF images', () {
+        renderStates = [
+          for (final viewer in tester.widgetList<PdfViewer>(viewers))
+            viewer.controller?.visibleRenderState.value ??
+                PdfVisibleRenderState.detached,
+        ];
+        thumbnailCount = thumbnails.evaluate().length;
+        renderedThumbnails = thumbnailImages.evaluate().length;
+        return renderStates.every(
+              (state) =>
+                  state == PdfVisibleRenderState.ready ||
+                  state == PdfVisibleRenderState.noVisiblePages ||
+                  state == PdfVisibleRenderState.hidden,
+            ) &&
+            renderedThumbnails == thumbnailCount &&
+            !tester.binding.hasScheduledFrame;
+      }, timeout: renderTimeout);
+      expect(
+        ready,
+        isTrue,
+        reason:
+            '$name PDF images did not settle within $renderTimeout. '
+            'Viewers: $renderStates. '
+            'Thumbnails: $renderedThumbnails/$thumbnailCount.',
+      );
       expect(tester.takeException(), isNull);
       const width = int.fromEnvironment('STORE_SCREENSHOT_WIDTH');
       const height = int.fromEnvironment('STORE_SCREENSHOT_HEIGHT');
