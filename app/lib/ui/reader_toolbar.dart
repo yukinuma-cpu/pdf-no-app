@@ -3,9 +3,41 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../bookmarks/bookmark_dialog.dart';
+import '../bookmarks/bookmark_repository.dart';
+import '../bookmarks/bookmarks_page.dart';
+import '../home/reader_toolbar_customize_page.dart';
+import '../home/reader_toolbar_layout.dart';
+import '../home/settings_store.dart';
 import '../print/pdf_printer.dart';
+import '../share/pdf_sharer.dart';
+import 'page_layout.dart';
 
-enum _ReaderMenuAction { print }
+enum _ReaderMenuAction {
+  print,
+  share,
+  addBookmark,
+  bookmarks,
+  annotations,
+  forms,
+  ocr,
+  single(PageLayoutMode.single),
+  spread(PageLayoutMode.spread),
+  spreadCover(PageLayoutMode.spreadCover),
+  leftToRight(null, BindingDirection.leftToRight),
+  rightToLeft(null, BindingDirection.rightToLeft),
+  jump,
+  search,
+  outline,
+  thumbnails,
+  organize,
+  customizeToolbar;
+
+  const _ReaderMenuAction([this.pageLayout, this.bindingDirection]);
+
+  final PageLayoutMode? pageLayout;
+  final BindingDirection? bindingDirection;
+}
 
 /// Viewer actions expose only data and callbacks to the toolbar.
 abstract interface class ReaderActions implements Listenable {
@@ -32,48 +64,213 @@ class ReaderToolbar extends StatefulWidget {
   const ReaderToolbar({
     super.key,
     required this.reader,
+    this.bookmarks,
+    this.onAnnotations,
+    this.onForms,
+    this.onOcr,
+    this.pageLayout = PageLayoutMode.single,
+    this.onPageLayoutChanged,
+    this.bindingDirection = BindingDirection.leftToRight,
+    this.onBindingDirectionChanged,
     this.printDocument,
     this.printService = const PdfPrintService(),
+    this.shareDocument,
+    this.shareService = const PdfShareService(),
+    this.toolbarLayout = ReaderToolbarLayout.defaults,
+    this.settings,
+    this.onToolbarLayoutChanged,
+    this.onOrganize,
   });
 
   final ReaderActions reader;
+  final VoidCallback? onAnnotations;
+  final VoidCallback? onForms;
+  final VoidCallback? onOcr;
+  final PageLayoutMode pageLayout;
+  final ValueChanged<PageLayoutMode>? onPageLayoutChanged;
+  final BindingDirection bindingDirection;
+  final ValueChanged<BindingDirection>? onBindingDirectionChanged;
+  final ({BookmarkRepository repository, String docKey})? bookmarks;
   final PrintDocumentSource? printDocument;
   final PdfPrintService printService;
+  final ShareDocumentSource? shareDocument;
+  final PdfShareService shareService;
+  final ReaderToolbarLayout toolbarLayout;
+  final SettingsStore? settings;
+  final ValueChanged<ReaderToolbarLayout>? onToolbarLayoutChanged;
+  final VoidCallback? onOrganize;
 
   @override
   State<ReaderToolbar> createState() => _ReaderToolbarState();
 }
 
 class _ReaderToolbarState extends State<ReaderToolbar> {
+  final _menuButtonKey = GlobalKey();
   bool _searchOpen = false;
   bool _printing = false;
+  bool _sharing = false;
 
   ReaderActions get _reader => widget.reader;
+
+  Future<void> _addBookmark() async {
+    final bookmarks = widget.bookmarks!;
+    final id = await showAddBookmarkDialog(
+      context: context,
+      repository: bookmarks.repository,
+      docKey: bookmarks.docKey,
+      page: _reader.page,
+      onSaveError: () => _bookmarkNotice('しおりを追加できませんでした。'),
+    );
+    if (id != null) {
+      _bookmarkNotice('しおりを追加しました');
+    }
+  }
+
+  void _bookmarkNotice(String message) {
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _showBookmarks() async {
+    final bookmarks = widget.bookmarks!;
+    final reader = _reader;
+    final page = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (pageContext) => BookmarksPage(
+          repository: bookmarks.repository,
+          docKey: bookmarks.docKey,
+          onOpen: (bookmark) async {
+            Navigator.of(pageContext).pop(bookmark.page);
+          },
+        ),
+      ),
+    );
+    if (!mounted || page == null || !identical(reader, _reader)) {
+      return;
+    }
+    try {
+      await reader.goToPage(page);
+    } catch (_) {
+      _bookmarkNotice('しおりのページを開けませんでした。');
+    }
+  }
 
   @override
   void dispose() {
     final reader = _reader;
-    if (_searchOpen) scheduleMicrotask(() => reader.search(''));
+    if (_searchOpen) {
+      scheduleMicrotask(() => reader.search(''));
+    }
     super.dispose();
   }
 
   Future<void> _print() async {
     final source = widget.printDocument;
-    if (source == null || _printing) return;
-    setState(() => _printing = true);
+    if (source == null || _printing || _sharing) {
+      return;
+    }
+    setState(() {
+      _printing = true;
+    });
     try {
       await widget.printService.printDocument(source);
     } on PdfPrintException catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
     } catch (error) {
       debugPrint('PDFの印刷: $error');
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(const SnackBar(content: Text('PDFを印刷できませんでした。')));
     } finally {
-      if (mounted) setState(() => _printing = false);
+      if (mounted) {
+        setState(() {
+          _printing = false;
+        });
+      }
+    }
+  }
+
+  Rect? _shareOriginBounds() {
+    final renderObject = _menuButtonKey.currentContext?.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final origin = renderObject.localToGlobal(Offset.zero);
+      final rect = origin & renderObject.size;
+      if (!rect.isEmpty) {
+        return rect;
+      }
+    }
+    return null;
+  }
+
+  Future<bool> _confirmSharePasswordProtected() async {
+    if (!mounted) {
+      return false;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('パスワード付きPDFを共有しますか？'),
+        content: const Text(
+          'このPDFはパスワードで保護されています。'
+          '元のファイルのまま（暗号化された状態）で共有されるため、受け手も開く際にパスワードが必要です。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('共有する'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _share() async {
+    final source = widget.shareDocument;
+    if (source == null || _sharing || _printing) {
+      return;
+    }
+    final bounds = _shareOriginBounds();
+    setState(() {
+      _sharing = true;
+    });
+    try {
+      await widget.shareService.shareDocument(
+        source,
+        confirmPasswordProtected: _confirmSharePasswordProtected,
+        bounds: bounds,
+      );
+    } on PdfShareException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
+    } catch (error) {
+      debugPrint('PDFの共有: $error');
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(const SnackBar(content: Text('PDFを共有できませんでした。')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _sharing = false;
+        });
+      }
     }
   }
 
@@ -83,7 +280,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       builder: (_) =>
           _PageJumpDialog(current: _reader.page, count: _reader.pageCount),
     );
-    if (mounted && page != null) await _reader.goToPage(page);
+    if (mounted && page != null) {
+      await _reader.goToPage(page);
+    }
   }
 
   void _outline() {
@@ -185,8 +384,12 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       padding: const EdgeInsets.all(6),
                       child: Column(
                         children: [
-                          Expanded(child: _reader.thumbnail(page)),
-                          Text('$page'),
+                          Expanded(
+                            child: ExcludeSemantics(
+                              child: _reader.thumbnail(page),
+                            ),
+                          ),
+                          ExcludeSemantics(child: Text('$page')),
                         ],
                       ),
                     ),
@@ -200,59 +403,441 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     );
   }
 
+  Future<void> _customizeToolbar() async {
+    final settings = widget.settings;
+    if (settings == null) return;
+    final ReaderToolbarLayout layout;
+    try {
+      layout = await settings.loadReaderToolbarLayout();
+    } catch (error) {
+      debugPrint('reader toolbar settings: $error');
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text('ツールバーの設定を読み込めませんでした。')));
+      }
+      return;
+    }
+    if (!mounted) return;
+    widget.onToolbarLayoutChanged?.call(layout);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ReaderToolbarCustomizePage(
+          initial: layout,
+          settings: settings,
+          onChanged: (next) => widget.onToolbarLayoutChanged?.call(next),
+        ),
+      ),
+    );
+  }
+
+  bool get _isDefaultLayout {
+    final layout = widget.toolbarLayout;
+    final defaults = ReaderToolbarLayout.defaults;
+    if (layout.items.length != defaults.items.length ||
+        layout.visibleItems.length != defaults.visibleItems.length) {
+      return false;
+    }
+    for (var index = 0; index < defaults.items.length; index++) {
+      if (layout.items[index] != defaults.items[index]) return false;
+    }
+    return layout.visibleItems.containsAll(defaults.visibleItems);
+  }
+
+  bool _isAvailable(ReaderToolbarItem item) => switch (item) {
+    ReaderToolbarItem.page ||
+    ReaderToolbarItem.search ||
+    ReaderToolbarItem.outline ||
+    ReaderToolbarItem.thumbnails => true,
+    ReaderToolbarItem.bookmarkAdd ||
+    ReaderToolbarItem.bookmarks => widget.bookmarks != null,
+    ReaderToolbarItem.annotations => widget.onAnnotations != null,
+    ReaderToolbarItem.forms => widget.onForms != null,
+    ReaderToolbarItem.organize => widget.onOrganize != null,
+    ReaderToolbarItem.print => widget.printDocument != null,
+    ReaderToolbarItem.share => widget.shareDocument != null,
+    ReaderToolbarItem.pageLayout => widget.onPageLayoutChanged != null,
+    ReaderToolbarItem.bindingDirection =>
+      widget.onBindingDirectionChanged != null &&
+          widget.pageLayout != PageLayoutMode.single,
+  };
+
+  void _selectMenuAction(_ReaderMenuAction action) {
+    switch (action) {
+      case _ReaderMenuAction.print:
+        unawaited(_print());
+      case _ReaderMenuAction.share:
+        unawaited(_share());
+      case _ReaderMenuAction.addBookmark:
+        unawaited(_addBookmark());
+      case _ReaderMenuAction.bookmarks:
+        unawaited(_showBookmarks());
+      case _ReaderMenuAction.annotations:
+        widget.onAnnotations?.call();
+      case _ReaderMenuAction.forms:
+        widget.onForms?.call();
+      case _ReaderMenuAction.single:
+      case _ReaderMenuAction.spread:
+      case _ReaderMenuAction.spreadCover:
+        widget.onPageLayoutChanged?.call(action.pageLayout!);
+      case _ReaderMenuAction.leftToRight:
+      case _ReaderMenuAction.rightToLeft:
+        widget.onBindingDirectionChanged?.call(action.bindingDirection!);
+      case _ReaderMenuAction.jump:
+        unawaited(_jump());
+      case _ReaderMenuAction.search:
+        setState(() => _searchOpen = !_searchOpen);
+        if (!_searchOpen) _reader.search('');
+      case _ReaderMenuAction.outline:
+        _outline();
+      case _ReaderMenuAction.thumbnails:
+        _thumbnails();
+      case _ReaderMenuAction.ocr:
+        widget.onOcr?.call();
+      case _ReaderMenuAction.organize:
+        widget.onOrganize?.call();
+      case _ReaderMenuAction.customizeToolbar:
+        unawaited(_customizeToolbar());
+    }
+  }
+
+  List<PopupMenuEntry<_ReaderMenuAction>> _menuEntries(
+    List<ReaderToolbarItem> overflow,
+  ) {
+    final entries = <PopupMenuEntry<_ReaderMenuAction>>[];
+    final items = [...overflow];
+    if (_isDefaultLayout) {
+      const menuOrder = [
+        ReaderToolbarItem.pageLayout,
+        ReaderToolbarItem.bindingDirection,
+        ReaderToolbarItem.annotations,
+        ReaderToolbarItem.forms,
+        ReaderToolbarItem.organize,
+        ReaderToolbarItem.print,
+        ReaderToolbarItem.share,
+        ReaderToolbarItem.bookmarkAdd,
+        ReaderToolbarItem.bookmarks,
+        ReaderToolbarItem.page,
+        ReaderToolbarItem.search,
+        ReaderToolbarItem.outline,
+        ReaderToolbarItem.thumbnails,
+      ];
+      items.sort(
+        (left, right) =>
+            menuOrder.indexOf(left).compareTo(menuOrder.indexOf(right)),
+      );
+    }
+    for (final item in items) {
+      switch (item) {
+        case ReaderToolbarItem.page:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.jump,
+              child: Text('ページに移動'),
+            ),
+          );
+        case ReaderToolbarItem.search:
+          entries.add(
+            PopupMenuItem(
+              value: _ReaderMenuAction.search,
+              child: Text(_searchOpen ? '検索を閉じる' : 'テキスト検索'),
+            ),
+          );
+        case ReaderToolbarItem.outline:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.outline,
+              child: Text('目次'),
+            ),
+          );
+        case ReaderToolbarItem.thumbnails:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.thumbnails,
+              child: Text('サムネイル'),
+            ),
+          );
+        case ReaderToolbarItem.bookmarkAdd:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.addBookmark,
+              child: Text('しおりを追加'),
+            ),
+          );
+        case ReaderToolbarItem.bookmarks:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.bookmarks,
+              child: Text('しおり一覧'),
+            ),
+          );
+        case ReaderToolbarItem.annotations:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.annotations,
+              child: Text('注釈'),
+            ),
+          );
+        case ReaderToolbarItem.forms:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.forms,
+              child: Text('フォーム入力'),
+            ),
+          );
+        case ReaderToolbarItem.organize:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.organize,
+              child: Text('ページを整理'),
+            ),
+          );
+        case ReaderToolbarItem.print:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.print,
+              child: Text('印刷'),
+            ),
+          );
+        case ReaderToolbarItem.share:
+          entries.add(
+            const PopupMenuItem(
+              value: _ReaderMenuAction.share,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.ios_share, size: 20),
+                  SizedBox(width: 8),
+                  Text('共有'),
+                ],
+              ),
+            ),
+          );
+        case ReaderToolbarItem.pageLayout:
+          for (final mode in PageLayoutMode.values) {
+            entries.add(
+              CheckedPopupMenuItem(
+                value: switch (mode) {
+                  PageLayoutMode.single => _ReaderMenuAction.single,
+                  PageLayoutMode.spread => _ReaderMenuAction.spread,
+                  PageLayoutMode.spreadCover => _ReaderMenuAction.spreadCover,
+                },
+                checked: mode == widget.pageLayout,
+                child: Text('表示: ${pageLayoutLabel(mode)}'),
+              ),
+            );
+          }
+        case ReaderToolbarItem.bindingDirection:
+          for (final direction in BindingDirection.values) {
+            entries.add(
+              CheckedPopupMenuItem(
+                value: direction == BindingDirection.leftToRight
+                    ? _ReaderMenuAction.leftToRight
+                    : _ReaderMenuAction.rightToLeft,
+                checked: direction == widget.bindingDirection,
+                child: Text('綴じ方向: ${bindingDirectionLabel(direction)}'),
+              ),
+            );
+          }
+      }
+    }
+    if (widget.onOcr != null) {
+      entries.add(
+        const PopupMenuItem(
+          value: _ReaderMenuAction.ocr,
+          child: Text('文字を認識（OCR）'),
+        ),
+      );
+    }
+    if (widget.settings != null) {
+      entries.add(
+        const PopupMenuItem(
+          value: _ReaderMenuAction.customizeToolbar,
+          child: Text('ツールバーをカスタマイズ'),
+        ),
+      );
+    }
+    return entries;
+  }
+
+  Widget _toolbarAction(ReaderToolbarItem item, double pageWidth) {
+    switch (item) {
+      case ReaderToolbarItem.page:
+        return SizedBox(
+          width: pageWidth,
+          child: Tooltip(
+            message: 'ページに移動',
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _jump,
+              child: Text(
+                '${_reader.page} / ${_reader.pageCount}',
+                semanticsLabel: '全${_reader.pageCount}ページ中 ${_reader.page}ページ',
+                maxLines: 1,
+              ),
+            ),
+          ),
+        );
+      case ReaderToolbarItem.pageLayout:
+        return PopupMenuButton<_ReaderMenuAction>(
+          tooltip: '表示モード',
+          onSelected: _selectMenuAction,
+          icon: const Icon(Icons.view_agenda_outlined),
+          itemBuilder: (_) => [
+            for (final mode in PageLayoutMode.values)
+              CheckedPopupMenuItem(
+                value: switch (mode) {
+                  PageLayoutMode.single => _ReaderMenuAction.single,
+                  PageLayoutMode.spread => _ReaderMenuAction.spread,
+                  PageLayoutMode.spreadCover => _ReaderMenuAction.spreadCover,
+                },
+                checked: mode == widget.pageLayout,
+                child: Text(pageLayoutLabel(mode)),
+              ),
+          ],
+        );
+      case ReaderToolbarItem.bindingDirection:
+        return PopupMenuButton<_ReaderMenuAction>(
+          tooltip: '綴じ方向',
+          onSelected: _selectMenuAction,
+          icon: const Icon(Icons.menu_book_outlined),
+          itemBuilder: (_) => [
+            for (final direction in BindingDirection.values)
+              CheckedPopupMenuItem(
+                value: direction == BindingDirection.leftToRight
+                    ? _ReaderMenuAction.leftToRight
+                    : _ReaderMenuAction.rightToLeft,
+                checked: direction == widget.bindingDirection,
+                child: Text(bindingDirectionLabel(direction)),
+              ),
+          ],
+        );
+      default:
+        final (tooltip, icon) = switch (item) {
+          ReaderToolbarItem.search => (
+            _searchOpen ? '検索を閉じる' : 'テキスト検索',
+            _searchOpen ? Icons.close : Icons.search,
+          ),
+          ReaderToolbarItem.outline => ('目次', Icons.list),
+          ReaderToolbarItem.thumbnails => ('サムネイル', Icons.grid_view),
+          ReaderToolbarItem.bookmarkAdd => (
+            'しおりを追加',
+            Icons.bookmark_add_outlined,
+          ),
+          ReaderToolbarItem.bookmarks => ('しおり一覧', Icons.bookmarks_outlined),
+          ReaderToolbarItem.annotations => ('注釈', Icons.edit_note),
+          ReaderToolbarItem.forms => ('フォーム入力', Icons.assignment_outlined),
+          ReaderToolbarItem.organize => ('ページを整理', Icons.edit_outlined),
+          ReaderToolbarItem.print => ('印刷', Icons.print_outlined),
+          ReaderToolbarItem.share => ('共有', Icons.ios_share),
+          _ => throw StateError('Unsupported toolbar item: $item'),
+        };
+        return IconButton(
+          tooltip: tooltip,
+          icon: Icon(icon),
+          onPressed: switch (item) {
+            ReaderToolbarItem.search => () {
+              setState(() => _searchOpen = !_searchOpen);
+              if (!_searchOpen) _reader.search('');
+            },
+            ReaderToolbarItem.outline => _outline,
+            ReaderToolbarItem.thumbnails => _thumbnails,
+            ReaderToolbarItem.bookmarkAdd => _addBookmark,
+            ReaderToolbarItem.bookmarks => _showBookmarks,
+            ReaderToolbarItem.annotations => widget.onAnnotations,
+            ReaderToolbarItem.forms => widget.onForms,
+            ReaderToolbarItem.organize => widget.onOrganize,
+            ReaderToolbarItem.print => _printing || _sharing ? null : _print,
+            ReaderToolbarItem.share => _printing || _sharing ? null : _share,
+            _ => null,
+          },
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _reader,
       builder: (context, _) {
-        if (_reader.pageCount == 0) return const SizedBox.shrink();
+        if (_reader.pageCount == 0) {
+          return const SizedBox.shrink();
+        }
+        final available = widget.toolbarLayout.items
+            .where(_isAvailable)
+            .toList();
         return Column(
           children: [
             SizedBox(
               height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  TextButton(
-                    onPressed: _jump,
-                    child: Text('${_reader.page} / ${_reader.pageCount}'),
-                  ),
-                  IconButton(
-                    tooltip: _searchOpen ? '検索を閉じる' : 'テキスト検索',
-                    icon: Icon(_searchOpen ? Icons.close : Icons.search),
-                    onPressed: () {
-                      setState(() => _searchOpen = !_searchOpen);
-                      if (!_searchOpen) _reader.search('');
-                    },
-                  ),
-                  IconButton(
-                    tooltip: '目次',
-                    onPressed: _outline,
-                    icon: const Icon(Icons.list),
-                  ),
-                  IconButton(
-                    tooltip: 'サムネイル',
-                    onPressed: _thumbnails,
-                    icon: const Icon(Icons.grid_view),
-                  ),
-                  if (widget.printDocument != null)
-                    PopupMenuButton<_ReaderMenuAction>(
-                      enabled: !_printing,
-                      tooltip: 'リーダーメニュー',
-                      onSelected: (action) {
-                        switch (action) {
-                          case _ReaderMenuAction.print:
-                            unawaited(_print());
-                        }
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.print,
-                          child: Text('印刷'),
-                        ),
-                      ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final textStyle = Theme.of(context).textTheme.labelLarge;
+                  final pageLabel = TextPainter(
+                    text: TextSpan(
+                      text: '${_reader.page} / ${_reader.pageCount}',
+                      style: textStyle,
                     ),
-                ],
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout();
+                  // Include the button padding on both sides of the page count.
+                  final labelWidth = pageLabel.width + 24;
+                  pageLabel.dispose();
+                  final pageWidth = labelWidth < 96
+                      ? 96.0
+                      : labelWidth.ceilToDouble();
+                  final narrowBookmarks = constraints.maxWidth < 400;
+                  final visible = available.where((item) {
+                    if (!widget.toolbarLayout.visibleItems.contains(item)) {
+                      return false;
+                    }
+                    return !(narrowBookmarks &&
+                        (item == ReaderToolbarItem.bookmarkAdd ||
+                            item == ReaderToolbarItem.bookmarks));
+                  }).toList();
+                  final hidden = available
+                      .where((item) => !visible.contains(item))
+                      .toList();
+                  final visibleWidth = visible.fold<double>(
+                    0,
+                    (width, item) =>
+                        width +
+                        (item == ReaderToolbarItem.page ? pageWidth : 48),
+                  );
+                  final needsMenu =
+                      widget.settings != null ||
+                      widget.onOcr != null ||
+                      hidden.isNotEmpty ||
+                      visibleWidth > constraints.maxWidth;
+                  var remaining = constraints.maxWidth - (needsMenu ? 48 : 0);
+                  final shown = <ReaderToolbarItem>[];
+                  for (final item in visible) {
+                    final width = item == ReaderToolbarItem.page
+                        ? pageWidth
+                        : 48.0;
+                    if (remaining < width) break;
+                    remaining -= width;
+                    shown.add(item);
+                  }
+                  final overflow = [...hidden, ...visible.skip(shown.length)];
+                  final showMenu = needsMenu || overflow.isNotEmpty;
+                  return Row(
+                    children: [
+                      for (final item in shown) _toolbarAction(item, pageWidth),
+                      if (showMenu)
+                        PopupMenuButton<_ReaderMenuAction>(
+                          key: _menuButtonKey,
+                          enabled: !_printing && !_sharing,
+                          tooltip: 'リーダーメニュー',
+                          onSelected: _selectMenuAction,
+                          itemBuilder: (_) => _menuEntries(overflow),
+                        ),
+                    ],
+                  );
+                },
               ),
             ),
             if (_searchOpen)
@@ -265,17 +850,22 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       textInputAction: TextInputAction.search,
                       decoration: const InputDecoration(
                         isDense: true,
-                        hintText: 'PDF内を検索',
+                        labelText: 'PDF内を検索',
                       ),
                       onChanged: _reader.search,
                       onSubmitted: _reader.search,
                     ),
                     SizedBox(
-                      height: 40,
+                      height: 48,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
-                          Center(child: Text(_reader.matchCount)),
+                          Center(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(_reader.matchCount),
+                            ),
+                          ),
                           IconButton(
                             tooltip: '前の一致',
                             onPressed: !_reader.hasMatches
@@ -318,7 +908,9 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
   int? _page;
 
   void _submit() {
-    if (_form.currentState!.validate()) Navigator.pop(context, _page);
+    if (_form.currentState!.validate()) {
+      Navigator.pop(context, _page);
+    }
   }
 
   @override

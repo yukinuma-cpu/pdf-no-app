@@ -77,6 +77,7 @@
 |---|---|---|---|---|---|---|---|
 | R1 | pdfrx a3c2ac7 | `pdfrx`, `pdfrx_engine`（PdfDocument/PdfPage.render/loadText/assemble/encodePdf, PdfViewer） | 通常依存（pub） | MIT | Android/iOS/desktop | A 案の描画・閲覧 | 採用（3.5.0）。M1 受入テストで Android/iOS のスマホ・タブレット表示・検索・選択を CI で確認、Firebase Test Lab の Android 実機（Robo）で起動確認 |
 | R2 | lopdf 0.48.0 | `Document::load_mem_with_options/save_to`、ページツリー操作 | `engine_lopdf` の通常依存（`default-features = false`） | MIT | 純 Rust | 構造編集 | P02 検証済み、ADR-0004 で採用 |
+| R2 (E2) | getrandom 0.4.4、stringprep 0.1.5、aes 0.9.4、cbc 0.2.1、sha2 0.11.3 | OS 乱数、SASLprep、R6 の 127 バイト境界補完 | 既存 lock のクレートを `engine_lopdf` の通常依存に追加 | MIT OR Apache-2.0 | Rust | PDF 2.0 のパスワード保護 | 採用 |
 | R3 | hayro bcb55ec | `hayro::render`, `hayro-write::extract_pages_to_pdf` | 比較評価用依存（lab） | MIT OR Apache-2.0 | 純 Rust | C 案評価 | 未検証（P01） |
 | R4 | pdfium-render 96a0c47 | `Pdfium::bind_to_library`, 描画・注釈 API | 比較評価用依存（lab） | MIT OR Apache-2.0 | 要バイナリ | B 案評価 | 未検証（P01） |
 | R5 | flutter_rust_bridge 7218342 | codegen + cargokit テンプレート | 通常依存 | MIT | Android/iOS | Dart↔Rust | 採用（2.13.0）。P03 を CI と Firebase Test Lab の iPhone 実機（XCTest、2026-12-10）で確認 |
@@ -86,6 +87,12 @@
 | R9 | [path_provider 2.1.6](https://pub.dev/packages/path_provider/versions/2.1.6) | `getApplicationSupportDirectory` | 通常依存（既存の推移依存を同じバージョンで直接指定） | BSD-3-Clause | Android/iOS | 履歴 DB とホーム設定の保存先 | 実機での起動を CI で確認予定 |
 | R10 | [printing 5.15.1](https://pub.dev/packages/printing/versions/5.15.1)（`DavBfr/dart_pdf`） | `Printing.layoutPdf`（`PdfPrintAdapter` / `PrintingPdfAdapter` で隔離） | 通常依存（pub: `printing: 5.15.1`） | Apache-2.0（§3.1） | Android/iOS（PDFium 不使用） | 閲覧中 PDF の OS 標準印刷ダイアログ呼び出し | モック MethodChannel テストは CI 確認予定、実機印刷は未検証 |
 | R11 | [rusqlite 0.41.1](https://crates.io/crates/rusqlite/0.41.1)（`bundled` で SQLite 同梱） | 履歴 DB（`core/crates/pdfapp_core`） | `core` の通常依存 | MIT（SQLite 本体はパブリックドメイン） | Android/iOS（SQLite を静的リンク） | OS 差のない履歴・しおり保存 | M1 の履歴テスト（Rust 単体・結合テスト）で確認。ライセンス文は `app/assets/licenses/rust.txt` に自動収集済み（`tool/gen_third_party_licenses.py --check` を CI で検査） |
+
+| R12 | subsetter 0.2.6（Typst） | `subset`、`GlyphRemapper` | 通常依存（annotations） | MIT OR Apache-2.0 | 純 Rust | FreeText 用 CFF サブセット化 | 採用（ローカルのクレート配布物で確認）。外部ビューア検証は RD-18 |
+| R13 | skrifa 0.42.1（read-fonts 0.39.2 を再公開） | cmap・字幅・フォントメトリクス・CFF charset | 通常依存（annotations、subsetter と共有） | MIT OR Apache-2.0 | 純 Rust | FreeText の文字・字幅・CID の取得 | 採用（ローカルのクレート配布物で確認） |
+| R14 | Noto Sans JP Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/JP） | `app/rust/assets/fonts/NotoSansJP-Regular.otf` | アプリ同梱フォント | OFL-1.1 | Android/iOS | FreeText のグリフ | 同梱ファイルと OFL 原文を確認。SHA-256 は `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
+| R15 | image 0.25.10 | `JpegEncoder` | `pdf_optimize` の通常依存（既定機能を無効化、`jpeg` のみ） | MIT OR Apache-2.0 | 純 Rust | 画像の非可逆圧縮 | オフラインキャッシュの配布物を確認。代替候補の `jpeg-encoder` はキャッシュになし |
+| R16 | zune-jpeg 0.5.15 / zune-core 0.5.4 | `JpegDecoder`、寸法制限と出力色空間 | `pdf_optimize` の通常依存 | MIT OR Apache-2.0 OR Zlib | 純 Rust | ヘッダー検査付き JPEG デコード | オフラインキャッシュの配布物を確認 |
 
 ### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）
 
@@ -107,3 +114,38 @@
   - **iOS**: `Printing.layoutPdf` → `PrintJob`（`UIPrintPageRenderer` / `UIPrintInteractionControllerDelegate`）が `CGPDFDocument` で PDF を読み込み、`UIPrintInteractionController.shared` で OS 印刷ダイアログを表示して描画する（`drawPage`）。`ios/printing.podspec` / `ios/printing/Package.swift` に外部ネイティブ依存はなく、PDFium は使用しない。
   - ※ デスクトップ向け実装（Windows / Linux / macOS）は本アプリの対象外。Rust 側クレート依存の追加もない。
 
+
+### M4 画像変換の Rust 依存
+
+| クレート | ライセンス | 用途 |
+|---|---|---|
+| `png` 0.18.1 | MIT OR Apache-2.0 | PNG の展開。パレット、透過、16 bit、Adam7 に対応 |
+| `zune-jpeg` 0.5.15 / `zune-core` 0.5.4 | MIT OR Apache-2.0 OR Zlib | JPEG の寸法・EXIF 取得とデータ検証。PDF には元の JPEG を格納 |
+| `flate2` 1.x | MIT OR Apache-2.0 | PDF の画像・ソフトマスクを zlib 圧縮。既存の lopdf の依存も使用 |
+
+## 4. 広告・課金の依存
+
+google_mobile_ads 9.2.0（固定、Apache-2.0）を採用。UMP は同プラグインに含まれる Google User Messaging Platform SDK（Apache-2.0）。ライセンス一覧は生成処理で更新する。
+
+- Flutter 公式 `in_app_purchase` 3.3.2（BSD-3-Clause）を課金プラットフォームのアダプターとして追加。Dart/Flutter パッケージのライセンスは Flutter `LicenseRegistry` が pub パッケージから収集し、`showLicensePage` で表示される。`tool/gen_third_party_licenses.py` は Dart パッケージを対象外とする既存仕様のため変更不要。
+- StoreKit Configuration は Xcode のローカル Sandbox テスト専用のプレースホルダ商品を定義。本番商品 ID と価格ではない。
+
+## 5. スキャン・OCR のネイティブ依存
+
+- Android は Google Maven の `com.google.android.gms:play-services-mlkit-document-scanner:16.0.0` を追加。配布 POM のライセンス欄は **ML Kit Terms of Service** で、Google APIs Terms of Service も適用される。公式 Android ガイドが案内する AAR をアプリから利用し、スキャンモデルや UI のモジュールは Google Play 開発者サービスから取得する。iOS は OS 同梱の VisionKit と AVFoundation を利用する。[Google Maven POM](https://dl.google.com/dl/android/maven2/com/google/android/gms/play-services-mlkit-document-scanner/16.0.0/play-services-mlkit-document-scanner-16.0.0.pom)・[ML Kit 規約](https://developers.google.com/ml-kit/terms)・[Google APIs 規約](https://developers.google.com/terms)
+- 公式 POM で AndroidX Activity、Google Data Transport、Play services（base・basement・tasks）、Firebase（components・encoders）、ML Kit common の直接依存を確認した。AAR 内に `third_party_licenses.json` と `third_party_licenses.txt` があり、Apache-2.0 等の同梱表示を確認した。AAR のマニフェストは最小 API 23 でカメラ権限の宣言なし。既存 Flutter SDK の最小 API は 24。
+
+設定のライセンス画面に、`app/android/app/build.gradle.kts` の直接実行時依存 2 件を Maven 座標で追加した。Android 用 SDK と明記した共通の規約案内を `app/assets/licenses/android_ml_kit.txt` に置き、既存の `LicenseRegistry` に登録する。
+
+| 直接依存 | 根拠 |
+| --- | --- |
+| `com.google.android.gms:play-services-mlkit-document-scanner:16.0.0` | [ML Kit Document Scanner の Android 向けガイド](https://developers.google.com/ml-kit/vision/doc-scanner/android) |
+| `com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2` | [ML Kit Text Recognition v2 の Android 向けガイド](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) にある Google Play 開発者サービス版 |
+
+両エントリに [ML Kit Terms of Service](https://developers.google.com/ml-kit/terms) の抜粋と、同規約が参照する [Google APIs Terms of Service](https://developers.google.com/terms) の原文 URL を表示する。
+
+同じ Gradle ファイルの `junit:junit` 4.13.2、`androidx.test:runner` 1.3.0、`androidx.test:rules` 1.2.0、`androidx.test.espresso:espresso-core` 3.3.0 はテスト構成専用のため表示対象外。iOS の Vision、VisionKit などの Apple システムフレームワークも表示対象外。
+
+Noto Sans JP Regular は既存の `rust.txt` に OFL 原文とともに含まれている。Rust クレートでは、最初のターゲットで訪問済みのクレートを後続ターゲットで辿らなかったため、iOS 側の `oslog` など 7 件が漏れていた。ターゲットごとに依存を辿り、全ターゲットの結果を 1 つの一覧にまとめるよう修正した。
+
+配布版のライセンスと推移依存の照合は [#103](https://github.com/yukinuma-cpu/pdf-no-app/issues/103)。

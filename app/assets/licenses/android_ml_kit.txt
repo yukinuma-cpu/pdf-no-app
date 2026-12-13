@@ -1,0 +1,10 @@
+Google ML Kit for Android
+
+ML KIT Terms of Service
+https://developers.google.com/ml-kit/terms
+
+“These terms incorporate and are subject to the Google APIs Terms of Service.”
+— Google for Developers, ML Kit Terms & Privacy (excerpt, May 14, 2025)
+
+Google APIs Terms of Service
+https://developers.google.com/terms

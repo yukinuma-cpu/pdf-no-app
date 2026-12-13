@@ -1,0 +1,99 @@
+{
+  "identifier": "PDFNoApp-IAP-Test-Products",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "10000001",
+      "localizations": [
+        {
+          "description": "Test purchase for permanent ad removal",
+          "displayName": "Remove Ads",
+          "locale": "en_US"
+        },
+        {
+          "description": "広告を永久に非表示にするテスト購入",
+          "displayName": "広告を削除",
+          "locale": "ja_JP"
+        }
+      ],
+      "productID": "remove_ads",
+      "referenceName": "Test Remove Ads",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "0.99",
+      "familyShareable": false,
+      "internalID": "10000002",
+      "localizations": [
+        {
+          "description": "Test developer support tip",
+          "displayName": "Support Small",
+          "locale": "en_US"
+        },
+        {
+          "description": "開発を応援するテスト用チップ",
+          "displayName": "応援（小）",
+          "locale": "ja_JP"
+        }
+      ],
+      "productID": "support_small",
+      "referenceName": "Test Support Small",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "10000003",
+      "localizations": [
+        {
+          "description": "Test developer support tip",
+          "displayName": "Support Medium",
+          "locale": "en_US"
+        },
+        {
+          "description": "開発を応援するテスト用チップ",
+          "displayName": "応援（中）",
+          "locale": "ja_JP"
+        }
+      ],
+      "productID": "support_medium",
+      "referenceName": "Test Support Medium",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "10000004",
+      "localizations": [
+        {
+          "description": "Test developer support tip",
+          "displayName": "Support Large",
+          "locale": "en_US"
+        },
+        {
+          "description": "開発を応援するテスト用チップ",
+          "displayName": "応援（大）",
+          "locale": "ja_JP"
+        }
+      ],
+      "productID": "support_large",
+      "referenceName": "Test Support Large",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_applicationInternalID": "",
+    "_developerTeamID": "",
+    "_failTransactionsEnabled": false,
+    "_locale": "ja_JP",
+    "_storefront": "JPN",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "majorVersion": 3,
+    "minorVersion": 0
+  }
+}

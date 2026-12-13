@@ -1,6 +1,6 @@
 // ホーム画面の構成（設定から項目の追加・削除・並べ替え）。
 //
-// 初期状態はシンプル（「開く」と「最近のファイル」だけ）。
+// 初期状態は「開く」「ライブラリ」「最近のファイル」。
 // 広告バナーはここの項目ではなく、ホーム画面の固定位置に置く（P13 で位置を決める）。
 // 項目として扱わないことで、利用者の並べ替えによってボタンと広告が近接する事態を防ぐ。
 
@@ -22,6 +22,7 @@ class HomeLayout {
   /// 初期構成。
   static const HomeLayout defaults = HomeLayout([
     HomeItemType.openFiles,
+    HomeItemType.folders,
     HomeItemType.recentFiles,
   ]);
 

@@ -1,14 +1,22 @@
-# Firebase Test Lab（Spark プラン・課金なし）で Android の実機/仮想端末テストを行う。
+# Firebase Test Lab（Spark プラン・課金なし）で Android と iOS のテストを行う。
 # 通常の変更は flutter.yml のエミュレータで確認し、ここは主要機能の完成時と受入時に使う。
 # 認証は Workload Identity Federation（鍵ファイルなし）。手順と制約は docs/FIREBASE_TEST_LAB.md。
 name: firebase-test-lab
 on:
   workflow_dispatch:
     inputs:
+      startup:
+        description: "Android 実機の起動性能を計測する（受入テスト・performance の代わりに実行）"
+        type: boolean
+        default: false
+      performance:
+        description: "実機性能計測を実行する（Android は instrumentation / PHYSICAL、iOS は性能用エントリ）"
+        type: boolean
+        default: false
       test_type:
-        description: "robo（APK だけで自動探索）"
+        description: "Android のテスト種別（robo: 自動探索、instrumentation: 結合テスト）"
         type: choice
-        options: [robo]
+        options: [robo, instrumentation]
         default: robo
       platform:
         description: "対象プラットフォーム"
@@ -18,14 +26,14 @@ on:
       ios_entry:
         description: "iOS で実行する integration_test のエントリ"
         type: string
-        default: integration_test/simple_test.dart
+        default: integration_test/all_test.dart
       form:
-        description: "PHYSICAL（実機）か VIRTUAL（仮想端末）"
+        description: "Android の端末種別（PHYSICAL: 実機、VIRTUAL: 仮想端末）"
         type: choice
         options: [PHYSICAL, VIRTUAL]
         default: PHYSICAL
-  # workflow_dispatch は既定ブランチ(main)にこのファイルが入るまで使えないため、
-  # testlab/** への push でも起動できるようにしておく。
+  # 既定ブランチが develop になったため、workflow_dispatch でも起動できる。
+  # testlab/** への push 起動は既存の運用スクリプトとの互換性のために残す。
   push:
     branches: ["testlab/**"]
 concurrency:
@@ -36,14 +44,20 @@ permissions:
   id-token: write
 env:
   FLUTTER_CHANNEL: stable
+  STARTUP: ${{ inputs.startup || startsWith(github.ref_name, 'testlab/startup-') }}
+  ANDROID_TEST_TYPE: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'instrumentation' || inputs.test_type || (startsWith(github.ref_name, 'testlab/instr-') && 'instrumentation') || 'robo' }}
+  # Performance numbers are only meaningful from an AOT build (profile).
+  ANDROID_VARIANT: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'debug' }}
+  ANDROID_ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || 'integration_test/all_test.dart' }}
   GCP_PROJECT: pdf-app-testing
   WIF_PROVIDER: projects/273459635638/locations/global/workloadIdentityPools/github-actions/providers/github
   WIF_SERVICE_ACCOUNT: github-test-lab@pdf-app-testing.iam.gserviceaccount.com
 jobs:
   build-apk:
     # testlab/ios-* ブランチの push は iOS だけを動かす（無料枠の節約）。
-    if: (inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-')
+    if: inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || ((inputs.platform || 'both') != 'ios' && !startsWith(github.ref_name, 'testlab/ios-'))
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
@@ -52,40 +66,169 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+          java-version: ${{ env.STARTUP == 'true' && '21' || '17' }}
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
+          cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
-      - run: flutter build apk --debug
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Build debug app APK
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE != 'instrumentation'
+        run: flutter build apk --debug
+      - name: Configure Android instrumentation build
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE == 'instrumentation'
+        run: flutter build apk --$ANDROID_VARIANT --config-only --target "$ANDROID_ENTRY"
+      - name: Build instrumentation APKs
+        if: env.STARTUP != 'true' && env.ANDROID_TEST_TYPE == 'instrumentation'
+        working-directory: app/android
+        run: |
+          ./gradlew app:assembleAndroidTest -PpdfTestBuildType=$ANDROID_VARIANT
+          variant="${ANDROID_VARIANT^}"
+          ./gradlew app:assemble$variant -PpdfTestBuildType=$ANDROID_VARIANT -Ptarget="$PWD/../$ANDROID_ENTRY"
+          if [ "$ANDROID_VARIANT" != debug ]; then
+            # Later steps expect the debug file names; keep them for every variant.
+            out=../build/app/outputs/apk
+            mkdir -p $out/debug $out/androidTest/debug
+            cp $out/$ANDROID_VARIANT/app-$ANDROID_VARIANT.apk $out/debug/app-debug.apk
+            cp $out/androidTest/$ANDROID_VARIANT/app-$ANDROID_VARIANT-androidTest.apk $out/androidTest/debug/app-debug-androidTest.apk
+          fi
+      - name: Configure Android startup build
+        if: env.STARTUP == 'true'
+        run: flutter build apk --release --config-only --target lib/main.dart --target-platform android-arm64,android-x64
+      - name: Build Android startup APKs
+        if: env.STARTUP == 'true'
+        working-directory: app/android
+        run: |
+          # 64-bit only (D-019): target-platform plus the packaging exclude in build.gradle.kts.
+          ./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark \
+            -PpdfStartupBenchmark=true \
+            -Ptarget-platform=android-arm64,android-x64 -Ptarget="$PWD/../lib/main.dart"
+      - name: Verify Android startup APK
+        if: env.STARTUP == 'true'
+        run: |
+          apk=build/app/outputs/apk/benchmark/app-benchmark.apk
+          fail() {
+            printf '::error::%s\n' "$1"
+            exit 1
+          }
+          [[ -f "$apk" ]] || fail "Startup APK not found at $apk"
+
+          apkanalyzer=
+          for tool in "$ANDROID_HOME"/cmdline-tools/latest/bin/apkanalyzer "$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer; do
+            if [[ -x "$tool" ]]; then
+              apkanalyzer=$tool
+              break
+            fi
+          done
+          if [[ -n "$apkanalyzer" ]]; then
+            debuggable=$("$apkanalyzer" manifest debuggable "$apk") ||
+              fail "apkanalyzer could not read android:debuggable from $apk"
+            [[ "$debuggable" == false ]] ||
+              fail "Expected android:debuggable=false in $apk, got '${debuggable:-<empty>}' from apkanalyzer"
+          else
+            aapt2=
+            for tool in "$ANDROID_HOME"/build-tools/*/aapt2; do
+              if [[ -x "$tool" ]]; then
+                aapt2=$tool
+              fi
+            done
+            [[ -n "$aapt2" ]] || fail "apkanalyzer and aapt2 were not found under ANDROID_HOME"
+            manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk") ||
+              fail "aapt2 could not dump AndroidManifest.xml from $apk"
+            python3 -c '
+          import re
+          import sys
+
+          xml = sys.stdin.read()
+          if not re.search(r"^[ \t]*E: application\b", xml, re.MULTILINE):
+              sys.exit("::error::aapt2 did not find an application element")
+          values = re.findall(
+              r"^[ \t]*A: (?:android|http://schemas\.android\.com/apk/res/android)"
+              r":debuggable(?:\([^)]*\))?=([^\n]*)$",
+              xml, re.MULTILINE,
+          )
+          for value in values:
+              value = value.partition(" (Raw:")[0].strip().removeprefix("(type 0x12)").strip()
+              if value == "false" or (re.fullmatch(r"0x[0-9a-fA-F]+", value) and int(value, 16) == 0):
+                  continue
+              sys.exit(f"::error::Expected android:debuggable=false, got {value} from aapt2")
+          ' <<< "$manifest" || fail "Non-debuggable manifest verification with aapt2 failed for $apk"
+          fi
+
+          entries=$(zipinfo -1 "$apk") || fail "zipinfo could not list entries in $apk"
+          abi_errors=$(awk -F/ '
+            $1 == "lib" && NF >= 3 && $2 != "arm64-v8a" && $2 != "x86_64" && !reported[$2]++ {
+              print "::error::Unexpected ABI under lib/: " $2
+            }
+            $1 == "lib" && NF == 3 && $3 == "libapp.so" { aot[$2] = 1 }
+            END {
+              if (!aot["arm64-v8a"]) print "::error::Missing lib/arm64-v8a/libapp.so"
+              if (!aot["x86_64"]) print "::error::Missing lib/x86_64/libapp.so"
+            }' <<< "$entries") || fail "awk could not check the APK ABI entries for $apk"
+          if [[ -n "$abi_errors" ]]; then
+            printf '%s\n' "$abi_errors"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: testlab-app-debug-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          path: ${{ env.STARTUP == 'true' && 'app/build/app/outputs/apk/benchmark/app-benchmark.apk' || 'app/build/app/outputs/apk/debug/app-debug.apk' }}
+          if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        with:
+          name: testlab-android-test-apk
+          path: ${{ env.STARTUP == 'true' && 'app/build/macrobenchmark/outputs/apk/benchmark/macrobenchmark-benchmark.apk' || 'app/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk' }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   test-lab:
     needs: build-apk
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         form_factor: [PHONE, TABLET]
     steps:
+      - uses: actions/checkout@v4
+        if: env.STARTUP == 'true'
       - uses: actions/download-artifact@v4
         with:
           name: testlab-app-debug-apk
+      - uses: actions/download-artifact@v4
+        if: env.ANDROID_TEST_TYPE == 'instrumentation'
+        with:
+          name: testlab-android-test-apk
       - id: auth
         uses: google-github-actions/auth@v2
         with:
@@ -97,13 +240,14 @@ jobs:
       - name: Pick a device
         id: device
         env:
-          FORM: ${{ inputs.form || 'PHYSICAL' }}
+          FORM: ${{ (inputs.startup || startsWith(github.ref_name, 'testlab/startup-') || inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'PHYSICAL' || inputs.form || 'PHYSICAL' }}
           FACTOR: ${{ matrix.form_factor }}
         run: |
           gcloud firebase test android models list --format=json > models.json
           # 指定の形態・種別で、API 30 以上をサポートする端末のうち最新 API を選ぶ。
-          pick=$(jq -r --arg form "$FORM" --arg factor "$FACTOR" '
+          pick=$(jq -r --arg form "$FORM" --arg factor "$FACTOR" --arg startup "$STARTUP" '
             [ .[] | select(.form == $form and .formFactor == $factor)
+              | select($startup != "true" or ((.supportedAbis // []) | any(. == "arm64-v8a" or . == "x86_64")))
               | {id, v: ([.supportedVersionIds[] | tonumber] | max)}
               | select(.v >= 30) ]
             | sort_by(.v) | reverse | .[0] | "\(.id) \(.v)"' models.json)
@@ -114,30 +258,102 @@ jobs:
           echo "model=$model" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "端末: $FORM $FACTOR $model API $version" >> "$GITHUB_STEP_SUMMARY"
-      - name: Run Robo test
+      - name: Run Android test
         id: run
         env:
           MODEL: ${{ steps.device.outputs.model }}
           VERSION: ${{ steps.device.outputs.version }}
         run: |
+          app_apk=app-debug.apk
+          timeout=3m
+          test_args=()
+          if [ "$ANDROID_TEST_TYPE" = instrumentation ]; then
+            timeout=15m
+            test_args=(--test app-debug-androidTest.apk --no-use-orchestrator --no-performance-metrics --no-record-video)
+          fi
+          if [ "$STARTUP" = true ]; then
+            app_apk=app-benchmark.apk
+            test_args=(--test macrobenchmark-benchmark.apk --no-use-orchestrator
+              --no-performance-metrics --no-record-video --num-flaky-test-attempts=0
+              --directories-to-pull=/sdcard/Download
+              --environment-variables=additionalTestOutputDir=/sdcard/Download,no-isolated-storage=true)
+          fi
           set +e
           gcloud firebase test android run \
-            --type robo \
-            --app app-debug.apk \
+            --type "$ANDROID_TEST_TYPE" \
+            --app "$app_apk" \
+            "${test_args[@]}" \
             --device "model=$MODEL,version=$VERSION,locale=ja_JP,orientation=portrait" \
-            --timeout 3m \
+            --timeout "$timeout" \
             --format=json > result.json 2> run.log
           code=$?
           cat run.log
           cat result.json
           {
-            echo "### Robo test ($MODEL API $VERSION)"
+            echo "### Android $ANDROID_TEST_TYPE ($MODEL API $VERSION)"
             echo '```'
             grep -E "Test results will be streamed|More details are available|Instrumentation|Robo|Passed|Failed|Inconclusive|Quota|quota|billing|PERMISSION" run.log || true
             echo '```'
             jq -r '.[]? | "- \(.axis_value // "?"): \(.outcome // "?") \(.test_details // "")"' result.json || true
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
+      - name: Summarize Android instrumentation diagnostics
+        if: failure() && steps.run.outcome == 'failure' && env.ANDROID_TEST_TYPE == 'instrumentation'
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          {
+            echo '### Android instrumentation diagnostics'
+            if [ -z "$url" ]; then
+              echo 'Test Lab did not report a raw results directory.'
+              exit 0
+            fi
+            mkdir -p raw
+            if ! timeout 120s gcloud storage cp -r "gs://${url%/}/" raw/ --no-user-output-enabled; then
+              echo 'The raw results download failed or timed out. Any downloaded logs are checked below.'
+            fi
+            pattern='AndroidRuntime|FATAL EXCEPTION|INSTRUMENTATION_(FAILED|STATUS|RESULT|CODE)|AndroidJUnitRunner|FlutterTestRunner|INSTALL_FAILED|Unable to instantiate|UnsatisfiedLinkError|No tests found|Infrastructure error'
+            echo '~~~text'
+            if ! find raw -type f \( -iname '*logcat*' -o -iname '*instrumentation*.txt' -o -iname '*instrumentation*.log' -o -name 'output.log' \) \
+              -exec grep -aHim 40 -E "$pattern" {} + | awk 'NR <= 100 {print substr($0, 1, 500)} END {exit NR == 0}'; then
+              echo 'No matching lines were found in the downloaded device logs.'
+            fi
+            echo '~~~'
+          } | tee android-diagnostics.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect Android startup results
+        if: env.STARTUP == 'true'
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          test -n "$url"
+          mkdir -p startup-raw
+          timeout 120s gcloud storage cp -r "gs://${url%/}/" startup-raw/ --no-user-output-enabled
+          node scripts/summarize-startup.cjs android startup-raw
+          cat startup.json
+          # Test Lab names result folders with a timestamp containing ':', which
+          # upload-artifact rejects. Keep the raw JSON under flat, safe names.
+          mkdir -p startup-benchmark
+          find startup-raw -name '*-benchmarkData.json' -print0 |
+            while IFS= read -r -d '' f; do
+              device=$(echo "$f" | sed -nE 's#.*/([^/]+-[0-9]+-[^/]+)/artifacts/.*#\1#p')
+              cp "$f" "startup-benchmark/${device:-unknown}-benchmarkData.json"
+            done
+      - name: Collect Android performance results
+        if: env.STARTUP != 'true' && (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        run: |
+          url=$(sed -nE 's#.*storage/browser/([^] ?]+).*#\1#p' run.log | sed -n '1p')
+          if [ -z "$url" ]; then
+            echo "::error::Test Lab did not report a raw results directory."
+            exit 1
+          fi
+          mkdir -p perf-raw
+          timeout 120s gcloud storage cp -r "gs://${url%/}/" perf-raw/ --no-user-output-enabled
+          grep -arhoE 'PDF_PERF \{[^}]+\}' perf-raw | sed 's/^PDF_PERF //' |
+            jq -es 'unique | if length == 1 then .[0] else error("Expected one PDF_PERF result") end' > perf.json
+          {
+            echo '### Android PDF performance'
+            echo '~~~json'
+            cat perf.json
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -146,39 +362,51 @@ jobs:
             run.log
             result.json
             models.json
+            android-diagnostics.txt
+            perf.json
+            startup.json
+            startup-benchmark/*-benchmarkData.json
           retention-days: 14
 
   build-ios-tests:
-    if: (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-')
+    if: ${{ !inputs.startup && !startsWith(github.ref_name, 'testlab/startup-') && (inputs.platform || 'both') != 'android' && !startsWith(github.ref_name, 'testlab/android-') }}
     runs-on: macos-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
     env:
-      ENTRY: ${{ inputs.ios_entry || 'integration_test/simple_test.dart' }}
+      ENTRY: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'integration_test/perf_test.dart' || inputs.ios_entry || 'integration_test/all_test.dart' }}
+      IOS_CONFIGURATION: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'Profile' || 'Release' }}
+      IOS_BUILD_MODE: ${{ (inputs.performance || startsWith(github.ref_name, 'testlab/perf-')) && 'profile' || 'release' }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
-          cache: true
+          cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       # 実機向け XCTest パッケージ。署名なしでは Test Lab の再署名が失敗した（2026-12-10,
       # "Failed to sign the iOS application or test bundle"）ため、Apple の証明書を使わない
       # アドホック署名（-）で作る。
-      - run: flutter build ios --config-only --release --no-codesign "$ENTRY"
+      # watchPerformance uses the Dart VM service, which is absent in release.
+      - run: flutter build ios --config-only "--$IOS_BUILD_MODE" --no-codesign "$ENTRY"
       - name: xcodebuild build-for-testing (iphoneos, ad-hoc signed)
         working-directory: app/ios
         run: |
           xcodebuild build-for-testing \
             -workspace Runner.xcworkspace -scheme Runner \
-            -xcconfig Flutter/Release.xcconfig -configuration Release \
+            -xcconfig Flutter/Release.xcconfig -configuration "$IOS_CONFIGURATION" \
             -derivedDataPath ../build/ios_integ -sdk iphoneos \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
@@ -189,7 +417,7 @@ jobs:
         working-directory: app/build/ios_integ/Build/Products
         run: |
           ls
-          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" Release-iphoneos ./*.xctestrun
+          zip -qr "$GITHUB_WORKSPACE/ios_tests.zip" "$IOS_CONFIGURATION-iphoneos" ./*.xctestrun
           ls -la "$GITHUB_WORKSPACE/ios_tests.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -200,6 +428,7 @@ jobs:
   test-lab-ios:
     needs: build-ios-tests
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -272,6 +501,17 @@ jobs:
               echo "===== $f"; tail -60 "$f"
             done
           fi
+      - name: Collect iOS performance results
+        if: (inputs.performance || startsWith(github.ref_name, 'testlab/perf-'))
+        run: |
+          grep -arhoE 'PDF_PERF \{[^}]+\}' raw | sed 's/^PDF_PERF //' |
+            jq -es 'unique | if length == 1 then .[0] else error("Expected one PDF_PERF result") end' > perf.json
+          {
+            echo '### iOS PDF performance'
+            echo '~~~json'
+            cat perf.json
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Matrix diagnostics (Testing API / Tool Results)
         if: always()
         run: |
@@ -295,5 +535,6 @@ jobs:
             ios-models.json
             matrix.json
             step.json
+            perf.json
             raw/
           retention-days: 14

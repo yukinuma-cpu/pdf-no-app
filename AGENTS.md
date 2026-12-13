@@ -3,7 +3,8 @@
 このファイルは本リポジトリで作業するすべての AI（Claude / Codex / Gemini / Copilot / ChatGPT 等）向けの共通ルール。人間のコントリビューターは [CONTRIBUTING.md](CONTRIBUTING.md) も参照。
 
 ## 0. 最初に読むもの（この順）
-1. [docs/PROGRESS.md](docs/PROGRESS.md) — 現在のフェーズ・次の作業・最新コミット
+1. [GitHub Issues](https://github.com/yukinuma-cpu/pdf-no-app/issues) と [docs/ISSUES.md](docs/ISSUES.md) — **残作業の正本**（ADR-0012）。自分の担当・状態・優先度はラベルとマイルストーンで確認する
+1. [docs/PROGRESS.md](docs/PROGRESS.md) — 現在のフェーズ・最新コミット・経緯
 2. [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — 確定事項と未決定事項
 3. [docs/DECISIONS.md](docs/DECISIONS.md) と `docs/adr/` — 決まったこと
 4. 自分の担当に関係する [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) / [docs/POC_PLAN.md](docs/POC_PLAN.md) / [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md)
@@ -17,6 +18,7 @@
 - 原則として**実装担当とは別の AI がレビュー**する。
 
 ## 2. 作業の受け方・終え方
+- **実装を始める前に Issue を作る（または既存の Issue を使う）。** 委譲タスクの指示にも Issue 番号を書き、PR 本文に `Closes #番号`（一部なら `Refs #番号`）を書く。進め方は [docs/ISSUES.md](docs/ISSUES.md)。
 - 委譲タスクには「対象ファイル / 完成条件 / 禁止事項」が書かれる。**範囲外のファイルに触らない**。
 - worktree 内で呼ばれたら、その worktree の中だけで作業する。
 - 終了時に「変更点 / 実行したテストと結果 / 未解決事項 / 未検証事項」を簡潔に報告する。
@@ -26,11 +28,12 @@
 
 ## 3. 絶対禁止
 - 秘密鍵・APIキー・署名証明書・`google-services.json`・個人情報・**利用者の実PDF**のコミット。
-- LICENSE（Apache-2.0 原文）・NOTICE の無断変更、既存 OSS の著作権表示・ライセンス文の削除や改変（D-005、ADR-0008）。依存を追加・更新したら `python tool/gen_third_party_licenses.py` を実行して同梱ライセンス一覧を更新する。
+- 公開に適さない情報の記載（コード・docs・Issue・PR・コメント・コミットメッセージのすべて）。AI サービスの契約状況や利用上限、個人的な事情や予定、ストアアカウントの契約・申請状況、ローカル PC のユーザー名や個人フォルダのパス、非公開の運営情報は書かない。これらは非公開の運営メモで管理し、認証情報はどこにも保存しない。
+- LICENSE（Apache-2.0 原文）・NOTICE の無断変更、既存 OSS の著作権表示・ライセンス文の削除や改変（D-005、ADR-0008）。
 - GPL / AGPL / LGPL / 非商用限定ライセンスのコード・依存の追加（[docs/LICENSE_POLICY.md](docs/LICENSE_POLICY.md)）。
 - 外部ソースのコピーで出典・ライセンス記録を省くこと。
 - PDF閲覧・編集画面への広告追加、機能の課金制限追加（基本方針違反）。
-- `git config` の変更、force push、main への直接 push（Claude の統合作業を除く）。
+- `git config` の変更、force push、main・develop への直接 push（ruleset で禁止。変更は PR 経由、D-021）。
 - PDFium を 2 つ以上の経路から呼ぶ設計（[ARCHITECTURE.md](docs/ARCHITECTURE.md) §2）。
 
 ## 4. コード規約
@@ -38,11 +41,25 @@
 - Dart: `dart format`、`flutter analyze` 警告 0、`flutter test`。
 - エラーで panic しない（ライブラリコードで `unwrap()` 禁止、テストは可）。
 - 外部ライブラリは adapter 層の後ろに置き、アプリ固有の trait/interface 経由で使う。
-- 依存を追加したら [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md) の台帳と `deny.toml` を更新する。
+- 依存を追加したら [docs/OSS_RESEARCH.md](docs/OSS_RESEARCH.md) への反映内容を変更断片に記録する。許可ライセンス一覧の変更が必要な場合は `deny.toml` を更新する。
 
 ## 5. 進捗記録
-- 作業の区切りごとに [docs/PROGRESS.md](docs/PROGRESS.md) の「完了」「次の作業」「問題」を更新し、コミットする。
+- ADR-0011 に従い、機能 PR の共有 docs 更新は [変更断片](docs/changes/README.md) に記録する。実機項目の RD 番号はマージ後に採番する。
+- CI とリリースの準備で FRB バインディングと同梱ライセンス一覧を生成する。生成物はコミット対象外とし、CI の `frb-generated` artifact から参照する。
 - 重要な判断は ADR、レビュー結果は `docs/reviews/YYYY-MM-DD-<対象>-<レビュアー>.md`。
 
 ## 6. 作業割当（並行作業の衝突防止）
-並行作業中のタスクは `docs/PROGRESS.md` の「進行中タスク」表に、ブランチ・担当・触るディレクトリを書く。表にあるディレクトリを別タスクが同時に変更しない。
+並行作業中のタスクは、その Issue に「状態: 実装中」ラベル・担当ラベル・ブランチ・触るディレクトリ（本文の「実装範囲」）を書く。実装中の Issue が触るディレクトリを別タスクが同時に変更しない。
+
+## 7. Git 操作の失敗を隠さない（2026-12-11 の事故から。[記録](docs/incidents/2026-12-11-git-fetch-stray-refs.md)）
+- Git 操作が失敗したら、その結果に依存する後続処理（マージ・push・PR 作成・CI 起動）を実行しない。`&&` でつなぐか終了コードを確認する。
+- develop との同期は `sha=$(bash scripts/git_sync_develop.sh) || exit 1; git merge "$sha"` の形で行う。fetch の成功と、取得した `origin/develop` がリモートの先頭（`git ls-remote`）と一致することを確かめてからマージする。
+- エラー出力を `2>/dev/null` や `-q` で捨てない。失敗の原因は `docs/incidents/` か PR 本文に記録する。
+- 生成コードやライセンスの生成を変えたときは、キャッシュなしの `clean-build` ワークフローが通ることを確認する（ADR-0011）。
+
+## 8. タスク管理（GitHub Issues、[ADR-0012](docs/adr/0012-github-issues-task-management.md)）
+- 残作業の正本は GitHub Issues。状態・優先度・担当・時期はラベルとマイルストーンで表し、docs の表で状態を二重管理しない。
+- 新しく見つけた不具合・技術的負債・調査事項は、その場で Issue にする。
+- オーナー本人の対応が必要なものは「担当: 本人」ラベルとアサインで区別する。AI はアカウント操作・承認・申請・提出を代行しない。
+- 推測で確定できない点は「確認事項」ラベルと本文の「確認事項」節に書き、決まるまで実装しない。確定済みの仕様・決定（D-xxx・ADR）を Issue の中で変えない。
+- 相互レビュー（§1）と CI の同時実行制限（[DELEGATION](docs/DELEGATION.md)）は Issue 運用でも変わらない。

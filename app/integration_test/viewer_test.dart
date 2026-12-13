@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/editor/edit_autosave.dart';
 import 'package:pdf_no_app/history/history_repository.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
@@ -213,7 +214,28 @@ void main() {
       'mount app',
     );
     await tap(tester, find.byKey(const Key('open-files')));
-    await waitFor(tester, find.text('1 / 3'));
+    PdfViewerController? activeController() =>
+        tester.widget<PdfViewer>(find.byType(PdfViewer)).controller;
+    bool pageIsVisible(int page) {
+      final label = find.text('$page / 3').hitTestable();
+      if (label.evaluate().length != 1) return false;
+      final controller = activeController();
+      return controller != null &&
+          controller.isReady &&
+          controller.pageNumber == page;
+    }
+
+    Future<void> waitForPage(int page) async {
+      expect(
+        await pumpUntil(tester, 'viewer displays page $page / 3', () {
+          return pageIsVisible(page);
+        }),
+        isTrue,
+        reason: 'Expected the viewer and toolbar to display page $page / 3',
+      );
+    }
+
+    await waitForPage(1);
     await settle(tester);
 
     expect(find.widgetWithText(InputChip, 'other.pdf'), findsOneWidget);
@@ -239,30 +261,45 @@ void main() {
     }
     await screenshot('viewer');
 
+    // Track the active text input client and keep the native IME from racing
+    // the editing state injected by enterText on the device.
+    tester.testTextInput.register();
+    addTearDown(tester.testTextInput.unregister);
     await tap(tester, find.byTooltip('テキスト検索'));
-    await settle(tester);
+    // 検索欄にフォーカスがある間、iOS ではキーボード表示に伴うフレームが続き
+    // settle() が終わらないことがある（決定的カーソルでも再発）。欄の出現だけを待つ。
+    final searchField = find.byType(TextField).hitTestable();
+    await waitFor(tester, searchField);
     await bounded(
-      tester.enterText(find.byType(TextField), 'page 2'),
+      tester.enterText(searchField, 'page 2'),
       'enter search query',
     );
-    await waitFor(tester, find.text('2 / 3'));
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      'page 2',
+    );
     await waitFor(tester, find.text('1 / 1 件'));
+    await waitForPage(2);
     await screenshot('viewer-search');
     await tap(tester, find.byTooltip('検索を閉じる'));
-    await settle(tester);
 
     ReadingPosition? position;
-    final saved = await pumpUntil(tester, 'history page 1', () async {
-      position = await history.readingPosition(docKey: key);
-      return position?.page == 1;
-    }, timeout: const Duration(seconds: 8));
+    final saved = await pumpUntil(
+      tester,
+      'page 2 displayed and saved',
+      () async {
+        position = await history.readingPosition(docKey: key);
+        return position?.page == 1 && pageIsVisible(2);
+      },
+      timeout: const Duration(seconds: 8),
+    );
     if (!saved) {
       debugPrint(
         'Last saved position: page=${position?.page}, zoom=${position?.zoom}',
       );
     }
+    expect(saved, isTrue);
     expect(position?.page, 1);
-    expect(find.text('2 / 3'), findsOneWidget);
     final opens = await bounded(
       history.timeline(limit: 5),
       'read history timeline',
@@ -274,19 +311,17 @@ void main() {
     await waitFor(tester, find.text('Go to page 3').hitTestable());
     await screenshot('viewer-outline');
     await tap(tester, find.text('Go to page 3'));
-    await waitFor(tester, find.text('3 / 3'));
+    await waitForPage(3);
     await tap(tester, find.byTooltip('サムネイル'));
     await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
     await settle(tester);
     expect(find.byType(PdfPageView), findsWidgets);
     await screenshot('viewer-thumbnails');
     await tap(tester, find.text('2'));
-    await waitFor(tester, find.text('2 / 3'));
+    await waitForPage(2);
     await settle(tester);
 
-    PdfViewerController activeController() =>
-        tester.widget<PdfViewer>(find.byType(PdfViewer)).controller!;
-    final firstController = activeController();
+    final firstController = activeController()!;
     final selection = firstController.textSelectionDelegate;
     // ページ移動直後はテキスト層の読み込みが終わっておらず、選択が空になることが
     // ある（Android タブレットのエミュレータで発生）。読み込みを待って取り直す。
@@ -354,7 +389,7 @@ void main() {
     await waitFor(tester, find.text('3 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(activeController(), isNot(same(firstController)));
-    expect(activeController().currentZoom, closeTo(savedZoom, 0.01));
+    expect(activeController()!.currentZoom, closeTo(savedZoom, 0.01));
 
     await tap(tester, find.byTooltip('ワークスペースの表示と操作'));
     await settle(tester);
@@ -522,13 +557,42 @@ void main() {
       if (axis == 'horizontal') {
         await workspaceAction('フローティングで開く');
         await waitForViewers(3);
+        final floating = controllers().last;
+        final sharedDocument = floating.document;
+        final secondPage = floating.layout.pageLayouts[1];
+        await bounded(
+          floating.goToPosition(
+            documentOffset: secondPage.topLeft + const Offset(32, 48),
+            zoom: floating.currentZoom * 2,
+          ),
+          'zoom and scroll within the floating PDF',
+        );
+        await bounded(tester.pump(), 'report floating position');
+        final floatingPage = floating.pageNumber;
+        final floatingZoom = floating.currentZoom;
+        final floatingOffset = floating.visibleRect.topLeft;
         final minimize = find.byIcon(Icons.minimize).hitTestable();
         await waitFor(tester, minimize);
         await screenshot('workspace-floating');
         await tap(tester, minimize);
         await waitForViewers(2);
+        expect(floating.isReady, isFalse);
+        expect(original.document, same(sharedDocument));
+        expect(duplicate.document, same(sharedDocument));
+        expect(access.openHandles.values, [file.path]);
         await workspaceAction('フローティングを復元: split.pdf');
         await waitForViewers(3);
+        expect(
+          await pumpUntil(tester, 'floating viewport restored', () {
+            final restored = controllers().last;
+            return restored != floating &&
+                restored.pageNumber == floatingPage &&
+                (restored.currentZoom - floatingZoom).abs() < 0.001 &&
+                (restored.visibleRect.topLeft - floatingOffset).distance < 0.1;
+          }),
+          isTrue,
+        );
+        expect(controllers().last.document, same(sharedDocument));
         // 復元でペインの寸法が変わると、中央に来るページ（pageNumber）は
         // 元ペインでも変わり得る。2つ目のペインの移動先が保たれ、
         // 元ペインが連動していないことを確認する。
@@ -563,6 +627,10 @@ void main() {
       );
       final file = File('${directory.path}/organize.pdf');
       await bounded(file.writeAsBytes(_samplePdf()), 'write three-page PDF');
+      final drafts = EditDraftStore(
+        directory,
+        recover: ({workspace}) async => [],
+      );
       final access = _LocalFileSelection(
         PickedDocument(
           documentKey: file.uri.toString(),
@@ -576,6 +644,7 @@ void main() {
               history: InMemoryHistoryRepository(),
               settings: InMemorySettingsStore(),
               fileAccess: access,
+              editDrafts: drafts,
             ),
           ),
         ),
@@ -650,10 +719,29 @@ void main() {
       await bounded(gesture.up(), 'drop page');
       await waitFor(tester, find.text('1 ページ\n元のページ 3'));
 
+      // The organizer owns unsaved edits and its preview while the reader is
+      // covered. Memory pressure must leave both the editor and its work alive.
+      final editor = find.byType(EditActivity);
+      final tracker = tester.widget<EditActivity>(editor).autosave!;
+      tester.binding.handleMemoryPressure();
+      await bounded(tester.pump(), 'handle memory pressure during editing');
+      expect(find.text('1 ページ\n元のページ 3'), findsOneWidget);
+      expect(tester.widget<EditActivity>(editor).autosave, same(tracker));
+      await bounded(tracker.flush(), 'flush the surviving autosave tracker');
+      final draft = (await bounded(
+        drafts.drafts(),
+        'read autosaved edit',
+      )).single;
+      expect(draft.documentKey, file.uri.toString());
+      expect(
+        await bounded(file.readAsBytes(), 'read original PDF'),
+        _samplePdf(),
+      );
+
       await tap(tester, find.byTooltip('保存'));
       await waitFor(tester, find.text('上書き保存'));
       await tap(tester, find.text('上書き保存'));
-      final confirmSave = find.widgetWithText(FilledButton, '上書き');
+      final confirmSave = find.widgetWithText(FilledButton, '上書き保存');
       await waitFor(tester, confirmSave.hitTestable());
       await tap(tester, confirmSave);
 

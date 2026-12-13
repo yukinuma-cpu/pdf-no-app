@@ -176,21 +176,23 @@ class _HistoryPageState extends State<HistoryPage> {
     final all = await showModalBottomSheet<bool>(
       context: context,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: const Text('この履歴を削除'),
-              onTap: () => Navigator.pop(context, false),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_sweep_outlined),
-              title: const Text('このファイルの履歴をすべて削除'),
-              subtitle: const Text('このファイルのしおりも削除されます。'),
-              onTap: () => Navigator.pop(context, true),
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('この履歴を削除'),
+                onTap: () => Navigator.pop(context, false),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_outlined),
+                title: const Text('このファイルの履歴をすべて削除'),
+                subtitle: const Text('このファイルのしおりも削除されます。'),
+                onTap: () => Navigator.pop(context, true),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -223,6 +225,7 @@ class _HistoryPageState extends State<HistoryPage> {
       final days = await showDialog<int>(
         context: context,
         builder: (context) => SimpleDialog(
+          insetPadding: _dialogInsetPadding(context),
           title: const Text('保存期間'),
           children: [
             for (final value in [0, 30, 90, 365])
@@ -250,6 +253,8 @@ class _HistoryPageState extends State<HistoryPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        insetPadding: _dialogInsetPadding(context),
+        scrollable: true,
         title: const Text('履歴をすべて削除しますか？'),
         content: const Text('お気に入り、しおり、前回の閲覧位置も削除されます。'),
         actions: [
@@ -269,16 +274,22 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    final largeText = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return DefaultTabController(
       length: 2,
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: largeText ? 80 : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
           title: _searchVisible
               ? TextField(
                   controller: _searchController,
                   autofocus: true,
-                  decoration: const InputDecoration(hintText: 'ファイル名を検索'),
+                  decoration: const InputDecoration(
+                    labelText: 'ファイル名を検索',
+                    isDense: true,
+                  ),
                   onChanged: (value) {
                     _query = value;
                     _refresh();
@@ -308,10 +319,16 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
           ],
-          bottom: const TabBar(
+          bottom: TabBar(
             tabs: [
-              Tab(text: 'タイムライン'),
-              Tab(text: 'カレンダー'),
+              Tab(
+                height: largeText ? 88 : 56,
+                child: const Text('タイムライン', textAlign: TextAlign.center),
+              ),
+              Tab(
+                height: largeText ? 88 : 56,
+                child: const Text('カレンダー', textAlign: TextAlign.center),
+              ),
             ],
           ),
         ),
@@ -458,9 +475,12 @@ class _HistoryPageState extends State<HistoryPage> {
               onPressed: () => _changeMonth(-1),
               icon: const Icon(Icons.chevron_left),
             ),
-            Text(
-              '${_month.year}年${_month.month}月',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                '${_month.year}年${_month.month}月',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             IconButton(
               tooltip: '次の月',
@@ -469,23 +489,41 @@ class _HistoryPageState extends State<HistoryPage> {
             ),
           ],
         ),
-        Row(
-          children: [
-            for (final label in ['月', '火', '水', '木', '金', '土', '日'])
-              Expanded(child: Center(child: Text(label))),
-          ],
-        ),
-        for (var start = 1 - offset; start <= lastDay; start += 7)
-          Row(
-            children: [
-              for (var day = start; day < start + 7; day++)
-                Expanded(
-                  child: day < 1 || day > lastDay
-                      ? const SizedBox.shrink()
-                      : _dayCell(day),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const minimumWeekWidth = 7 * 48.0;
+            final width = constraints.maxWidth < minimumWeekWidth
+                ? minimumWeekWidth
+                : constraints.maxWidth;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        for (final label in ['月', '火', '水', '木', '金', '土', '日'])
+                          Expanded(child: Center(child: Text(label))),
+                      ],
+                    ),
+                    for (var start = 1 - offset; start <= lastDay; start += 7)
+                      Row(
+                        children: [
+                          for (var day = start; day < start + 7; day++)
+                            Expanded(
+                              child: day < 1 || day > lastDay
+                                  ? const SizedBox.shrink()
+                                  : _dayCell(day),
+                            ),
+                        ],
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            );
+          },
+        ),
         if (_calendarError)
           TextButton(
             onPressed: _loadCalendar,
@@ -508,9 +546,13 @@ class _HistoryPageState extends State<HistoryPage> {
   Widget _dayCell(int day) {
     final count = _counts[day];
     final scheme = Theme.of(context).colorScheme;
+    final selected = _day == day;
+    final date = '${_month.month}月$day日';
+    final badgeHeight = MediaQuery.textScalerOf(context).scale(18) + 2;
     return Semantics(
-      selected: _day == day,
-      label: count == null ? '$day日' : '$day日、$count件',
+      selected: selected,
+      button: true,
+      label: count == null ? date : '$date、$count件',
       child: InkWell(
         key: ValueKey('calendar-day-$day'),
         onTap: () {
@@ -521,15 +563,41 @@ class _HistoryPageState extends State<HistoryPage> {
           _loadCalendar();
         },
         child: ColoredBox(
-          color: _day == day ? scheme.secondaryContainer : Colors.transparent,
-          child: SizedBox(
-            height: 48,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text('$day'),
-                if (count != null) Badge(label: Text('$count')),
-              ],
+          color: selected ? scheme.secondaryContainer : Colors.transparent,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$day',
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: selected
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurface,
+                          fontWeight: selected ? FontWeight.bold : null,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      height: badgeHeight,
+                      child: count == null
+                          ? null
+                          : FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Badge(label: Text('$count')),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -552,6 +620,8 @@ class _RecordingDialogState extends State<_RecordingDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      insetPadding: _dialogInsetPadding(context),
+      scrollable: true,
       title: const Text('履歴の記録'),
       content: SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -571,4 +641,9 @@ class _RecordingDialogState extends State<_RecordingDialog> {
       ],
     );
   }
+}
+
+EdgeInsets _dialogInsetPadding(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  return EdgeInsets.symmetric(horizontal: width < 400 ? 16 : 40, vertical: 24);
 }

@@ -34,7 +34,7 @@
 - 全機能無料。課金は**広告削除のみ**。
 - 広告は**ホーム画面のバナーのみ**。PDF閲覧・編集画面に広告を出さない。
 - タブ数・分割数・フローティングウィンドウ数に課金制限を設けない（端末性能・OSの技術的制約は許容）。
-- 広告の具体位置は誤タップ防止・SDK仕様・配信規約を確認して決める（PoC P13）。
+- 広告の位置（D-017 で確定）: ホーム画面の最上部（OS のステータスバーの下、アプリタイトルより上）に固定した Anchored Adaptive Banner。広告と操作領域の間に余白と区切り線を設けて誤タップを防ぐ。広告が表示対象の間は読み込み前・失敗時も広告の高さと余白を予約し、読み込みや更新で操作ボタンの位置を動かさない。広告削除の購入後は広告領域と余白を完全になくす。PDF 閲覧・編集画面には出さない。
 
 ### 3.3 UI/UX
 - 初期ホーム画面はシンプル。設定からホーム項目の追加・削除・並べ替え。
@@ -57,16 +57,16 @@
 
 数値はすべて暫定。実機計測前に「達成」と書かない。
 
-## 5. 未決定事項
+## 5. 技術・公開方針の決定
 
-| ID | 事項 | 決め方 / 期限 |
+| ID | 事項 | 決定・参照先 |
 |---|---|---|
-| U01 | PDF描画エンジン（A: pdfrx / B: pdfium-render / C: hayro / 他） | P01 の結果で ADR |
-| U02 | PDF構造編集ライブラリ（lopdf / qpdf / pdf_oxide 等） | P02 |
-| U03 | Flutter↔Rust 連携（flutter_rust_bridge / rinf / 素のFFI） | P03 |
-| U04 | 日本語OCR（OS標準 / ocrs系 / Tesseract） | P08（後続フェーズ） |
-| U05 | 広告SDK・配置 | P13 |
-| U06 | プロジェクト自体のライセンス | 決定済み: Apache-2.0（2026-12-09） |
-| U07 | 既存文字編集・Office変換・完全墨消しの実装範囲と時期 | P07/P09 と墨消し検証（後続フェーズ） |
-| U08 | クラウド連携の範囲（OSのファイルプロバイダ経由のみか、個別API連携か） | 後続。個別APIは認証・規約確認が必要 |
-| U09 | アプリ内課金基盤（広告削除） | 公開準備フェーズ |
+| U01 | PDF 描画 | pdfrx / PDFium（[ADR-0003](adr/0003-render-engine.md)） |
+| U02 | PDF 構造編集 | Rust の lopdf（[ADR-0004](adr/0004-structure-editing-library.md)） |
+| U03 | Flutter↔Rust 連携 | flutter_rust_bridge（[ADR-0005](adr/0005-flutter-rust-bridge.md)） |
+| U04 | 基本 OCR | Android は利用者操作で取得する非バンドルの日本語 ML Kit、iOS は iOS 16 以降の Apple Vision。日英の横書き、コピーと検索可能 PDF。取得後のオフライン動作と通信の受入は [#112](https://github.com/yukinuma-cpu/pdf-no-app/issues/112)（[D-011〜D-014](DECISIONS.md)） |
+| U05 | 広告 SDK・配置 | Google Mobile Ads の Anchored Adaptive Banner をホームのステータスバー下・タイトル上に配置。UMP、iOS は同意後に ATT（[D-016〜D-018](DECISIONS.md)） |
+| U06 | プロジェクトのライセンス | Apache-2.0（[D-005](DECISIONS.md)、[LICENSE](../LICENSE)） |
+| U09 | アプリ内課金 | in_app_purchase 経由で Apple IAP / Google Play Billing を利用。広告削除は復元可能な買い切り、応援は任意の消費型（[D-016・D-017](DECISIONS.md)）。本番設定は [#134](https://github.com/yukinuma-cpu/pdf-no-app/issues/134) |
+
+既存文字編集・Office 変換・完全墨消しの範囲と時期（U07）は [#124](https://github.com/yukinuma-cpu/pdf-no-app/issues/124)・[#123](https://github.com/yukinuma-cpu/pdf-no-app/issues/123)・[#125](https://github.com/yukinuma-cpu/pdf-no-app/issues/125)、OS のファイルプロバイダに加えるクラウド個別 API の範囲（U08）は [#126](https://github.com/yukinuma-cpu/pdf-no-app/issues/126) を参照。

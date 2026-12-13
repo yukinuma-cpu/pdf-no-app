@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
+import '../editor/pdf_action_messages.dart';
 import '../platform/file_access.dart';
 import 'pdf_print_validator.dart';
 
@@ -39,7 +40,7 @@ class PdfPrintException implements Exception {
   String get userMessage => switch (reason) {
     PdfPrintFailureReason.empty => 'PDFデータが空のため印刷できません。',
     PdfPrintFailureReason.unreadable => 'PDFを読み込めないため印刷できません。',
-    PdfPrintFailureReason.passwordProtected => 'パスワードで保護されたPDFは印刷できません。',
+    PdfPrintFailureReason.passwordProtected => protectedPdfMessage,
     PdfPrintFailureReason.fileAccessDenied =>
       'ファイルへのアクセス権限がないため印刷できません。PDFを選び直してください。',
     PdfPrintFailureReason.fileNotFound => 'PDFファイルが見つからないため印刷できません。',
@@ -88,12 +89,14 @@ Future<Uint8List> readDocumentBytes(
   FileAccessApi fileAccess,
   String documentKey, {
   int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+  int? maxKnownSizeBytes,
 }) async {
   final opened = await fileAccess.openForRead(documentKey);
   try {
     return await readFileBytesForPrint(
       File(opened.path),
       maxUnknownSizeBytes: maxUnknownSizeBytes,
+      maxKnownSizeBytes: maxKnownSizeBytes,
     );
   } finally {
     try {
@@ -112,11 +115,16 @@ Future<Uint8List> readDocumentBytes(
 Future<Uint8List> readFileBytesForPrint(
   File file, {
   int maxUnknownSizeBytes = defaultMaxUnknownSizePrintBytes,
+  int? maxKnownSizeBytes,
 }) async {
   RangeError.checkNotNegative(maxUnknownSizeBytes, 'maxUnknownSizeBytes');
   final stat = await file.stat();
   if (stat.type == FileSystemEntityType.file && stat.size > 0) {
-    return _readKnownSizeFile(file, maxUnknownSizeBytes: maxUnknownSizeBytes);
+    return _readKnownSizeFile(
+      file,
+      maxUnknownSizeBytes: maxUnknownSizeBytes,
+      maxKnownSizeBytes: maxKnownSizeBytes,
+    );
   }
   return readBoundedStreamBytes(file.openRead(), maxBytes: maxUnknownSizeBytes);
 }
@@ -147,6 +155,7 @@ Future<Uint8List> readBoundedStreamBytes(
 Future<Uint8List> _readKnownSizeFile(
   File file, {
   required int maxUnknownSizeBytes,
+  required int? maxKnownSizeBytes,
 }) async {
   final raf = await file.open();
   try {
@@ -166,6 +175,9 @@ Future<Uint8List> _readKnownSizeFile(
       );
     }
 
+    if (maxKnownSizeBytes != null && length > maxKnownSizeBytes) {
+      throw const PdfPrintException(PdfPrintFailureReason.fileTooLarge);
+    }
     final buffer = Uint8List(length);
     var offset = 0;
     while (offset < length) {

@@ -81,10 +81,11 @@ void main() {
     await waitFor(tester, day.hitTestable());
     await tap(tester, day.hitTestable());
     final calendarList = find.byKey(const PageStorageKey('history-calendar'));
-    final scrollable = find.descendant(
-      of: calendarList,
-      matching: find.byType(Scrollable),
-    );
+    // On iPad the list can contain nested scrollables (for example a
+    // horizontally scrolling row), so pick the outermost one: the list itself.
+    final scrollable = find
+        .descendant(of: calendarList, matching: find.byType(Scrollable))
+        .first;
     final calendarEntry = find
         .descendant(of: calendarList, matching: entry)
         .hitTestable();

@@ -1,9 +1,11 @@
 //! lopdf implementation of the page editing boundary.
 
 mod navigation;
+mod page_extensions;
 mod page_labels;
 mod page_removal;
 mod page_tree;
+pub mod password_protection;
 mod validation;
 
 use std::collections::HashMap;
@@ -15,6 +17,30 @@ use pdfapp_core::editor::{BlankPageSize, EditError, PdfEditor};
 use pdfapp_core::recovery;
 
 use page_tree::{PageTree, INHERITED};
+
+/// Returns the explicit right-to-left reading preference, if present.
+pub fn pdf_reading_direction(path: &Path) -> Option<&'static str> {
+    // lopdf loads the whole file to resolve references, including object streams.
+    // Reuse the strict reader without doing the editor's page-tree traversal.
+    let bytes = fs::read(path).ok()?;
+    let document = load(&bytes).ok()?;
+    let preferences = document
+        .catalog()
+        .ok()?
+        .get_deref(b"ViewerPreferences", &document)
+        .ok()?
+        .as_dict()
+        .ok()?;
+    match preferences
+        .get_deref(b"Direction", &document)
+        .ok()?
+        .as_name()
+        .ok()?
+    {
+        b"R2L" => Some("r2l"),
+        _ => None,
+    }
+}
 
 /// An editable PDF loaded into memory.
 ///
@@ -52,7 +78,12 @@ impl LopdfEditor {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, EditError> {
-        let mut document = load(bytes)?;
+        Self::from_document_in(load(bytes)?, &recovery::default_workspace())
+    }
+
+    /// Construct an editor from an in-memory PDF document, validating its
+    /// signature status, page tree, and indirect references.
+    pub fn from_document_in(mut document: Document, workspace: &Path) -> Result<Self, EditError> {
         if validation::digitally_signed(&document) {
             return Err(EditError::DigitallySigned);
         }
@@ -80,8 +111,13 @@ impl LopdfEditor {
             document,
             root,
             pages,
-            workspace: recovery::default_workspace(),
+            workspace: workspace.to_path_buf(),
         })
+    }
+
+    /// Return the workspace directory used for atomic saves and recovery.
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
     }
 
     fn selected(&self, indices: &[usize]) -> Result<Vec<ObjectId>, EditError> {
@@ -99,6 +135,30 @@ impl LopdfEditor {
                 Ok(id)
             })
             .collect()
+    }
+
+    /// Resolve and validate zero-based page indices into their page object IDs.
+    pub fn select_page_ids(&self, pages: &[usize]) -> Result<Vec<ObjectId>, EditError> {
+        self.selected(pages)
+    }
+
+    /// Borrow the underlying PDF document for read-only inspection.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
+    /// Atomically allocate new objects and apply object updates to the document.
+    ///
+    /// Existing objects should not be mutated in place inside `action`; instead
+    /// return updated `(ObjectId, Object)` entries so that an error leaves the
+    /// document unchanged.
+    pub fn try_update_document<T>(
+        &mut self,
+        action: impl FnOnce(&mut Document) -> Result<(T, Vec<(ObjectId, Object)>), EditError>,
+    ) -> Result<T, EditError> {
+        let (value, updates) = self.allocate(action)?;
+        self.document.objects.extend(updates);
+        Ok(value)
     }
 
     fn set_pages(&mut self, pages: Vec<ObjectId>) -> Result<(), EditError> {
@@ -405,21 +465,28 @@ impl PdfEditor for LopdfEditor {
             &self.workspace,
             target,
             |file| self.document.save_to(file),
-            |path| {
-                let saved_count = validate(path).map_err(|err| err.to_string())?;
-                if saved_count != count {
-                    return Err("page count changed while saving".to_owned());
-                }
-                Ok(())
-            },
+            |path| verify_page_count(path, count),
         )?;
         Ok(())
     }
 }
 
+fn verify_page_count(path: &Path, count: usize) -> Result<(), String> {
+    let saved_count = validate(path).map_err(|err| err.to_string())?;
+    if saved_count != count {
+        return Err("page count changed while saving".to_owned());
+    }
+    Ok(())
+}
+
 /// Strictly reparse a PDF and validate its page tree and internal references.
 pub fn validate(path: &Path) -> Result<usize, EditError> {
-    validation::validate(&load(&fs::read(path)?)?)
+    validate_bytes(&fs::read(path)?)
+}
+
+/// Apply the same strict checks to a PDF before it is published.
+pub fn validate_bytes(bytes: &[u8]) -> Result<usize, EditError> {
+    validation::validate(&load(bytes)?)
 }
 
 /// Detect signature dictionaries without opening the PDF for editing.

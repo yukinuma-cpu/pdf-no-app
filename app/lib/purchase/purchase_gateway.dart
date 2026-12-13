@@ -1,0 +1,289 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:in_app_purchase/in_app_purchase.dart' as iap;
+import 'package:in_app_purchase_android/billing_client_wrappers.dart'
+    show BillingResponse, PurchaseStateWrapper;
+import 'package:in_app_purchase_android/in_app_purchase_android.dart'
+    show GooglePlayPurchaseDetails, InAppPurchaseAndroidPlatformAddition;
+
+// These are test placeholders. The owner must replace them with registered
+// App Store Connect and Google Play Console product IDs before release.
+abstract final class PurchaseProductIds {
+  static const removeAds = 'remove_ads';
+  static const supportSmall = 'support_small';
+  static const supportMedium = 'support_medium';
+  static const supportLarge = 'support_large';
+
+  static const all = {removeAds, supportSmall, supportMedium, supportLarge};
+
+  static const support = [supportSmall, supportMedium, supportLarge];
+}
+
+enum StorePurchaseStatus { purchased, restored, pending, canceled, error }
+
+class StoreProduct {
+  const StoreProduct({
+    required this.id,
+    required this.title,
+    required this.price,
+  });
+
+  final String id;
+  final String title;
+  final String price;
+}
+
+class StorePurchaseUpdate {
+  const StorePurchaseUpdate({
+    required this.productId,
+    required this.status,
+    required this.transactionKey,
+    required this.pendingCompletePurchase,
+    this.persistentTransactionId,
+    this.errorMessage,
+  });
+
+  final String productId;
+  final StorePurchaseStatus status;
+  final String transactionKey;
+  final String? persistentTransactionId;
+  final bool pendingCompletePurchase;
+  final String? errorMessage;
+}
+
+class StoreProductQuery {
+  const StoreProductQuery({
+    required this.available,
+    this.products = const {},
+    this.errorMessage,
+  });
+
+  final bool available;
+  final Map<String, StoreProduct> products;
+  final String? errorMessage;
+}
+
+/// The ad-removal entitlement as the store currently reports it.
+///
+/// Only [revoked] may take a local entitlement away: it means the store
+/// positively reported a refund or revocation. Offline, network or
+/// verification failures and "nothing found yet" are [unknown].
+enum AdRemovalEntitlement { owned, revoked, unknown }
+
+class StoreRestoreResult {
+  const StoreRestoreResult.success() : succeeded = true;
+  const StoreRestoreResult.failure() : succeeded = false;
+
+  final bool succeeded;
+}
+
+abstract interface class PurchaseGateway {
+  Stream<StorePurchaseUpdate> get purchaseUpdates;
+
+  Future<StoreProductQuery> queryProducts(Set<String> productIds);
+
+  Future<bool> buy({required String productId, required bool consumable});
+
+  Future<StoreRestoreResult> restorePurchases();
+
+  Future<void> completePurchase(StorePurchaseUpdate purchase);
+
+  /// Consumes a paid consumable that an earlier run never consumed (Google
+  /// Play only: a pending support payment that completed after a restart, or
+  /// a failed automatic consumption). Until consumed, Play reports the item
+  /// as owned and the same support product cannot be bought again.
+  Future<void> consumePurchase(StorePurchaseUpdate purchase);
+
+  /// Whether [restorePurchases] silently reports every owned item before it
+  /// completes (Google Play's purchase query). Only then may a restore that
+  /// finds no ad removal revoke it (refund), and only then is it safe to run
+  /// at launch. StoreKit's restore can ask for the Apple ID password and its
+  /// results may arrive after the call completes, so on iOS restoring is
+  /// user-initiated and never revokes.
+  bool get restoreListsAllOwned;
+
+  /// Checks the ad-removal entitlement without any sign-in prompt. Used where
+  /// [restoreListsAllOwned] is false (iOS, StoreKit 2).
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement();
+}
+
+class StorePurchaseGateway implements PurchaseGateway {
+  StorePurchaseGateway([iap.InAppPurchase? store])
+    : _store = store ?? iap.InAppPurchase.instance;
+
+  final iap.InAppPurchase _store;
+
+  static const _entitlements = MethodChannel('pdfnoapp/entitlements');
+
+  @override
+  bool get restoreListsAllOwned =>
+      defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return AdRemovalEntitlement.unknown;
+    }
+    try {
+      final summary = await _entitlements.invokeMapMethod<String, bool>(
+        'productTransactions',
+        {'productId': PurchaseProductIds.removeAds},
+      );
+      return adRemovalEntitlementFromSummary(summary);
+    } catch (error) {
+      debugPrint('entitlement check failed: $error');
+      return AdRemovalEntitlement.unknown;
+    }
+  }
+
+  final _products = <String, iap.ProductDetails>{};
+  final _pendingCompletion = <String, iap.PurchaseDetails>{};
+  final _playPurchases = <String, GooglePlayPurchaseDetails>{};
+  final _completed = <String>{};
+  var _unknownTransactionNumber = 0;
+
+  @override
+  Stream<StorePurchaseUpdate> get purchaseUpdates =>
+      _store.purchaseStream.expand((updates) => updates.map(_mapPurchase));
+
+  StorePurchaseUpdate _mapPurchase(iap.PurchaseDetails purchase) {
+    final transactionId = purchase.purchaseID?.trim();
+    final date = purchase.transactionDate;
+    final persistentId = transactionId != null && transactionId.isNotEmpty
+        ? 'purchase:$transactionId'
+        : date == null
+        ? null
+        : 'date:${purchase.productID}:$date';
+    final key = persistentId ?? 'unknown:${_unknownTransactionNumber++}';
+    // Google Play's purchase query reports every owned purchase as "restored",
+    // including ones still awaiting payment (e.g. convenience-store payment).
+    // Those grant nothing and must not be acknowledged until they are paid.
+    final playPending = isPlayPendingPurchase(purchase);
+    if (purchase is GooglePlayPurchaseDetails && !playPending) {
+      _playPurchases[key] = purchase;
+    }
+    if (purchase.pendingCompletePurchase && !playPending) {
+      _pendingCompletion[key] = purchase;
+    }
+    return StorePurchaseUpdate(
+      productId: purchase.productID,
+      status: playPending
+          ? StorePurchaseStatus.pending
+          : switch (purchase.status) {
+              iap.PurchaseStatus.purchased => StorePurchaseStatus.purchased,
+              iap.PurchaseStatus.restored => StorePurchaseStatus.restored,
+              iap.PurchaseStatus.pending => StorePurchaseStatus.pending,
+              iap.PurchaseStatus.canceled => StorePurchaseStatus.canceled,
+              iap.PurchaseStatus.error => StorePurchaseStatus.error,
+            },
+      transactionKey: key,
+      persistentTransactionId: persistentId,
+      pendingCompletePurchase: purchase.pendingCompletePurchase && !playPending,
+      errorMessage: purchase.error?.message,
+    );
+  }
+
+  @override
+  Future<StoreProductQuery> queryProducts(Set<String> productIds) async {
+    if (!await _store.isAvailable()) {
+      _products.clear();
+      return const StoreProductQuery(available: false);
+    }
+    final response = await _store.queryProductDetails(productIds);
+    _products
+      ..clear()
+      ..addEntries(
+        response.productDetails.map((product) {
+          return MapEntry(product.id, product);
+        }),
+      );
+    return StoreProductQuery(
+      available: true,
+      products: {
+        for (final product in response.productDetails)
+          product.id: StoreProduct(
+            id: product.id,
+            title: product.title,
+            price: product.price,
+          ),
+      },
+      errorMessage: response.error?.message,
+    );
+  }
+
+  @override
+  Future<bool> buy({required String productId, required bool consumable}) {
+    final product = _products[productId];
+    if (product == null) {
+      throw StateError('Product details are unavailable: $productId');
+    }
+    final parameter = iap.PurchaseParam(productDetails: product);
+    return consumable
+        ? _store.buyConsumable(purchaseParam: parameter, autoConsume: true)
+        : _store.buyNonConsumable(purchaseParam: parameter);
+  }
+
+  @override
+  Future<StoreRestoreResult> restorePurchases() async {
+    if (!await _store.isAvailable()) return const StoreRestoreResult.failure();
+    try {
+      await _store.restorePurchases();
+      return const StoreRestoreResult.success();
+    } catch (_) {
+      return const StoreRestoreResult.failure();
+    }
+  }
+
+  @override
+  Future<void> completePurchase(StorePurchaseUpdate purchase) async {
+    if (_completed.contains(purchase.transactionKey)) return;
+    final details = _pendingCompletion[purchase.transactionKey];
+    if (details == null) {
+      throw StateError('Purchase completion details are unavailable');
+    }
+    await _store.completePurchase(details);
+    _completed.add(purchase.transactionKey);
+    _pendingCompletion.remove(purchase.transactionKey);
+  }
+
+  @override
+  Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
+    if (_completed.contains(purchase.transactionKey)) return;
+    final details = _playPurchases[purchase.transactionKey];
+    if (details == null) {
+      throw StateError('Only Google Play purchases can be consumed here');
+    }
+    final result = await _store
+        .getPlatformAddition<InAppPurchaseAndroidPlatformAddition>()
+        .consumePurchase(details);
+    if (result.responseCode != BillingResponse.ok) {
+      throw StateError('consumePurchase failed: ${result.responseCode}');
+    }
+    // Consuming also acknowledges the purchase.
+    _completed.add(purchase.transactionKey);
+    _pendingCompletion.remove(purchase.transactionKey);
+    _playPurchases.remove(purchase.transactionKey);
+  }
+}
+
+/// Maps the native StoreKit 2 summary to an entitlement. Revocation counts only
+/// when the store reported it for a verified transaction and nothing active or
+/// unverified remains: an unverified transaction might be the valid one.
+@visibleForTesting
+AdRemovalEntitlement adRemovalEntitlementFromSummary(
+  Map<String, bool>? summary,
+) {
+  if (summary == null) return AdRemovalEntitlement.unknown;
+  if (summary['active'] == true) return AdRemovalEntitlement.owned;
+  if (summary['unverified'] == true) return AdRemovalEntitlement.unknown;
+  if (summary['revoked'] == true) return AdRemovalEntitlement.revoked;
+  return AdRemovalEntitlement.unknown;
+}
+
+/// Whether [purchase] is a Google Play purchase still awaiting payment. The
+/// plugin reports such purchases as "restored" from the purchase query.
+@visibleForTesting
+bool isPlayPendingPurchase(iap.PurchaseDetails purchase) =>
+    purchase is GooglePlayPurchaseDetails &&
+    purchase.billingClientPurchase.purchaseState ==
+        PurchaseStateWrapper.pending;

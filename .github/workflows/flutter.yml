@@ -1,20 +1,75 @@
 name: flutter-app
 on:
+  # 作業ブランチは pull_request だけで検証する（push と PR の二重実行をなくす。ADR-0010）
   push:
-    branches: [main, develop, "poc/**", "feat/**"]
-    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
+    branches: [main, develop]
+    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml", ".github/actions/frb-generate/**"]
   pull_request:
-    paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml"]
   workflow_dispatch:
+    inputs:
+      store_screenshots:
+        description: Capture the six store screenshots on four device types
+        type: boolean
+        default: false
+# PR は最新コミットだけ検証し、古いコミットの実行は取り消す。main/develop は統合ごとに全件検証する（取り消さない）。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
   FLUTTER_CHANNEL: stable
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          # PR の分岐点を求めるため、浅い履歴では比較できない。
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select validation jobs
+        id: select
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- |
+              bash tool/ci/changed_paths.sh \
+                'app/**' \
+                'core/**' \
+                'tool/**' \
+                'third_party/**' \
+                'LICENSE' \
+                'NOTICE' \
+                '.github/workflows/flutter.yml' \
+                '.github/actions/frb-generate/**'
+          else
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+            printf 'run=true (%s)\n' "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Record shadow selector
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          paths=$(mktemp)
+          trap 'rm -f -- "$paths"' EXIT
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- > "$paths"
+          bash tool/ci/selector_shadow.sh "$PR_NUMBER" "$HEAD_SHA" < "$paths"
+
   analyze-test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,14 +84,45 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter --version
-      - run: flutter pub get
-      - name: Third-party license files are up to date
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Verify generated third-party license files
         run: python3 ../tool/gen_third_party_licenses.py --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frb-generated
+          path: |
+            app/lib/src/rust/
+            app/rust/src/frb_generated.rs
+            app/assets/licenses/LICENSE.txt
+            app/assets/licenses/NOTICE.txt
+            app/assets/licenses/pdfium.txt
+            app/assets/licenses/rust.txt
+          if-no-files-found: error
+          retention-days: 7
       - run: dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not -path 'lib/src/rust/*') test integration_test
       - run: flutter analyze
       - run: flutter test
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
   android:
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -47,10 +133,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -61,7 +153,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter build apk --debug
       - name: Android native unit tests (JUnit)
         working-directory: app/android
@@ -73,8 +176,24 @@ jobs:
           name: app-debug-apk
           path: app/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 7
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
   ios:
-    runs-on: macos-latest
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
+    runs-on: macos-26
     defaults:
       run:
         working-directory: app
@@ -90,9 +209,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter build ios --simulator --debug --no-codesign
       - name: iOS native unit tests (XCTest RunnerTests)
+        id: ios-native-tests
         # 2026-12-10: 一度シミュレータ接続待ちで3時間ハングしたため、明示ブートと打ち切りを入れる
         timeout-minutes: 25
         run: |
@@ -101,21 +225,95 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           status=0
-          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$UDID" -only-testing:RunnerTests/WriteBackRecoveryTests -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-native.xcresult" \
+            -only-testing:RunnerTests/WriteBackRecoveryTests \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
+            > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
+          xcodebuild -version
+          xcrun simctl list devices booted
           grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
           tail -40 "$RUNNER_TEMP/xctest.log"
-          exit $status
+          exit "$status"
+      - name: iOS StoreKit refund tests
+        if: ${{ success() || (failure() && steps.ios-native-tests.outcome == 'failure') }}
+        timeout-minutes: 25
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          # #99 hit SKInternalErrorDomain Code=3 on iOS 26.4. Use the runtime
+          # reported working with SKTestSession(contentsOf:) before the regression.
+          # https://github.com/flutter/flutter/issues/184678
+          # https://developer.apple.com/forums/thread/826971
+          RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-26-2
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          iphone = next((device for device in devices if device["name"].startswith("iPhone")), None)
+          if iphone is None:
+              sys.exit(f"No available iPhone simulator for {sys.argv[1]}")
+          print(iphone["udid"])
+          ' "$RUNTIME")
+          echo "StoreKit simulator: $RUNTIME ($UDID)"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices booted
+          status=0
+          # Keep ad-hoc signing while testing the in-app purchase path.
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-storekit.xcresult" \
+            -only-testing:RunnerTests/StoreKitRefundTests \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
+            > "$RUNNER_TEMP/xctest-storekit.log" 2>&1 || status=$?
+          grep -E '\[StoreKitRefundTests\]|SKTestSession|Test Case|Test Suite|error:|\*\* TEST' "$RUNNER_TEMP/xctest-storekit.log" || true
+          tail -40 "$RUNNER_TEMP/xctest-storekit.log"
+          exit "$status"
+      - name: Upload iOS native test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-native-test-results
+          path: |
+            ${{ runner.temp }}/ios-native.xcresult
+            ${{ runner.temp }}/ios-storekit.xcresult
+            ${{ runner.temp }}/xctest.log
+            ${{ runner.temp }}/xctest-storekit.log
+      # ATT 判断（P15）の根拠: ビルド成果物に含まれる SDK のプライバシーマニフェストを記録する
+      - name: Third-party privacy manifests (ATT evidence)
+        run: |
+          find build/ios/iphonesimulator/Runner.app ios/Pods -name 'PrivacyInfo.xcprivacy' 2>/dev/null | sort -u | while read -r f; do
+            echo "::group::$f"
+            plutil -convert json -o - "$f" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print('NSPrivacyTracking =', d.get('NSPrivacyTracking')); print('NSPrivacyTrackingDomains =', d.get('NSPrivacyTrackingDomains')); print('NSPrivacyCollectedDataTypes =', [(t.get('NSPrivacyCollectedDataType'), t.get('NSPrivacyCollectedDataTypeTracking'), t.get('NSPrivacyCollectedDataTypePurposes')) for t in d.get('NSPrivacyCollectedDataTypes', [])])" || cat "$f"
+            echo "::endgroup::"
+          done
+      # ストア申告（P15 §4.4）の前提になる、実際に解決された広告 SDK のバージョン
+      - name: Resolved ad SDK versions (ATT evidence)
+        run: |
+          find ios build -name Package.resolved -path '*xcshareddata*' 2>/dev/null | sort -u | while read -r f; do
+            echo "::group::$f"
+            python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(p.get('identity'), p.get('state',{}).get('version')) for p in d.get('pins',[]) if 'google' in p.get('identity','') or 'messaging' in p.get('identity','')]" "$f" || cat "$f"
+            echo "::endgroup::"
+          done
+          grep -iE 'Google-Mobile-Ads-SDK|GoogleUserMessagingPlatform' ios/Podfile.lock 2>/dev/null || true
+          for f in build/ios/iphonesimulator/Runner.app/Frameworks/GoogleMobileAds.framework/Info.plist build/ios/iphonesimulator/Runner.app/Frameworks/UserMessagingPlatform.framework/Info.plist; do
+            [ -f "$f" ] && echo "$f: $(plutil -extract CFBundleShortVersionString raw "$f" 2>/dev/null)"
+          done
       - name: App bundle contents
         run: ls -la build/ios/iphonesimulator/Runner.app/Frameworks || true
   ios-integration:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
         device: [iPhone, iPad]
     # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: macos-latest
-    needs: ios
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      INTEGRATION_TARGET: ${{ inputs.store_screenshots && 'integration_test/store_screenshots_test.dart' || 'integration_test/all_test.dart' }}
     defaults:
       run:
         working-directory: app
@@ -131,18 +329,70 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - name: Boot simulator
         env:
           SIMULATOR_FAMILY: ${{ matrix.device }}
+          STORE_SCREENSHOTS: ${{ inputs.store_screenshots || false }}
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,os,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(os.environ['SIMULATOR_FAMILY'])))")
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, os, sys
+          family = os.environ["SIMULATOR_FAMILY"]
+          prefix = family
+          if os.environ["STORE_SCREENSHOTS"] == "true":
+              prefixes = ("iPhone 16 Pro Max", "iPhone 17 Pro Max") if family == "iPhone" else ("iPad Pro 13-inch (M4)", "iPad Pro 13-inch (M5)")
+          else:
+              prefixes = (prefix,)
+          devices = json.load(sys.stdin)["devices"]
+          for runtime, entries in devices.items():
+              if "iOS" in runtime:
+                  for device in entries:
+                      if device["name"].startswith(prefixes):
+                          print(device["udid"])
+                          sys.exit(0)
+          if os.environ["STORE_SCREENSHOTS"] != "true":
+              sys.exit(f"No available simulator matching {prefixes!r}")
+          # Store sizes: create a matching device when the image has none.
+          import subprocess
+          types = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "-j"]))["devicetypes"]
+          wanted = "Pro Max" if family == "iPhone" else "iPad Pro 13-inch"
+          kind = next((t for t in reversed(types) if wanted in t["name"]), None)
+          runtimes = [r for r in json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+          if kind is None or not runtimes:
+              sys.exit(f"No device type matching {wanted!r} or no iOS runtime")
+          udid = subprocess.check_output(["xcrun", "simctl", "create", "store-" + family, kind["identifier"], runtimes[-1]["identifier"]], text=True).strip()
+          print(udid)
+          ')
           echo "UDID=$UDID" >> $GITHUB_ENV
+          if [[ "$STORE_SCREENSHOTS" == true ]]; then
+            if [[ "$SIMULATOR_FAMILY" == iPhone ]]; then
+              printf 'STORE_WIDTH=1320\nSTORE_HEIGHT=2868\n' >> "$GITHUB_ENV"
+            else
+              printf 'STORE_WIDTH=2064\nSTORE_HEIGHT=2752\n' >> "$GITHUB_ENV"
+            fi
+          fi
           xcrun simctl boot "$UDID" || true
           # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
           xcrun simctl bootstatus "$UDID" -b
-      - run: flutter pub get
-      # iOS シミュレータでは「Xcode build done」の後にアプリ接続待ちでハングすることがある（2026-12-09 に2回発生）。
-      # 1回15分で打ち切り、シミュレータを再起動して1回だけ再試行する。失敗時はシミュレータのログを残す。
+      # 事前ビルド: Xcode の初回ビルド（6〜9 分）をハング検知の時間から外す。
+      # 2026-12-11 の調査で、打ち切り 900 秒のうち初回ビルドが最大 559 秒を使っていた。
+      - name: Pre-build integration app (simulator)
+        timeout-minutes: 20
+        run: |
+          defines=()
+          if [[ -n "${STORE_WIDTH:-}" ]]; then
+            defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+          fi
+          flutter build ios --simulator --debug --target "$INTEGRATION_TARGET" "${defines[@]}"
+      # iOS シミュレータでは「Xcode build done」の後、アプリは起動して描画しているのに
+      # flutter test がアプリに接続できず（VM service 未接続）最初のテストが始まらないことがある
+      # （2026-12-09〜11 に iPad 4 回・iPhone 1 回。シミュレータのログで Runner の描画を確認）。
+      # ビルド完了後 300 秒テストが始まらなければ打ち切り、シミュレータを再起動して 1 回だけ再試行する。
+      # 原因調査のため -v の全ログを artifact に残し、ハング時は接続まわりの行を表示する。
       - name: Integration tests (iOS simulator, with hang guard)
         run: |
           collect_screenshots() {
@@ -152,30 +402,160 @@ jobs:
             cp "$container"/Library/Caches/m1-screenshots/*.png "$RUNNER_TEMP/screenshots/attempt-$1/"
           }
 
+          # Returns 0 on success, 124 when no test started after the build or the attempt ran too long.
+          run_attempt() {
+            local log="$RUNNER_TEMP/flutter-$1.log"
+            local defines=()
+            if [[ -n "${STORE_WIDTH:-}" ]]; then
+              defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+            fi
+            : > "$log"
+            flutter test "$INTEGRATION_TARGET" "${defines[@]}" -d "$UDID" --no-uninstall --reporter expanded -v > "$log" 2>&1 &
+            local pid=$!
+            local started=$SECONDS built=0 hung=0 shown=0
+            # -v の行（"[  +12 ms] ..."）を除いて通常の出力だけを表示する（バックグラウンドの tail は使わない）
+            show_new() {
+              local total
+              total=$(wc -l < "$log")
+              if [ "$total" -gt "$shown" ]; then
+                sed -n "$((shown + 1)),${total}p" "$log" | grep -vE '^\[ *\+?[0-9]+ ms\]' || true
+                shown=$total
+              fi
+            }
+            while kill -0 "$pid" 2>/dev/null; do
+              sleep 5
+              show_new
+              if [ "$built" -eq 0 ] && grep -q "Xcode build done" "$log"; then built=$SECONDS; fi
+              if [ "$built" -gt 0 ] && [ $((SECONDS - built)) -gt 300 ] &&
+                ! grep -E '^[0-9]+:[0-9]+ \+[0-9]+' "$log" | grep -qv ': loading '; then
+                echo "::warning::attempt $1: no test started 300s after the build (app not connected)"
+                hung=1
+              fi
+              if [ $((SECONDS - started)) -gt 1200 ]; then
+                echo "::warning::attempt $1: exceeded 1200s"
+                hung=1
+              fi
+              if [ "$hung" -eq 1 ]; then
+                pkill -TERM -P "$pid" || true
+                kill -TERM "$pid" 2>/dev/null || true
+                sleep 5
+                kill -KILL "$pid" 2>/dev/null || true
+                break
+              fi
+            done
+            local status=0
+            wait "$pid" || status=$?
+            show_new
+            if [ "$hung" -eq 1 ]; then
+              echo "::group::attempt $1 connection diagnostics"
+              grep -iE 'vm ?service|observatory|dart vm|mdns|log reader|launch|simctl|devicelog|timed out|waiting' "$log" | tail -n 60 || true
+              ps -axo pid,etime,command | grep -E 'flutter|simctl|xcodebuild|Runner' | grep -v grep || true
+              echo "::endgroup::"
+              return 124
+            fi
+            return "$status"
+          }
+
           for attempt in 1 2; do
             echo "::group::attempt $attempt"
             status=0
-            perl -e 'alarm shift; exec @ARGV' 900 flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded || status=$?
-            collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+            run_attempt "$attempt" || status=$?
+            if [[ -z "${STORE_WIDTH:-}" || "$status" -eq 0 ]]; then
+              collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+            fi
             echo "::endgroup::"
             if [ "$status" -eq 0 ]; then
               exit 0
             fi
-            echo "::warning::iOS integration attempt $attempt failed or hung"
+            echo "::warning::iOS integration attempt $attempt failed or hung (status $status)"
             xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
             tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
+            # テスト自体の失敗（ハングでない）は再試行しない
+            if [ "$status" -ne 124 ]; then
+              exit "$status"
+            fi
             if [ "$attempt" -eq 1 ]; then
               pkill -f xcodebuild || true
+              xcrun simctl terminate "$UDID" jp.pdfnoapp.app || true
               xcrun simctl shutdown "$UDID" || true
               xcrun simctl boot "$UDID" || true
               xcrun simctl bootstatus "$UDID" -b
             fi
           done
           exit 1
-      - if: always()
+      - &prepare_store_images
+        name: Verify and convert store PNGs to RGB
+        if: success() && inputs.store_screenshots
+        env:
+          ANDROID_STORE_SIZE: ${{ matrix.size }}
+        run: |
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/store-pillow" Pillow
+          PYTHONPATH="$RUNNER_TEMP/store-pillow" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from PIL import Image, ImageChops
+
+          def has_white_rectangle(rgb, min_width, min_height):
+              # All three channels must be 255 at every pixel in the rectangle.
+              red, green, blue = rgb.split()
+              mask = ImageChops.darker(ImageChops.darker(red, green), blue)
+              mask = mask.point([0] * 255 + [255])
+              for axis, minimum in enumerate((min_width, min_height)):
+                  span = 1
+                  while span < minimum:
+                      shift = min(span, minimum - span)
+                      width, height = mask.size
+                      if axis == 0:
+                          first = (0, 0, width - shift, height)
+                          second = (shift, 0, width, height)
+                      else:
+                          first = (0, 0, width, height - shift)
+                          second = (0, shift, width, height)
+                      # Each surviving pixel starts a solid run of span + shift.
+                      mask = ImageChops.darker(mask.crop(first), mask.crop(second))
+                      span += shift
+              return mask.getbbox() is not None
+
+          folder = Path(os.environ["RUNNER_TEMP"]) / "screenshots"
+          images = sorted(folder.rglob("*.png"))
+          expected = [
+              "01-home.png", "02-split.png", "03-floating.png",
+              "04-history.png", "05-organizer.png", "06-annotations.png",
+          ]
+          if sorted(path.name for path in images) != expected:
+              raise SystemExit(f"Expected six store screenshots, found {images}")
+          android_size = os.environ["ANDROID_STORE_SIZE"]
+          size = (
+              tuple(map(int, android_size.split("x"))) if android_size else
+              (int(os.environ["STORE_WIDTH"]), int(os.environ["STORE_HEIGHT"]))
+          )
+          for path in images:
+              with Image.open(path) as image:
+                  if image.size != size:
+                      raise SystemExit(f"Expected {size}, found {image.size}: {path}")
+                  rgb = image.convert("RGB")
+              # Detect a near-black strip spanning the full width at either edge.
+              width, height = rgb.size
+              for top in (0, height - 8):
+                  strip = rgb.crop((0, top, width, top + 8))
+                  if all(maximum <= 8 for _, maximum in strip.getextrema()):
+                      raise SystemExit(f"Black strip at row {top}: {path}")
+              # _drawPage uses #FAF8F1 paper. Require a contiguous block wide
+              # enough for a split pane and short enough for a clipped page.
+              min_width = (width * 12 + 99) // 100
+              min_height = (height * 5 + 99) // 100
+              if has_white_rectangle(rgb, min_width, min_height):
+                  raise SystemExit(
+                      f"Pure white rectangle of at least {min_width}x{min_height}: {path}"
+                  )
+              rgb.save(path)
+              if os.environ["RUNNER_OS"] == "Linux" and path.stat().st_size > 8_000_000:
+                  raise SystemExit(f"Play screenshot exceeds 8 MB: {path}")
+          PY
+      - if: always() && (!inputs.store_screenshots || success())
         uses: actions/upload-artifact@v4
         with:
-          name: ios-screenshots-${{ matrix.device }}
+          name: ${{ inputs.store_screenshots && 'store-' || '' }}ios-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/**/*.png
           if-no-files-found: warn
           retention-days: 7
@@ -183,20 +563,27 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-logs-${{ matrix.device }}
-          path: ${{ runner.temp }}/sim-*.log
+          path: |
+            ${{ runner.temp }}/sim-*.log
+            ${{ runner.temp }}/flutter-*.log
           if-no-files-found: ignore
   android-integration:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - device: phone
             profile: ''
+            size: 1080x1920
+            density: 420
           - device: tablet
             profile: Nexus 7
+            size: 1440x2560
+            density: 240
     # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: ubuntu-latest
-    needs: android
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -209,10 +596,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-          cache-dependency-path: |
-            app/android/**/*.gradle*
-            app/android/**/gradle-wrapper.properties
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
@@ -223,8 +616,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/rust
-      - run: flutter pub get
-        working-directory: app
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Restore PDFium downloaded by the pdfium_dart build hook
+        # GitHub Releases からの取得が 504 で失敗して再実行になることがあった（2026-12-11）。取得物は hook 側で sha256 を検証済み
+        id: pdfium-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: pdfium-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+      - uses: ./.github/actions/frb-generate
+        with:
+          generate-licenses: 'true'
+          save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -235,17 +638,94 @@ jobs:
           working-directory: app
           # The action runs each script line independently. Keep the test and
           # collection in one shell and propagate the test exit code afterward.
+          # logcat runs in the background for the whole test so a vanished emulator
+          # (#152) leaves its last minutes behind; the watcher records when adb
+          # loses the device.
+          # The phone-only offline test runs here while the emulator is still alive
+          # (tool/ci/android_offline_test.sh; the runner executes script lines one by one).
           script: >-
             status=0;
-            flutter test integration_test --no-uninstall --reporter expanded || status=$?;
+            mkdir -p "$RUNNER_TEMP/android-logs";
+            (adb logcat -b all -v threadtime > "$RUNNER_TEMP/android-logs/logcat.txt" 2>&1 &);
+            (while adb get-state > /dev/null 2>&1; do sleep 5; done; date -u '+%FT%TZ emulator lost' > "$RUNNER_TEMP/android-logs/emulator-lost.txt"; free -m >> "$RUNNER_TEMP/android-logs/emulator-lost.txt"; ps aux --sort=-rss | head -15 >> "$RUNNER_TEMP/android-logs/emulator-lost.txt") &
+            if [ "${{ inputs.store_screenshots || false }}" = true ]; then
+            size="${{ matrix.size }}";
+            adb shell wm size "$size" &&
+            adb shell wm density "${{ matrix.density }}" &&
+            adb shell settings put system accelerometer_rotation 0 &&
+            adb shell settings put system user_rotation 0 &&
+            flutter test integration_test/store_screenshots_test.dart
+            --dart-define="STORE_SCREENSHOT_WIDTH=${size%x*}"
+            --dart-define="STORE_SCREENSHOT_HEIGHT=${size#*x}"
+            --no-uninstall --reporter expanded || status=$?;
+            else
+            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' ! -name 'offline_test.dart' ! -name 'store_screenshots_test.dart' -print);
+            flutter test $tests --no-uninstall --reporter expanded || status=$?;
+            fi;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
+            if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
             exit "$status"
-      - if: always()
+      - *prepare_store_images
+      - if: always() && (!inputs.store_screenshots || success())
         uses: actions/upload-artifact@v4
         with:
-          name: android-screenshots-${{ matrix.device }}
+          name: ${{ inputs.store_screenshots && 'store-' || '' }}android-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
           retention-days: 7
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-logs-${{ matrix.device }}
+          path: ${{ runner.temp }}/android-logs/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save PDFium cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pdfium-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.dart_tool/hooks_runner/shared
+          key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
+      - name: Save Gradle cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+  result:
+    name: Flutter CI result
+    needs: [changes, analyze-test, android, ios, ios-integration, android-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_VALIDATION: ${{ needs.changes.outputs.run }}
+        run: |
+          if [[ "$CHANGES_RESULT" != success ]]; then
+            printf '::error::changes: %s\n' "$CHANGES_RESULT"
+            exit 1
+          fi
+          if [[ "$RUN_VALIDATION" != true ]]; then
+            printf '対象外の変更のため検証なし\n' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          errors=$(jq -r '
+            to_entries[]
+            | select(.value.result == "failure" or .value.result == "cancelled")
+            | "::error::\(.key): \(.value.result)"
+          ' <<< "$NEEDS")
+          if [[ -n "$errors" ]]; then
+            printf '%s\n' "$errors"
+            exit 1
+          fi

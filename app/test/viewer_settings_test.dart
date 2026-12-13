@@ -15,6 +15,88 @@ import 'package:pdf_no_app/workspace/workspace.dart';
 
 void main() {
   test(
+    'document binding overrides PDF metadata and the display default',
+    () async {
+      final settings = InMemorySettingsStore();
+      const key = 'content://documents/first';
+      var pdfDirection = 'r2l';
+      var reads = 0;
+      Future<BindingDirection> direction(BindingDirection fallback) async =>
+          await readDocumentBindingDirection(
+            settings: settings,
+            documentKey: key,
+            path: Future.value('/cache/first.pdf'),
+            readPdfDirection: ({required path}) async {
+              expect(path, '/cache/first.pdf');
+              reads++;
+              return pdfDirection;
+            },
+          ) ??
+          fallback;
+
+      expect(
+        await direction(BindingDirection.leftToRight),
+        BindingDirection.rightToLeft,
+      );
+      pdfDirection = 'l2r';
+      expect(
+        await direction(BindingDirection.rightToLeft),
+        BindingDirection.rightToLeft,
+      );
+      await settings.saveDocumentBindingDirection(
+        key,
+        BindingDirection.leftToRight,
+      );
+      pdfDirection = 'r2l';
+      expect(
+        await direction(BindingDirection.rightToLeft),
+        BindingDirection.leftToRight,
+      );
+      expect(reads, 2);
+    },
+  );
+
+  test(
+    'document binding writes survive reopening and concurrent changes',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'document-binding',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/home_layout.json');
+      final settings = JsonSettingsStore(file);
+      await Future.wait([
+        settings.saveDocumentBindingDirection(
+          'first',
+          BindingDirection.rightToLeft,
+        ),
+        settings.saveDocumentBindingDirection(
+          'second',
+          BindingDirection.rightToLeft,
+        ),
+        settings.saveDocumentBindingDirection(
+          'first',
+          BindingDirection.leftToRight,
+        ),
+      ]);
+      final restarted = JsonSettingsStore(file);
+      expect(
+        await restarted.loadDocumentBindingDirection('first'),
+        BindingDirection.leftToRight,
+      );
+      expect(
+        await restarted.loadDocumentBindingDirection('second'),
+        BindingDirection.rightToLeft,
+      );
+      expect(await restarted.loadDocumentBindingDirection('third'), isNull);
+      expect(
+        (await restarted.loadDisplaySettings()).bindingDirection,
+        BindingDirection.leftToRight,
+      );
+    },
+  );
+
+  test(
     'display settings survive a new store and preserve legacy layout',
     () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -25,16 +107,65 @@ void main() {
       final settings = JsonSettingsStore(file);
       await settings.saveHomeLayout(HomeLayout.defaults);
       await settings.saveDisplaySettings(
-        const DisplaySettings(theme: AppTheme.dark, invertPages: true),
+        const DisplaySettings(
+          theme: AppTheme.dark,
+          invertPages: true,
+          pageLayout: PageLayoutMode.spreadCover,
+          bindingDirection: BindingDirection.rightToLeft,
+        ),
       );
       final restarted = JsonSettingsStore(file);
       final display = await restarted.loadDisplaySettings();
       expect(display.theme, AppTheme.dark);
       expect(display.invertPages, isTrue);
+      expect(display.pageLayout, PageLayoutMode.spreadCover);
+      expect(display.bindingDirection, BindingDirection.rightToLeft);
+      expect(
+        display.copyWith(pageLayout: PageLayoutMode.single).bindingDirection,
+        BindingDirection.rightToLeft,
+      );
+      expect(
+        display.copyWith(theme: AppTheme.light, invertPages: false).pageLayout,
+        PageLayoutMode.spreadCover,
+      );
       expect(
         (await restarted.loadHomeLayout()).items,
         HomeLayout.defaults.items,
       );
+    },
+  );
+
+  test(
+    'legacy display JSON defaults to single without losing settings',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('legacy-display');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/home_layout.json');
+      final store = JsonSettingsStore(file);
+      expect(
+        (await store.loadDisplaySettings()).pageLayout,
+        PageLayoutMode.single,
+      );
+
+      final displayFile = File('${file.path}.display.json');
+      await displayFile.writeAsString('{"theme":"dark","invertPages":true}');
+      final display = await store.loadDisplaySettings();
+      expect(display.theme, AppTheme.dark);
+      expect(display.invertPages, isTrue);
+      expect(display.pageLayout, PageLayoutMode.single);
+      expect(display.bindingDirection, BindingDirection.leftToRight);
+
+      await displayFile.writeAsString('{"pageLayout":"spread"}');
+      final legacySpread = await store.loadDisplaySettings();
+      expect(legacySpread.pageLayout, PageLayoutMode.spread);
+      expect(legacySpread.bindingDirection, BindingDirection.leftToRight);
+
+      await displayFile.writeAsString(
+        '{"pageLayout":"future-mode","bindingDirection":"future-direction"}',
+      );
+      final unknown = await store.loadDisplaySettings();
+      expect(unknown.pageLayout, PageLayoutMode.single);
+      expect(unknown.bindingDirection, BindingDirection.leftToRight);
     },
   );
 
@@ -57,7 +188,7 @@ void main() {
       tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
       ThemeMode.dark,
     );
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('full-screen toggles chrome and back restores it', (
     tester,
@@ -125,5 +256,5 @@ void main() {
     await tester.tap(find.byTooltip('全画面を終了'));
     await tester.pumpAndSettle();
     expect(find.byType(AppBar), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

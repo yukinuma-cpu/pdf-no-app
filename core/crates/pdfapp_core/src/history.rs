@@ -118,6 +118,30 @@ impl HistoryStore {
         Ok(Self { conn })
     }
 
+    /// Rekey a batch without changing open IDs, positions, or favorites.
+    /// A conflicting destination aborts the transaction.
+    pub fn relocate_documents(
+        &mut self,
+        changes: &[(String, String, String, String)],
+    ) -> Result<(), HistoryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (old_key, new_key, name, path) in changes {
+            tx.execute(
+                "UPDATE documents SET doc_key = ?2, display_name = ?3,
+                    last_known_path_hint = ?4 WHERE doc_key = ?1",
+                params![old_key, new_key, name, path],
+            )?;
+            tx.execute(
+                "UPDATE bookmarks SET doc_key = ?2 WHERE doc_key = ?1",
+                params![old_key, new_key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Records an open and snapshots the remembered zero-based page. Returns
     /// `None` when recording is disabled. The path hint is optional.
     pub fn record_open(
@@ -618,6 +642,49 @@ fn civil_day(year: i32, month: u32, day: u32) -> Result<i64, HistoryError> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn relocating_history_keeps_open_ids_and_rolls_back_conflicting_batches() {
+        let mut store = HistoryStore::open_in_memory().unwrap();
+        let open = store
+            .record_open("old", "old.pdf", None, 100, 0)
+            .unwrap()
+            .unwrap();
+        store
+            .record_open("occupied", "other.pdf", None, 200, 0)
+            .unwrap();
+        store.set_favorite("old", true).unwrap();
+        let bookmark = store.add_bookmark("old", 3, "chapter", 100).unwrap();
+        let moved = (
+            "old".into(),
+            "new".into(),
+            "new.pdf".into(),
+            "/new.pdf".into(),
+        );
+        let conflict = (
+            "new".into(),
+            "occupied".into(),
+            "other.pdf".into(),
+            "/other.pdf".into(),
+        );
+        assert!(store
+            .relocate_documents(&[moved.clone(), conflict])
+            .is_err());
+        assert_eq!(store.timeline(None, 10).unwrap()[1].doc_key, "old");
+        assert_eq!(store.list_bookmarks(Some("old")).unwrap()[0].id, bookmark);
+
+        store.relocate_documents(&[moved]).unwrap();
+        store.save_position(open, 4, 1.5).unwrap();
+        assert_eq!(store.reading_position("new").unwrap(), Some((4, 1.5)));
+        assert_eq!(store.reading_position("old").unwrap(), None);
+        let entries = store.timeline(None, 10).unwrap();
+        let entry = &entries[1];
+        assert_eq!(entry.open_id, open);
+        assert_eq!(entry.doc_key, "new");
+        assert_eq!(entry.display_name, "new.pdf");
+        assert_eq!(entry.last_known_path_hint.as_deref(), Some("/new.pdf"));
+        assert!(entry.favorite);
+        assert_eq!(store.list_bookmarks(Some("new")).unwrap()[0].id, bookmark);
+    }
     use super::*;
     use std::time::{Duration, Instant};
 
@@ -1087,32 +1154,81 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "P11 release performance measurement"]
-    fn history_queries_10_000_opens() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = HistoryStore::open(dir.path().join("performance.sqlite")).unwrap();
-        let start = 1_704_067_200_000; // 2024-01-01 UTC
+    const LARGE_HISTORY_START_MS: i64 = 1_704_067_200_000; // 2024-01-01 UTC
+
+    fn large_history_opened_ms(i: i64) -> i64 {
+        LARGE_HISTORY_START_MS + i * 365 * DAY_MS / 10_000
+    }
+
+    fn history_with_10_000_opens(path: &Path) -> HistoryStore {
+        let mut store = HistoryStore::open(path).unwrap();
         for i in 0..10_000 {
             let key = format!("doc-{}", i % 1000);
-            record(
-                &mut store,
-                &key,
-                &key,
-                start + i * 365 * DAY_MS / 10_000,
-                540,
+            record(&mut store, &key, &key, large_history_opened_ms(i), 540);
+        }
+        store
+    }
+
+    #[test]
+    fn history_queries_return_expected_results_for_10_000_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = history_with_10_000_opens(&dir.path().join("history.sqlite"));
+        let timeline = store.timeline(None, 50).unwrap();
+        let expected_timestamps: Vec<_> =
+            (9_950..10_000).rev().map(large_history_opened_ms).collect();
+        assert_eq!(
+            timeline
+                .iter()
+                .map(|entry| entry.opened_ms)
+                .collect::<Vec<_>>(),
+            expected_timestamps
+        );
+
+        let calendar = store.calendar_month(2024, 6).unwrap();
+        let mut expected_calendar: Vec<_> = (1..=30).map(|day| (day, 0)).collect();
+        for i in 0..10_000 {
+            // June begins 152 days after January 1 in leap year 2024 (UTC+09:00).
+            let local_day = (large_history_opened_ms(i) - LARGE_HISTORY_START_MS
+                + 9 * 60 * 60 * 1_000)
+                / DAY_MS;
+            if (152..182).contains(&local_day) {
+                expected_calendar[(local_day - 152) as usize].1 += 1;
+            }
+        }
+        assert_eq!(calendar, expected_calendar);
+    }
+
+    #[test]
+    #[ignore = "perf: run with --ignored in the perf job"]
+    fn history_queries_10_000_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = history_with_10_000_opens(&dir.path().join("performance.sqlite"));
+        let mut timelines = [Duration::ZERO; 5];
+        let mut calendars = [Duration::ZERO; 5];
+        for i in 0..5 {
+            let started = Instant::now();
+            let _timeline = store.timeline(None, 50).unwrap();
+            timelines[i] = started.elapsed();
+            let started = Instant::now();
+            let _calendar = store.calendar_month(2024, 6).unwrap();
+            calendars[i] = started.elapsed();
+        }
+        let limit = Duration::from_millis(100);
+        let mut medians = Vec::new();
+        for (query, mut samples) in [("timeline(50)", timelines), ("calendar_month", calendars)] {
+            samples.sort_unstable();
+            let median = samples[2];
+            eprintln!(
+                "10,000 opens, {query}: median {median:?}, min {:?}, max {:?}",
+                samples[0], samples[4]
+            );
+            medians.push((query, median));
+        }
+        for (query, median) in medians {
+            assert!(
+                median < limit,
+                "{query} median {median:?} must be below {limit:?}"
             );
         }
-        let started = Instant::now();
-        let timeline = store.timeline(None, 50).unwrap();
-        let timeline_time = started.elapsed();
-        let started = Instant::now();
-        let calendar = store.calendar_month(2024, 6).unwrap();
-        let calendar_time = started.elapsed();
-        println!("10,000 opens: timeline(50) {timeline_time:?}, calendar_month {calendar_time:?}");
-        assert_eq!(timeline.len(), 50);
-        assert_eq!(calendar.len(), 30);
-        assert!(timeline_time < Duration::from_millis(100));
-        assert!(calendar_time < Duration::from_millis(100));
     }
 }

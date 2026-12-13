@@ -22,6 +22,24 @@ class _CancelledOpener extends DocumentOpener {
   }
 }
 
+class _SharedCopyFileAccess extends FakeFileAccess {
+  _SharedCopyFileAccess(this.sharedKey);
+
+  final String sharedKey;
+
+  @override
+  Future<OpenedDocument> openForRead(String documentKey) async {
+    try {
+      return await super.openForRead(documentKey);
+    } on PlatformException catch (error) {
+      if (documentKey == sharedKey && error.code == 'not_found') {
+        throw PlatformException(code: 'shared_copy_missing');
+      }
+      rethrow;
+    }
+  }
+}
+
 void main() {
   test('workspace records one session and restores the final page', () async {
     final files = FakeFileAccess();
@@ -121,6 +139,39 @@ void main() {
     await tester.tap(find.text('権限.pdf'));
     await tester.pumpAndSettle();
     expect(find.text('選び直す'), findsOneWidget);
+  });
+
+  testWidgets('removed shared copy asks the user to share it again', (
+    tester,
+  ) async {
+    final history = InMemoryHistoryRepository();
+    final uri = Uri.file('/cache/shared-in/temporary.pdf', windows: false);
+    final files = _SharedCopyFileAccess(uri.toString());
+    final path = uri.toFilePath();
+    files.files[path] = Uint8List(0);
+    await history.recordOpen(
+      docKey: uri.toString(),
+      displayName: '共有.pdf',
+      nowMs: 0,
+      utcOffsetMin: 0,
+    );
+    files.files.remove(path);
+    await tester.pumpWidget(
+      PdfNoApp(
+        services: AppServices(
+          history: history,
+          fileAccess: files,
+          settings: InMemorySettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('共有.pdf'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('共有されたPDFの一時コピーが見つかりません。元のアプリからもう一度共有してください。'),
+      findsOneWidget,
+    );
   });
 
   test(

@@ -1,9 +1,11 @@
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use engine_lopdf::LopdfEditor;
 use pdfapp_core::editor::{BlankPageSize, EditError, PdfEditor};
 use pdfapp_core::recovery;
+use sha2::{Digest, Sha256};
 
 #[flutter_rust_bridge::frb(opaque)]
 pub struct EditorSession {
@@ -17,7 +19,7 @@ impl EditorSession {
 
     pub fn open_in(path: String, workspace: Option<String>) -> Result<Self, String> {
         let path = Path::new(&path);
-        let workspace = workspace.map_or_else(|| workspace_for_path(path), PathBuf::from);
+        let workspace = workspace_path_for(path, workspace);
         let editor = LopdfEditor::open_in(path, &workspace).map_err(edit_error)?;
         Ok(Self {
             editor: Mutex::new(editor),
@@ -70,6 +72,107 @@ impl EditorSession {
 
     pub fn save(&self, path: String) -> Result<(), String> {
         self.with_editor(|editor| editor.save(Path::new(&path)))
+    }
+
+    pub fn duplicate(&self, pages: Vec<u32>) -> Result<u32, String> {
+        let excluded = self.with_editor(|editor| editor.duplicate(&indices(pages)))?;
+        Ok(u32::try_from(excluded).unwrap_or(u32::MAX))
+    }
+
+    /// Each pair is a zero-based start and an exclusive end.
+    pub fn split(
+        &self,
+        starts: Vec<u32>,
+        ends: Vec<u32>,
+        output_dir: String,
+        base_name: String,
+    ) -> Result<Vec<String>, String> {
+        if starts.len() != ends.len() {
+            return Err("split range endpoints do not match".to_owned());
+        }
+        let ranges: Vec<_> = starts
+            .into_iter()
+            .zip(ends)
+            .map(|(start, end)| start as usize..end as usize)
+            .collect();
+        self.with_editor(|editor| editor.split(&ranges, Path::new(&output_dir), &base_name))?
+            .into_iter()
+            .map(path_string)
+            .collect()
+    }
+
+    pub fn set_crop_box(
+        &self,
+        pages: Vec<u32>,
+        left: f64,
+        top: f64,
+        right: f64,
+        bottom: f64,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| editor.set_crop_box(&indices(pages), [left, top, right, bottom]))
+    }
+
+    pub fn reset_crop_box(&self, pages: Vec<u32>) -> Result<(), String> {
+        self.with_editor(|editor| editor.reset_crop_box(&indices(pages)))
+    }
+
+    pub fn resize_pages(
+        &self,
+        pages: Vec<u32>,
+        width_pt: f64,
+        height_pt: f64,
+        fit: String,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| editor.resize_pages(&indices(pages), width_pt, height_pt, &fit))
+    }
+
+    pub fn add_page_numbers(
+        &self,
+        pages: Vec<u32>,
+        format: String,
+        position: String,
+        font_size_pt: f64,
+        margin_pt: f64,
+        start_number: u32,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| {
+            page_overlays::add_page_numbers(
+                editor,
+                &indices(pages),
+                &format,
+                &position,
+                font_size_pt,
+                margin_pt,
+                start_number,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_text_watermark(
+        &self,
+        pages: Vec<u32>,
+        text: String,
+        font_size_pt: f64,
+        color_r: f64,
+        color_g: f64,
+        color_b: f64,
+        opacity: f64,
+        angle_deg: f64,
+        position: String,
+    ) -> Result<(), String> {
+        self.with_editor(|editor| {
+            page_overlays::add_text_watermark(
+                editor,
+                &indices(pages),
+                &text,
+                font_size_pt,
+                [color_r, color_g, color_b],
+                opacity,
+                angle_deg,
+                &position,
+            )
+        })
     }
 
     fn with_editor<T>(
@@ -137,9 +240,33 @@ fn workspace_path(workspace: Option<String>) -> PathBuf {
     workspace.map_or_else(recovery::default_workspace, PathBuf::from)
 }
 
+pub fn pdf_content_hash(path: String) -> Result<String, String> {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut input = BufReader::new(file);
+    let mut digest = Sha256::new();
+    loop {
+        let bytes = input.fill_buf().map_err(|error| error.to_string())?;
+        if bytes.is_empty() {
+            break;
+        }
+        digest.update(bytes);
+        let len = bytes.len();
+        input.consume(len);
+    }
+    Ok(digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub(crate) fn workspace_path_for(path: &Path, workspace: Option<String>) -> PathBuf {
+    workspace.map_or_else(|| workspace_for_path(path), PathBuf::from)
+}
+
 // Existing Flutter callers supply an app-owned organizer snapshot or export
 // path. Resolve both to the app support directory on mobile.
-fn workspace_for_path(_path: &Path) -> PathBuf {
+pub(crate) fn workspace_for_path(_path: &Path) -> PathBuf {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         if let Some(outputs) = _path
@@ -171,7 +298,7 @@ fn path_string(path: PathBuf) -> Result<String, String> {
         .map_err(|_| "save journal path is not Unicode".to_owned())
 }
 
-fn edit_error(error: EditError) -> String {
+pub(super) fn edit_error(error: EditError) -> String {
     match error {
         EditError::DigitallySigned => format!("digitally_signed: {error}"),
         _ => error.to_string(),
@@ -180,4 +307,50 @@ fn edit_error(error: EditError) -> String {
 
 fn indices(pages: Vec<u32>) -> Vec<usize> {
     pages.into_iter().map(|page| page as usize).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_adds_page_numbers_and_text_watermark() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let workspace = dir
+            .path()
+            .join("ws")
+            .to_str()
+            .ok_or("non-UTF8 path")?
+            .to_owned();
+        let output = dir
+            .path()
+            .join("out.pdf")
+            .to_str()
+            .ok_or("non-UTF8 path")?
+            .to_owned();
+
+        let session = EditorSession::create_blank(595.0, 842.0, 2, workspace)?;
+        session.add_page_numbers(
+            vec![0, 1],
+            "{n} / {total}".to_owned(),
+            "bottom_center".to_owned(),
+            12.0,
+            24.0,
+            1,
+        )?;
+        session.add_text_watermark(
+            vec![0, 1],
+            "社外秘".to_owned(),
+            48.0,
+            0.5,
+            0.5,
+            0.5,
+            0.25,
+            45.0,
+            "center".to_owned(),
+        )?;
+        session.save(output.clone())?;
+        assert_eq!(validate_pdf(output)?, 2);
+        Ok(())
+    }
 }

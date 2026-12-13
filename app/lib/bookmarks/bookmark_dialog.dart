@@ -10,6 +10,7 @@ Future<int?> showAddBookmarkDialog({
   required String docKey,
   required int page,
   DateTime Function()? clock,
+  VoidCallback? onSaveError,
 }) async {
   validateBookmarkPage(page);
   return showDialog<int>(
@@ -17,6 +18,7 @@ Future<int?> showAddBookmarkDialog({
     builder: (_) => _BookmarkNameDialog<int>(
       title: 'しおりを追加',
       initialName: 'p.$page',
+      onSaveError: onSaveError,
       save: (name) => repository.add(
         docKey: docKey,
         page: page,
@@ -48,11 +50,13 @@ class _BookmarkNameDialog<T> extends StatefulWidget {
     required this.title,
     required this.initialName,
     required this.save,
+    this.onSaveError,
   });
 
   final String title;
   final String initialName;
   final Future<T> Function(String) save;
+  final VoidCallback? onSaveError;
 
   @override
   State<_BookmarkNameDialog<T>> createState() => _BookmarkNameDialogState<T>();
@@ -71,19 +75,34 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
   }
 
   Future<void> _submit() async {
-    if (_saving) return;
-    if (_saveError) setState(() => _saveError = false);
-    if (!_form.currentState!.validate()) return;
-    setState(() => _saving = true);
+    if (_saving) {
+      return;
+    }
+    if (_saveError) {
+      setState(() {
+        _saveError = false;
+      });
+    }
+    if (!_form.currentState!.validate()) {
+      return;
+    }
+    setState(() {
+      _saving = true;
+    });
     try {
       final result = await widget.save(_name.text.trim());
-      if (mounted) Navigator.of(context).pop(result);
+      if (mounted) {
+        Navigator.of(context).pop(result);
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _saving = false;
         _saveError = true;
       });
+      widget.onSaveError?.call();
     }
   }
 
@@ -104,7 +123,11 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
           ),
           validator: bookmarkNameError,
           onChanged: (_) {
-            if (_saveError) setState(() => _saveError = false);
+            if (_saveError) {
+              setState(() {
+                _saveError = false;
+              });
+            }
           },
           onFieldSubmitted: (_) => _submit(),
         ),

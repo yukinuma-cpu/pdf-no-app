@@ -104,6 +104,7 @@ class FakeFileAccess implements FileAccessApi {
 
   @override
   Future<void> forget(String documentKey) async {
+    if (Uri.tryParse(documentKey)?.scheme == 'file') return;
     _requireResolved(documentKey);
     _persisted.remove(documentKey);
   }

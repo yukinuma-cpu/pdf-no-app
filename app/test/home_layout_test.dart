@@ -5,6 +5,7 @@ void main() {
   test('defaults are simple', () {
     expect(HomeLayout.defaults.items, [
       HomeItemType.openFiles,
+      HomeItemType.folders,
       HomeItemType.recentFiles,
     ]);
     expect(
@@ -20,12 +21,13 @@ void main() {
     expect(l.items, [
       HomeItemType.favorites,
       HomeItemType.openFiles,
+      HomeItemType.folders,
       HomeItemType.recentFiles,
       HomeItemType.historyCalendar,
     ]);
     l = l.add(HomeItemType.favorites); // 重複追加しない
-    expect(l.items.length, 4);
-    l = l.move(0, 4); // 先頭を末尾へ（ReorderableListView 規約）
+    expect(l.items.length, 5);
+    l = l.move(0, l.items.length); // 先頭を末尾へ（ReorderableListView 規約）
     expect(l.items.last, HomeItemType.favorites);
     l = l.remove(HomeItemType.recentFiles);
     expect(l.items, isNot(contains(HomeItemType.recentFiles)));

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
 class _Reader extends ChangeNotifier implements ReaderActions {
@@ -55,6 +56,125 @@ void main() {
     ),
   );
 
+  testWidgets(
+    'overflow menu shows the active page layout and selects another',
+    (tester) async {
+      PageLayoutMode? selected;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReaderToolbar(
+              reader: reader,
+              pageLayout: PageLayoutMode.spread,
+              onPageLayoutChanged: (mode) {
+                selected = mode;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('リーダーメニュー'));
+      await tester.pumpAndSettle();
+      expect(find.text('表示: 1ページ'), findsOneWidget);
+      final spread = find.ancestor(
+        of: find.text('表示: 見開き'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CheckedPopupMenuItem && widget.checked,
+        ),
+      );
+      expect(spread, findsOneWidget);
+      await tester.tap(find.text('表示: 見開き（表紙単独）'));
+      await tester.pumpAndSettle();
+      expect(selected, PageLayoutMode.spreadCover);
+    },
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
+
+  for (final mode in PageLayoutMode.values) {
+    testWidgets('binding direction menu follows ${mode.name} mode', (
+      tester,
+    ) async {
+      final settings = InMemorySettingsStore();
+      const documentKey = 'file:///first.pdf';
+      var direction = BindingDirection.leftToRight;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => ReaderToolbar(
+                reader: reader,
+                pageLayout: mode,
+                onPageLayoutChanged: (_) {},
+                bindingDirection: direction,
+                onBindingDirectionChanged: (next) async {
+                  await settings.saveDocumentBindingDirection(
+                    documentKey,
+                    next,
+                  );
+                  setState(() {
+                    direction = next;
+                  });
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      final menu = find.byTooltip('リーダーメニュー');
+      final left = find.text('綴じ方向: 左綴じ');
+      final right = find.text('綴じ方向: 右綴じ');
+      final checked = find.byWidgetPredicate(
+        (widget) => widget is CheckedPopupMenuItem && widget.checked,
+      );
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      if (mode == PageLayoutMode.single) {
+        expect(left, findsNothing);
+        expect(right, findsNothing);
+        return;
+      }
+      expect(find.ancestor(of: left, matching: checked), findsOneWidget);
+      await tester.tap(right);
+      await tester.pumpAndSettle();
+      expect(direction, BindingDirection.rightToLeft);
+      expect(
+        await settings.loadDocumentBindingDirection(documentKey),
+        BindingDirection.rightToLeft,
+      );
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.ancestor(of: right, matching: checked), findsOneWidget);
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  }
+
+  testWidgets('page indicator stays visible at 375 x 667 during search', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    reader.pageCount = 3;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderToolbar(reader: reader, onPageLayoutChanged: (_) {}),
+        ),
+      ),
+    );
+
+    expect(find.text('1 / 3').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('テキスト検索'));
+    await tester.pumpAndSettle();
+
+    await reader.goToPage(2);
+    await tester.pump();
+    expect(find.text('2 / 3').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('検索を閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3').hitTestable(), findsOneWidget);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   testWidgets('page jump validates input and updates the indicator', (
     tester,
   ) async {
@@ -69,7 +189,7 @@ void main() {
     await tester.tap(find.text('移動'));
     await tester.pumpAndSettle();
     expect(find.text('12 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('search reports count, moves in both directions and clears', (
     tester,
@@ -90,7 +210,7 @@ void main() {
     await tester.tap(find.byTooltip('検索を閉じる'));
     await tester.pumpAndSettle();
     expect(reader.query, isEmpty);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('outline shows empty state and navigates nested entries', (
     tester,
@@ -111,7 +231,7 @@ void main() {
     await tester.tap(find.text('節'));
     await tester.pumpAndSettle();
     expect(find.text('7 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   testWidgets('thumbnail grid builds on demand and selects a page', (
     tester,
@@ -133,5 +253,5 @@ void main() {
     await tester.tap(find.text('プレビュー 2'));
     await tester.pumpAndSettle();
     expect(find.text('2 / 300'), findsOneWidget);
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

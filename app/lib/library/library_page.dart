@@ -14,11 +14,13 @@ class LibraryPage extends StatefulWidget {
     required this.fileAccess,
     this.store,
     this.loadStore,
+    this.onRelocated,
   });
 
   final FileAccessApi fileAccess;
   final LibraryStore? store;
   final Future<LibraryStore> Function()? loadStore;
+  final LibraryRelocation? onRelocated;
 
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -139,7 +141,7 @@ class _LibraryPageState extends State<LibraryPage> {
         initial: entry?.name ?? '',
         save: (name) => entry == null
             ? store.createFolder(_folder, name)
-            : store.rename(entry.path, name),
+            : store.rename(entry.path, name, onRelocated: widget.onRelocated),
       ),
     );
     await _refresh(store, _folder);
@@ -183,7 +185,10 @@ class _LibraryPageState extends State<LibraryPage> {
       builder: (_) => _MoveDialog(store: store, paths: paths, source: _folder),
     );
     if (destination == null) return;
-    await _changeAndRefresh(store, () => store.move(paths, destination));
+    await _changeAndRefresh(
+      store,
+      () => store.move(paths, destination, onRelocated: widget.onRelocated),
+    );
   });
 
   Future<void> _delete(List<String> paths) => _run((store) async {
@@ -192,6 +197,8 @@ class _LibraryPageState extends State<LibraryPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        insetPadding: _dialogInsetPadding(context),
+        scrollable: true,
         title: const Text('選択した項目を削除しますか？'),
         content: Text('フォルダ内のすべての項目を含む $count 件を完全に削除します。'),
         actions: [
@@ -234,12 +241,16 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget build(BuildContext context) {
     final selecting = _selection.isNotEmpty;
     return PopScope<PickedDocument>(
-      canPop: !selecting && _folder.isEmpty,
+      canPop: !_busy && !selecting && _folder.isEmpty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 96
+              : null,
+          titleTextStyle: Theme.of(context).textTheme.titleMedium,
           leading: selecting
               ? IconButton(
                   tooltip: '選択を解除',
@@ -281,11 +292,16 @@ class _LibraryPageState extends State<LibraryPage> {
                       _sort = sort;
                       _browse(_folder);
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: LibrarySort.name, child: Text('名前')),
-                      PopupMenuItem(
+                    itemBuilder: (context) => [
+                      CheckedPopupMenuItem(
+                        value: LibrarySort.name,
+                        checked: _sort == LibrarySort.name,
+                        child: const Text('名前'),
+                      ),
+                      CheckedPopupMenuItem(
                         value: LibrarySort.modified,
-                        child: Text('更新日時'),
+                        checked: _sort == LibrarySort.modified,
+                        child: const Text('更新日時'),
                       ),
                     ],
                   ),
@@ -313,7 +329,14 @@ class _LibraryPageState extends State<LibraryPage> {
                   child: const Text('一覧を再読み込み'),
                 )
               else if (_entries.isEmpty && !_busy)
-                const Expanded(child: Center(child: Text('このフォルダは空です')))
+                const Expanded(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('このフォルダは空です', textAlign: TextAlign.center),
+                    ),
+                  ),
+                )
               else
                 Expanded(
                   child: ListView.builder(
@@ -343,7 +366,7 @@ class _LibraryPageState extends State<LibraryPage> {
                   ? Icons.folder_outlined
                   : Icons.picture_as_pdf_outlined),
       ),
-      title: Text(entry.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      title: Text(entry.name),
       subtitle: Text(
         MaterialLocalizations.of(context)
             .formatMediumDate(entry.modified.toLocal()),
@@ -452,36 +475,39 @@ class _BreadcrumbsState extends State<_Breadcrumbs> {
     final segments = folder.isEmpty ? <String>[] : folder.split('/');
     return SizedBox(
       width: double.infinity,
-      child: SingleChildScrollView(
-        controller: _scroll,
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
-          children: [
-            TextButton(
-              onPressed: folder.isEmpty || onBrowse == null
-                  ? null
-                  : () => onBrowse(''),
-              child: const Text('ライブラリ'),
-            ),
-            for (final (index, name) in segments.indexed) ...[
-              const Icon(Icons.chevron_right, size: 16),
-              TextButton(
-                onPressed: index == segments.length - 1 || onBrowse == null
-                    ? null
-                    : () => onBrowse(segments.take(index + 1).join('/')),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 180),
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final segmentMaxWidth = constraints.maxWidth.isFinite
+              ? math.min(180.0, math.max(96.0, constraints.maxWidth * 0.65))
+              : 180.0;
+          return SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                TextButton(
+                  onPressed: folder.isEmpty || onBrowse == null
+                      ? null
+                      : () => onBrowse(''),
+                  child: const Text('ライブラリ'),
                 ),
-              ),
-            ],
-          ],
-        ),
+                for (final (index, name) in segments.indexed) ...[
+                  const Icon(Icons.chevron_right, size: 16),
+                  TextButton(
+                    onPressed: index == segments.length - 1 || onBrowse == null
+                        ? null
+                        : () => onBrowse(segments.take(index + 1).join('/')),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: segmentMaxWidth),
+                      child: Text(name),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -534,12 +560,18 @@ class _NameDialogState extends State<_NameDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: AlertDialog(
+      insetPadding: _dialogInsetPadding(context),
+      scrollable: true,
       title: Text(widget.title),
       content: TextField(
         controller: _name,
         enabled: !_saving,
         autofocus: true,
-        decoration: InputDecoration(labelText: '名前', errorText: _error),
+        decoration: InputDecoration(
+          labelText: '名前',
+          errorText: _error,
+          errorMaxLines: 3,
+        ),
         onSubmitted: (_) => _save(),
       ),
       actions: [
@@ -581,61 +613,82 @@ class _MoveDialogState extends State<_MoveDialog> {
   });
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('移動先を選択'),
-    scrollable: true,
-    content: SizedBox(
-      width: math.min(420, MediaQuery.sizeOf(context).width * 0.75),
-      height: math.max(96, MediaQuery.sizeOf(context).height * 0.4),
-      child: Column(
-        children: [
-          _Breadcrumbs(folder: _folder, onBrowse: _browse),
-          Expanded(
-            child: FutureBuilder(
-              future: _entries,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) return const Text('移動先を開けませんでした。');
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final folders = snapshot.data!
-                    .where(
-                      (entry) =>
-                          entry.isFolder && !widget.paths.contains(entry.path),
-                    )
-                    .toList();
-                return ListView.builder(
-                  itemCount: folders.length,
-                  itemBuilder: (context, index) {
-                    final folder = folders[index];
-                    return ListTile(
-                      leading: const Icon(Icons.folder_outlined),
-                      title: Text(
-                        folder.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () => _browse(folder.path),
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final inset = _dialogInsetPadding(context);
+    final maxContentWidth = math.max(160.0, size.width - inset.horizontal - 48);
+    final dialogWidth = math.min(
+      420.0,
+      math.min(size.width * 0.85, maxContentWidth),
+    );
+    final dialogHeight = math.max(120.0, math.min(420.0, size.height * 0.4));
+    return AlertDialog(
+      insetPadding: inset,
+      title: const Text('移動先を選択'),
+      scrollable: true,
+      content: SizedBox(
+        width: dialogWidth,
+        height: dialogHeight,
+        child: Column(
+          children: [
+            _Breadcrumbs(folder: _folder, onBrowse: _browse),
+            Expanded(
+              child: FutureBuilder(
+                future: _entries,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const SingleChildScrollView(
+                      child: Text('移動先を開けませんでした。'),
                     );
-                  },
-                );
-              },
+                  }
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final folders = snapshot.data!
+                      .where(
+                        (entry) =>
+                            entry.isFolder &&
+                            !widget.paths.contains(entry.path),
+                      )
+                      .toList();
+                  return ListView.builder(
+                    itemCount: folders.length,
+                    itemBuilder: (context, index) {
+                      final folder = folders[index];
+                      return ListTile(
+                        leading: const Icon(Icons.folder_outlined),
+                        title: Text(
+                          folder.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () => _browse(folder.path),
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('キャンセル'),
-      ),
-      FilledButton(
-        onPressed: _folder == widget.source
-            ? null
-            : () => Navigator.pop(context, _folder),
-        child: const Text('ここに移動'),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: _folder == widget.source
+              ? null
+              : () => Navigator.pop(context, _folder),
+          child: const Text('ここに移動'),
+        ),
+      ],
+    );
+  }
+}
+
+EdgeInsets _dialogInsetPadding(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  return EdgeInsets.symmetric(horizontal: width < 400 ? 16 : 40, vertical: 24);
 }

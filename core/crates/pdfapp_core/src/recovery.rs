@@ -250,8 +250,11 @@ enum Checkpoint {
     BeforeSync,
     AfterSync,
     BeforePrepare,
+    BeforeBackup,
+    AfterBackup,
     AfterPrepare,
     BeforeReplace,
+    AfterRename,
     AfterReplace,
     BeforeComplete,
     AfterComplete,
@@ -319,7 +322,9 @@ fn save_impl(
     copy_synced(&stage, &entry.folder.join("candidate.pdf"))?;
     match fs::symlink_metadata(&entry.target) {
         Ok(metadata) if metadata.is_file() => {
-            copy_synced(&entry.target, &entry.folder.join("previous.pdf"))?
+            checkpoint(Checkpoint::BeforeBackup)?;
+            copy_synced(&entry.target, &entry.folder.join("previous.pdf"))?;
+            checkpoint(Checkpoint::AfterBackup)?;
         }
         Ok(_) => {
             return Err(io::Error::new(
@@ -336,7 +341,9 @@ fn save_impl(
     mark(&entry.folder, "prepared")?;
     checkpoint(Checkpoint::AfterPrepare)?;
     checkpoint(Checkpoint::BeforeReplace)?;
-    replace(&stage, &entry.target)?;
+    fs::rename(&stage, &entry.target)?;
+    checkpoint(Checkpoint::AfterRename)?;
+    sync_dir(parent(&entry.target)?)?;
     checkpoint(Checkpoint::AfterReplace)?;
     checkpoint(Checkpoint::BeforeComplete)?;
     mark(&entry.folder, "complete")?;
@@ -385,6 +392,7 @@ mod tests {
             Checkpoint::BeforePrepare,
             Checkpoint::AfterPrepare,
             Checkpoint::BeforeReplace,
+            Checkpoint::AfterRename,
             Checkpoint::AfterReplace,
             Checkpoint::BeforeComplete,
             Checkpoint::AfterComplete,
@@ -394,7 +402,7 @@ mod tests {
         let target = directory.path().join("document.pdf");
         let original = sample_pdf(0);
         let mut random = 0x9e37_79b9_u32;
-        let mut coverage = [[0; 3]; 9];
+        let mut coverage = checkpoints.map(|_| [0; 3]);
         for iteration in 1..=1000 {
             // Reproducible xorshift draws across stages and initial disk states.
             random ^= random << 13;
@@ -461,6 +469,7 @@ mod tests {
                     fault,
                     Checkpoint::AfterPrepare
                         | Checkpoint::BeforeReplace
+                        | Checkpoint::AfterRename
                         | Checkpoint::AfterReplace
                         | Checkpoint::BeforeComplete
                 );
@@ -480,6 +489,93 @@ mod tests {
             assert_eq!(fs::read_dir(&workspace).unwrap().count(), 1); // journal.lock
         }
         assert!(coverage.iter().flatten().all(|count| *count > 0));
+    }
+
+    #[test]
+    fn backup_boundaries_keep_the_original_before_prepared() {
+        for fault in [Checkpoint::BeforeBackup, Checkpoint::AfterBackup] {
+            let directory = tempfile::tempdir().unwrap();
+            let workspace = directory.path().join("workspace");
+            let target = directory.path().join("document.pdf");
+            let original = sample_pdf(0);
+            let candidate = sample_pdf(1);
+            fs::write(&target, &original).unwrap();
+            let result = save_impl(
+                &workspace,
+                &target,
+                |file| file.write_all(&candidate),
+                |_| Ok(()),
+                |point| {
+                    if point == fault {
+                        return Err(io::Error::other("simulated backup interruption"));
+                    }
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            let folder = fs::read_dir(&workspace)
+                .unwrap()
+                .map(|item| item.unwrap().path())
+                .find(|path| path.is_dir())
+                .unwrap();
+            assert_eq!(fs::read(folder.join("candidate.pdf")).unwrap(), candidate);
+            assert!(!folder.join("prepared").exists());
+            let backup = folder.join("previous.pdf");
+            if fault == Checkpoint::AfterBackup {
+                assert_eq!(fs::read(backup).unwrap(), original);
+            } else {
+                assert!(!backup.exists());
+            }
+            for _ in 0..2 {
+                assert_eq!(fs::read(&target).unwrap(), original);
+                assert!(recover_pending(&workspace).unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_restore_copy_retries_from_the_complete_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = directory.path().join("workspace");
+        let target = directory.path().join("document.pdf");
+        let original = sample_pdf(0);
+        let candidate = sample_pdf(1);
+        fs::write(&target, &original).unwrap();
+        let result = save_impl(
+            &workspace,
+            &target,
+            |file| file.write_all(&candidate),
+            |_| Ok(()),
+            |point| {
+                if point == Checkpoint::AfterReplace {
+                    return Err(io::Error::other("simulated replacement interruption"));
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).unwrap(), candidate);
+        let folder = fs::read_dir(&workspace)
+            .unwrap()
+            .map(|item| item.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap();
+        let entry = Entry {
+            folder,
+            target: absolute_target(&target).unwrap(),
+        };
+        let backup = entry.folder.join("previous.pdf");
+        let restore = entry.sibling(".restore");
+        // Leave the exact on-disk state of a stopped copy, before rename.
+        fs::write(&restore, &original[..original.len() / 2]).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        for _ in 0..2 {
+            let pending = recover_pending(&workspace).unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(fs::read(&pending[0].candidate).unwrap(), candidate);
+            assert_eq!(fs::read(&target).unwrap(), original);
+            assert!(!restore.exists());
+        }
     }
 
     #[test]

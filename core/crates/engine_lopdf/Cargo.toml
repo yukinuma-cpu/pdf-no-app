@@ -11,6 +11,11 @@ description = "Page editing adapter for pdfapp_core"
 workspace = true
 
 [dependencies]
+getrandom = "0.4"
+stringprep = "0.1"
+aes = "0.9"
+cbc = "0.2"
+sha2 = "0.11"
 lopdf = { version = "=0.48.0", default-features = false }
 pdfapp_core = { version = "0.0.1", path = "../pdfapp_core" }
 

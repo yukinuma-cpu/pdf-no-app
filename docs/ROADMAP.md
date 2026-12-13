@@ -1,6 +1,6 @@
 # ロードマップ（ROADMAP）
 
-最終更新: 2026-12-09。日付は置かず順序と完了条件で管理する。各マイルストーンの完了 = 対象機能が実装・ビルド・テスト・互換性検証・セキュリティ確認を満たすこと（[CONTRIBUTING.md](../CONTRIBUTING.md) の DoD）。
+最終更新 2026-12-13。マイルストーンは順序と完了条件で管理する。各マイルストーンの完了 = 対象機能が実装・ビルド・テスト・互換性検証・セキュリティ確認を満たすこと（[CONTRIBUTING.md](../CONTRIBUTING.md) の DoD）。
 
 | # | フェーズ | 主な内容 | 完了条件 |
 |---|---|---|---|
@@ -12,6 +12,6 @@
 | M4 | フォーム・署名・作成・変換 | フォーム入力、手書き署名、パスワード保護、ページ番号・透かし・Nアップ、画像⇔PDF、圧縮、文字/画像追加、一括処理 | 各機能の互換性テスト合格 |
 | M5 | スキャン・OCR | カメラスキャン、補正、日本語OCR、検索可能PDF、処理手順の保存・再実行 | P08 合格 |
 | M6 | 高難度 | 既存文字編集、書式変更、Office相互変換、完全墨消し | 各検証で安全性・品質基準を満たしたもののみ公開 |
-| D1 | デスクトップ | Windows・macOS 対応 | — |
+| D1 | デスクトップ | Windows・macOS 対応（[#127](https://github.com/yukinuma-cpu/pdf-no-app/issues/127)） | — |
 
-初回公開（R1）に M1〜M3 を含めるかは M1 完了時点で再評価する（差別化機能を早く出す選択肢として M1+M2 で公開も検討）。
+[D-015](DECISIONS.md) に従い、M3 までの主要機能を完成させて R1 を申請する。タブ、分割表示、閲覧ツールバーとホームのカスタマイズ、注釈を優先する。M4 以降の実装済み機能は原則 R1 に含める。基本スキャン・基本 OCR の受入は [#111](https://github.com/yukinuma-cpu/pdf-no-app/issues/111)・[#112](https://github.com/yukinuma-cpu/pdf-no-app/issues/112)、M2・M3 の完了判定と main への統合は [#109](https://github.com/yukinuma-cpu/pdf-no-app/issues/109)。公開条件は [RELEASE_READINESS](RELEASE_READINESS.md) を参照。

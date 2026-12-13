@@ -5,11 +5,13 @@ class PickedDocument {
     required this.documentKey,
     required this.displayName,
     this.size,
+    this.readOnly = false,
   });
 
   final String documentKey;
   final String displayName;
   final int? size;
+  final bool readOnly;
 }
 
 class OpenedDocument {
@@ -52,10 +54,37 @@ abstract class FileAccessApi {
 }
 
 /// Native errors are propagated as [PlatformException] with the channel code.
-class FileAccess implements FileAccessApi {
+class FileAccess implements FileAccessApi, ImagePickerApi, DocumentScannerApi {
   const FileAccess();
 
+  @override
+  Future<List<PickedImage>> pickImages() => _readPickedImages('pickImages');
+
+  @override
+  Future<List<PickedImage>> scanImages() => _readPickedImages('scanImages');
+
+  @override
+  Future<void> openCameraSettings() =>
+      _channel.invokeMethod<void>('openCameraSettings');
+
+  Future<List<PickedImage>> _readPickedImages(String method) async {
+    final images = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      method,
+    );
+    return [
+      for (final image in images ?? const [])
+        PickedImage(
+          image['displayName'] as String,
+          image['bytes'] as Uint8List,
+        ),
+    ];
+  }
+
   static const _channel = MethodChannel('pdfnoapp/file_access');
+
+  /// Set the iOS backup exclusion flag on an app-local file.
+  Future<void> excludeFromBackup(String path) =>
+      _channel.invokeMethod<void>('excludeFromBackup', {'path': path});
 
   @override
   Future<List<PickedDocument>> pickPdfs({bool multiple = true}) async {
@@ -130,4 +159,20 @@ class FileAccess implements FileAccessApi {
   @override
   Future<void> forget(String documentKey) =>
       _channel.invokeMethod<void>('forget', {'documentKey': documentKey});
+}
+
+class PickedImage {
+  const PickedImage(this.displayName, this.bytes);
+
+  final String displayName;
+  final Uint8List bytes;
+}
+
+abstract interface class ImagePickerApi {
+  Future<List<PickedImage>> pickImages();
+}
+
+abstract interface class DocumentScannerApi {
+  Future<List<PickedImage>> scanImages();
+  Future<void> openCameraSettings();
 }

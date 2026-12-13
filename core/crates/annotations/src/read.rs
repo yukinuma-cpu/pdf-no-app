@@ -6,14 +6,14 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::encoding::{decode_pdf_text_string, parse_default_appearance};
 use crate::model::{
-    Annotation, AnnotationError, AnnotationKind, LineEnding, Point, QuadPoints, Rect, RgbColor,
-    TextIcon,
+    Annotation, AnnotationError, AnnotationKind, LineEnding, PageGeometry, Point, QuadPoints, Rect,
+    RgbColor, StampPreset, TextIcon,
 };
 
 const MAX_DEREF_DEPTH: usize = 32;
 
 /// Safely resolve an object reference chain without risking infinite loops or panics.
-pub(crate) fn safe_deref<'a>(
+pub fn safe_deref<'a>(
     document: &'a Document,
     mut object: &'a Object,
 ) -> Option<(Option<ObjectId>, &'a Object)> {
@@ -45,7 +45,7 @@ pub(crate) fn dict_get_deref<'a>(
 }
 
 /// Collect page `ObjectId`s in document order using a cycle-safe iterative traversal.
-pub(crate) fn collect_pages(document: &Document) -> Vec<ObjectId> {
+pub fn collect_pages(document: &Document) -> Vec<ObjectId> {
     let mut pages = Vec::new();
     let Some(root_ref) = document.trailer.get(b"Root").ok() else {
         return pages;
@@ -96,6 +96,63 @@ pub(crate) fn collect_pages(document: &Document) -> Vec<ObjectId> {
         }
     }
     pages
+}
+
+pub(crate) fn page_geometry(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<PageGeometry, AnnotationError> {
+    let mut node = document
+        .objects
+        .get(&page_id)
+        .and_then(|obj| obj.as_dict().ok());
+    let mut visited = HashSet::from([page_id]);
+    let mut media_box = None;
+    let mut crop_box = None;
+    let mut rotation = None;
+    while let Some(dict) = node {
+        media_box = media_box.or_else(|| read_rect(document, dict, b"MediaBox"));
+        crop_box = crop_box.or_else(|| read_rect(document, dict, b"CropBox"));
+        rotation = rotation.or_else(|| {
+            dict_get_deref(document, dict, b"Rotate").and_then(|(_, obj)| obj.as_i64().ok())
+        });
+        if media_box.is_some() && crop_box.is_some() && rotation.is_some() {
+            break;
+        }
+        node = dict_get_deref(document, dict, b"Parent").and_then(|(id, obj)| {
+            if id.is_some_and(|id| !visited.insert(id)) {
+                return None;
+            }
+            obj.as_dict().ok()
+        });
+    }
+
+    let media = media_box
+        .ok_or_else(|| AnnotationError::InvalidPdf("page has no MediaBox".into()))?
+        .normalized();
+    let crop = crop_box.map_or(media, Rect::normalized);
+    // PDFium's FPDF_GetPageBoundingBox uses the intersection of the two boxes.
+    let crop_box = Rect::new(
+        crop.x1.max(media.x1),
+        crop.y1.max(media.y1),
+        crop.x2.min(media.x2),
+        crop.y2.min(media.y2),
+    );
+    if crop_box.x1 >= crop_box.x2 || crop_box.y1 >= crop_box.y2 {
+        return Err(AnnotationError::InvalidPdf(
+            "page has empty visible bounds".into(),
+        ));
+    }
+    let degrees = rotation.unwrap_or_default();
+    if degrees % 90 != 0 {
+        return Err(AnnotationError::InvalidPdf(
+            "page Rotate is not a multiple of 90".into(),
+        ));
+    }
+    Ok(PageGeometry {
+        crop_box,
+        rotation: degrees.rem_euclid(360) as u32,
+    })
 }
 
 /// Detect digital signatures, DocTimeStamps, signature field `/V` references,
@@ -235,12 +292,28 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
         "Highlight" => AnnotationKind::Highlight {
             quad_points: read_quad_points(document, dict),
         },
-        "Underline" => AnnotationKind::Underline {
-            quad_points: read_quad_points(document, dict),
-        },
-        "StrikeOut" => AnnotationKind::StrikeOut {
-            quad_points: read_quad_points(document, dict),
-        },
+        "Underline" => {
+            let quad_points = read_quad_points(document, dict);
+            AnnotationKind::Underline {
+                border_width: read_border_width(
+                    document,
+                    dict,
+                    default_markup_border_width(&quad_points),
+                ),
+                quad_points,
+            }
+        }
+        "StrikeOut" => {
+            let quad_points = read_quad_points(document, dict);
+            AnnotationKind::StrikeOut {
+                border_width: read_border_width(
+                    document,
+                    dict,
+                    default_markup_border_width(&quad_points),
+                ),
+                quad_points,
+            }
+        }
         "Ink" => AnnotationKind::Ink {
             strokes: read_ink_list(document, dict),
             border_width: read_border_width(document, dict, 1.0),
@@ -286,6 +359,10 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
                 interior_color: read_color(document, dict, b"IC"),
             }
         }
+        "Stamp" => match read_stamp_preset(document, dict) {
+            Some(preset) => AnnotationKind::Stamp { preset },
+            None => AnnotationKind::Unsupported { subtype },
+        },
         _ => AnnotationKind::Unsupported { subtype },
     };
 
@@ -300,6 +377,21 @@ fn parse_annotation(document: &Document, dict: &Dictionary, page: usize) -> Anno
         contents,
         kind,
     }
+}
+
+pub(crate) fn read_stamp_preset(document: &Document, dict: &Dictionary) -> Option<StampPreset> {
+    if dict.has(b"Name") {
+        let name = dict_get_deref(document, dict, b"Name")?.1.as_name().ok()?;
+        return StampPreset::ALL.into_iter().find(|preset| {
+            preset
+                .pdf_name()
+                .is_some_and(|standard| standard.as_bytes() == name)
+        });
+    }
+    let subject = read_text_string(document, dict, b"Subj")?;
+    StampPreset::ALL
+        .into_iter()
+        .find(|preset| preset.pdf_name().is_none() && preset.label() == subject)
 }
 
 pub(crate) fn read_text_string(
@@ -411,6 +503,20 @@ fn read_ink_list(document: &Document, dict: &Dictionary) -> Vec<Vec<Point>> {
         }
     }
     strokes
+}
+
+fn default_markup_border_width(quad_points: &[QuadPoints]) -> f32 {
+    let mut heights = quad_points.iter().map(|quad| {
+        let [tl, tr, bl, br] = quad.normalized_z_order().points;
+        ((tl.x - bl.x).hypot(tl.y - bl.y) + (tr.x - br.x).hypot(tr.y - br.y)) * 0.5
+    });
+    let Some(first) = heights.next() else {
+        return 1.0;
+    };
+    let (sum, count) = heights.fold((first, 1usize), |(sum, count), height| {
+        (sum + height, count + 1)
+    });
+    (sum / count as f32 * 0.08).clamp(0.8, 3.0)
 }
 
 fn read_border_width(document: &Document, dict: &Dictionary, default: f32) -> f32 {
