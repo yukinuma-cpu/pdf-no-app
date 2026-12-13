@@ -219,10 +219,24 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           status=0
-          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$UDID" -only-testing:RunnerTests/WriteBackRecoveryTests -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-native.xcresult" \
+            -only-testing:RunnerTests/WriteBackRecoveryTests \
+            -only-testing:RunnerTests/StoreKitRefundTests \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
+            > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
           grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
           tail -40 "$RUNNER_TEMP/xctest.log"
           exit $status
+      - name: Upload iOS native test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-native-test-results
+          path: |
+            ${{ runner.temp }}/ios-native.xcresult
+            ${{ runner.temp }}/xctest.log
       # ATT 判断（P15）の根拠: ビルド成果物に含まれる SDK のプライバシーマニフェストを記録する
       - name: Third-party privacy manifests (ATT evidence)
         run: |

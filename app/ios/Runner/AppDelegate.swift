@@ -190,7 +190,7 @@ final class EntitlementsChannel {
   /// active: a verified, unrevoked current entitlement for the product.
   /// revoked: a verified transaction for the product whose revocationDate is set.
   /// unverified: any transaction for the product that failed verification.
-  private static func summary(productId: String) async -> [String: Bool] {
+  static func summary(productId: String) async -> [String: Bool] {
     var active = false
     var revoked = false
     var unverified = false
