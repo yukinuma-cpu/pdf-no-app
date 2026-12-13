@@ -34,8 +34,6 @@
     }
   ],
   "settings": {
-    "_applicationInternalID": "",
-    "_developerTeamID": "",
     "_failTransactionsEnabled": false,
     "_locale": "en_US",
     "_storefront": "USA",
@@ -43,7 +41,7 @@
   },
   "subscriptionGroups": [],
   "version": {
-    "majorVersion": 3,
-    "minorVersion": 0
+    "major": 3,
+    "minor": 0
   }
 }
