@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -261,18 +262,22 @@ void main() {
     final ads = AdsController(purchases: purchases, gateway: adGateway);
     addTearDown(ads.dispose);
     final store = JsonWorkspaceStore(File('${directory.path}/workspace.json'));
-    PdfNoApp app({JsonWorkspaceStore? workspaceStore}) => PdfNoApp(
-      services: AppServices(
-        history: history,
-        fileAccess: access,
-        settings: settings,
-        libraryStore: LibraryStore(
-          IoLibraryFileSystem(Directory('${directory.path}/library')),
+    final screenshotBoundary = GlobalKey();
+    Widget app({JsonWorkspaceStore? workspaceStore}) => RepaintBoundary(
+      key: screenshotBoundary,
+      child: PdfNoApp(
+        services: AppServices(
+          history: history,
+          fileAccess: access,
+          settings: settings,
+          libraryStore: LibraryStore(
+            IoLibraryFileSystem(Directory('${directory.path}/library')),
+          ),
+          purchases: purchases,
+          ads: ads,
+          clock: () => now,
+          workspaceStore: workspaceStore,
         ),
-        purchases: purchases,
-        ads: ads,
-        clock: () => now,
-        workspaceStore: workspaceStore,
       ),
     );
 
@@ -342,22 +347,54 @@ void main() {
     await waitFor(tester, find.text(selection.first.displayName));
     expect(purchases.isAdRemovalPurchased, isTrue);
     expect(tester.getSize(find.byType(HomeAdSlot)).height, 0);
-    final screenshot = await screenshots(tester);
+    final screenshotsFolder = await Directory('${cache.path}/m1-screenshots')
+        .create(recursive: true);
     Future<void> capture(String name) async {
       await settle(tester);
       // Let PDF tiles finish rasterizing after the viewport has settled.
       await tester.pump(const Duration(milliseconds: 800));
       expect(tester.takeException(), isNull);
-      final output = File('${cache.path}/m1-screenshots/$name.png');
-      if (await output.exists()) await output.delete();
-      await screenshot(name);
-      final bytes = await output.readAsBytes();
-      final header = ByteData.sublistView(bytes);
-      expect(header.getUint32(0), 0x89504e47);
       const width = int.fromEnvironment('STORE_SCREENSHOT_WIDTH');
       const height = int.fromEnvironment('STORE_SCREENSHOT_HEIGHT');
-      if (width > 0 && height > 0) {
-        expect([header.getUint32(16), header.getUint32(20)], [width, height]);
+      // Capture the Flutter scene without the native window's system bars.
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(screenshotBoundary),
+      );
+      final background = Theme.of(tester.element(find.byType(Scaffold).first))
+          .scaffoldBackgroundColor;
+      final scene = await boundary.toImage(
+        pixelRatio: tester.view.devicePixelRatio,
+      );
+      try {
+        final outputWidth = width > 0 ? width : scene.width;
+        final outputHeight = height > 0 ? height : scene.height;
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        // Match the active theme wherever the Flutter scene is transparent.
+        canvas.drawColor(background, ui.BlendMode.src);
+        canvas.drawImageRect(
+          scene,
+          Rect.fromLTWH(0, 0, scene.width.toDouble(), scene.height.toDouble()),
+          Rect.fromLTWH(0, 0, outputWidth.toDouble(), outputHeight.toDouble()),
+          Paint()..filterQuality = ui.FilterQuality.high,
+        );
+        final picture = recorder.endRecording();
+        try {
+          final image = await picture.toImage(outputWidth, outputHeight);
+          try {
+            final png = (await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            ))!;
+            await File('${screenshotsFolder.path}/$name.png')
+                .writeAsBytes(png.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        scene.dispose();
       }
     }
 
