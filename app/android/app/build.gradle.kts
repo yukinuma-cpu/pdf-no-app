@@ -4,6 +4,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val uploadKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val uploadKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val uploadKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+val uploadKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+val hasUploadSigning = listOf(
+    uploadKeystorePath, uploadKeystorePassword, uploadKeyAlias, uploadKeyPassword,
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "jp.pdfnoapp.app"
     compileSdk = flutter.compileSdkVersion
@@ -44,12 +52,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasUploadSigning) {
+            create("upload") {
+                storeFile = file(requireNotNull(uploadKeystorePath))
+                storePassword = uploadKeystorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             proguardFiles("proguard-rules.pro")
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasUploadSigning) "upload" else "debug")
         }
         if (providers.gradleProperty("pdfStartupBenchmark").orNull == "true") {
             create("benchmark") {

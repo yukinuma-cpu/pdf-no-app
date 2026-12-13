@@ -190,12 +190,13 @@ def audit_manifest(path, report):
             report.warnings.append(f"{path.name}: unexpected permission {permission}")
 
 
-def audit_android(build, report):
+def audit_android(build, report, aab_only=False):
     paths = [build / "outputs/bundle/release/app-release.aab"]
-    paths.extend(
-        build / "outputs/flutter-apk" / f"app-{abi}-release.apk"
-        for abi in SHIPPED_ABIS
-    )
+    if not aab_only:
+        paths.extend(
+            build / "outputs/flutter-apk" / f"app-{abi}-release.apk"
+            for abi in SHIPPED_ABIS
+        )
     for path in paths:
         # The bundle carries every shipped ABI; a split APK carries its own only.
         abis = SHIPPED_ABIS if path.suffix == ".aab" else (path.name.removeprefix("app-").removesuffix("-release.apk"),)
@@ -249,10 +250,13 @@ def main():
     parser.add_argument("platform", choices=("android", "ios"))
     parser.add_argument("build", type=Path, help="Android build/app or iOS .app bundle")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--aab-only", action="store_true", help="Skip Android split APK checks")
     args = parser.parse_args()
+    if args.aab_only and args.platform != "android":
+        parser.error("--aab-only requires the android platform")
     report = Report("Android" if args.platform == "android" else "iOS")
     if args.platform == "android":
-        audit_android(args.build, report)
+        audit_android(args.build, report, aab_only=args.aab_only)
     else:
         try:
             audit_ios(args.build, report)
