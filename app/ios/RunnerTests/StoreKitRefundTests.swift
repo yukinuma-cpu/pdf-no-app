@@ -7,6 +7,7 @@ import XCTest
 final class StoreKitRefundTests: XCTestCase {
   private let productID = "remove_ads"
 
+  @MainActor
   func testPurchaseAndRefundAreReportedByEntitlementQuery() async throws {
     guard #available(iOS 17, *) else {
       XCTFail("Run StoreKitRefundTests on an iOS 17 or newer simulator.")
@@ -15,7 +16,21 @@ final class StoreKitRefundTests: XCTestCase {
     let session = try makeSession()
     defer { session.clearTransactions() }
 
-    let purchase = try await session.buyProduct(identifier: productID)
+    let products = try await Product.products(for: [productID])
+    let product = try XCTUnwrap(
+      products.first { $0.id == productID },
+      "StoreKit did not load \(productID) from the test configuration.")
+
+    // Exercise the host app's purchase path. The session simulates the later refund.
+    let result = try await product.purchase()
+    guard case .success(.verified(let purchase)) = result else {
+      XCTFail("Expected a verified StoreKit test purchase, got \(result).")
+      return
+    }
+    guard purchase.environment == .xcode else {
+      XCTFail("Expected a local Xcode transaction, got \(purchase.environment).")
+      return
+    }
     try await assertSummary(["active": true, "revoked": false, "unverified": false])
     await purchase.finish()
 

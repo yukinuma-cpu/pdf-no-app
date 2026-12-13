@@ -225,8 +225,9 @@ jobs:
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
             > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
-          # StoreKit testing refuses purchases from an unsigned host app
-          # (notEntitled), so this suite runs with ad-hoc simulator signing.
+          xcodebuild -version
+          xcrun simctl list devices booted
+          # Keep ad-hoc signing while testing the in-app purchase path.
           xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-storekit.xcresult" \
             -only-testing:RunnerTests/StoreKitRefundTests \
