@@ -37,6 +37,7 @@ android {
     // `--target-platform android-arm64,android-x64`; this exclusion is the
     // safety net, since Flutter's Gradle plugin adds its own ndk.abiFilters
     // for every target platform (and abiFilters conflict with --split-per-abi).
+    // It applies to every build type, including the startup benchmark.
     packaging {
         jniLibs {
             excludes += "lib/armeabi-v7a/**"
@@ -49,6 +50,14 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        if (providers.gradleProperty("pdfStartupBenchmark").orNull == "true") {
+            create("benchmark") {
+                initWith(getByName("release"))
+                isDebuggable = false
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += "release"
+            }
         }
     }
 }
