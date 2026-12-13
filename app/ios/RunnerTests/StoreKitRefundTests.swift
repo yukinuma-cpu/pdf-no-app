@@ -19,7 +19,7 @@ final class StoreKitRefundTests: XCTestCase {
     try await assertSummary(["active": true, "revoked": false, "unverified": false])
     await purchase.finish()
 
-    let transactionID = try XCTUnwrap(Int(exactly: purchase.id))
+    let transactionID = try XCTUnwrap(UInt(exactly: purchase.id))
     try session.refundTransaction(identifier: transactionID)
     try await assertSummary(["active": false, "revoked": true, "unverified": false])
   }
