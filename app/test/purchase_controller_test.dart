@@ -309,13 +309,14 @@ void main() {
     Future<(PurchaseController, _FakeGateway)> start({
       required bool owned,
       required AdRemovalEntitlement entitlement,
+      InMemorySettingsStore? settings,
     }) async {
       final gateway = _FakeGateway()
         ..restoreListsAllOwned = false
         ..entitlement = entitlement;
-      final settings = InMemorySettingsStore()
-        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: owned);
-      final controller = await _controller(gateway, settings: settings);
+      final store = settings ?? InMemorySettingsStore();
+      store.purchaseSettings = PurchaseSettings(adRemovalPurchased: owned);
+      final controller = await _controller(gateway, settings: store);
       addTearDown(() async {
         controller.dispose();
         await gateway.close();
@@ -324,11 +325,17 @@ void main() {
     }
 
     test('a refund reported at launch removes the entitlement', () async {
+      final settings = InMemorySettingsStore();
       final (controller, _) = await start(
         owned: true,
         entitlement: AdRemovalEntitlement.revoked,
+        settings: settings,
       );
       expect(controller.isAdRemovalPurchased, isFalse);
+      expect(
+        (await settings.loadPurchaseSettings()).adRemovalPurchased,
+        isFalse,
+      );
       expect(controller.message, contains('取り消された'));
     });
 
@@ -343,11 +350,36 @@ void main() {
     test(
       'offline, errors and verification failures keep the entitlement',
       () async {
+        final settings = InMemorySettingsStore();
         final (controller, gateway) = await start(
           owned: true,
-          entitlement: AdRemovalEntitlement.unknown,
+          entitlement: adRemovalEntitlementFromSummary({
+            'active': false,
+            'revoked': false,
+            'unverified': false,
+          }),
+          settings: settings,
         );
         expect(controller.isAdRemovalPurchased, isTrue);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          isTrue,
+        );
+
+        gateway.entitlement = adRemovalEntitlementFromSummary({
+          'active': false,
+          'revoked': true,
+          'unverified': true,
+        });
+        expect(
+          await controller.refreshEntitlement(),
+          AdRemovalEntitlement.unknown,
+        );
+        expect(controller.isAdRemovalPurchased, isTrue);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          isTrue,
+        );
 
         gateway.onEntitlementCheck = () async => throw StateError('offline');
         expect(
@@ -355,21 +387,31 @@ void main() {
           AdRemovalEntitlement.unknown,
         );
         expect(controller.isAdRemovalPurchased, isTrue);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          isTrue,
+        );
       },
     );
 
     test(
       'returning to the foreground re-checks and applies a refund',
       () async {
+        final settings = InMemorySettingsStore();
         final (controller, gateway) = await start(
           owned: true,
           entitlement: AdRemovalEntitlement.owned,
+          settings: settings,
         );
         expect(controller.isAdRemovalPurchased, isTrue);
 
         gateway.entitlement = AdRemovalEntitlement.revoked;
         await controller.refreshEntitlement();
         expect(controller.isAdRemovalPurchased, isFalse);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          isFalse,
+        );
       },
     );
 
