@@ -188,7 +188,7 @@ jobs:
   ios:
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: macos-latest
+    runs-on: macos-26
     defaults:
       run:
         working-directory: app
@@ -211,6 +211,7 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
       - run: flutter build ios --simulator --debug --no-codesign
       - name: iOS native unit tests (XCTest RunnerTests)
+        id: ios-native-tests
         # 2026-12-10: 一度シミュレータ接続待ちで3時間ハングしたため、明示ブートと打ち切りを入れる
         timeout-minutes: 25
         run: |
@@ -227,16 +228,43 @@ jobs:
             > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
           xcodebuild -version
           xcrun simctl list devices booted
+          grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
+          tail -40 "$RUNNER_TEMP/xctest.log"
+          exit "$status"
+      - name: iOS StoreKit refund tests
+        if: ${{ success() || (failure() && steps.ios-native-tests.outcome == 'failure') }}
+        timeout-minutes: 25
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          # #99 hit SKInternalErrorDomain Code=3 on iOS 26.4. Use the runtime
+          # reported working with SKTestSession(contentsOf:) before the regression.
+          # https://github.com/flutter/flutter/issues/184678
+          # https://developer.apple.com/forums/thread/826971
+          RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-26-2
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          iphone = next((device for device in devices if device["name"].startswith("iPhone")), None)
+          if iphone is None:
+              sys.exit(f"No available iPhone simulator for {sys.argv[1]}")
+          print(iphone["udid"])
+          ' "$RUNTIME")
+          echo "StoreKit simulator: $RUNTIME ($UDID)"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl list devices booted
+          status=0
           # Keep ad-hoc signing while testing the in-app purchase path.
           xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-storekit.xcresult" \
             -only-testing:RunnerTests/StoreKitRefundTests \
             -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
-            >> "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
-          grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
-          tail -40 "$RUNNER_TEMP/xctest.log"
-          exit $status
+            > "$RUNNER_TEMP/xctest-storekit.log" 2>&1 || status=$?
+          grep -E '\[StoreKitRefundTests\]|SKTestSession|Test Case|Test Suite|error:|\*\* TEST' "$RUNNER_TEMP/xctest-storekit.log" || true
+          tail -40 "$RUNNER_TEMP/xctest-storekit.log"
+          exit "$status"
       - name: Upload iOS native test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -246,6 +274,7 @@ jobs:
             ${{ runner.temp }}/ios-native.xcresult
             ${{ runner.temp }}/ios-storekit.xcresult
             ${{ runner.temp }}/xctest.log
+            ${{ runner.temp }}/xctest-storekit.log
       # ATT 判断（P15）の根拠: ビルド成果物に含まれる SDK のプライバシーマニフェストを記録する
       - name: Third-party privacy manifests (ATT evidence)
         run: |

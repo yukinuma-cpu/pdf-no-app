@@ -16,10 +16,19 @@ final class StoreKitRefundTests: XCTestCase {
     let session = try makeSession()
     defer { session.clearTransactions() }
 
-    let products = try await Product.products(for: [productID])
+    let products: [Product]
+    do {
+      products = try await Product.products(for: [productID])
+    } catch {
+      print("[StoreKitRefundTests] Product.products(for: [\(productID)]) threw \(error as NSError)")
+      throw error
+    }
+    let lookup = "requested=\(productID) count=\(products.count) IDs=\(products.map(\.id)) "
+      + "transactions=\(session.allTransactions().count)"
+    print("[StoreKitRefundTests] Product.products: \(lookup)")
     let product = try XCTUnwrap(
       products.first { $0.id == productID },
-      "StoreKit did not load \(productID) from the test configuration.")
+      "StoreKit did not load the test product. \(lookup)")
 
     // Exercise the host app's purchase path. The session simulates the later refund.
     let result = try await product.purchase()
@@ -48,13 +57,29 @@ final class StoreKitRefundTests: XCTestCase {
   }
 
   private func makeSession() throws -> SKTestSession {
+    let testBundle = Bundle(for: StoreKitRefundTests.self)
     let configuration = try XCTUnwrap(
-      Bundle(for: StoreKitRefundTests.self)
-        .url(forResource: "StoreKitRefund", withExtension: "storekit"))
-    let session = try SKTestSession(contentsOf: configuration)
+      testBundle.url(forResource: "StoreKitRefund", withExtension: "storekit"),
+      "StoreKitRefund.storekit is missing from \(testBundle.bundleURL.path).")
+    let session: SKTestSession
+    do {
+      let size = try configuration.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      print(
+        "[StoreKitRefundTests] configuration=\(configuration.absoluteString) "
+          + "bytes=\(size.map { String($0) } ?? "unknown") "
+          + "host=\(Bundle.main.bundleIdentifier ?? "unknown") "
+          + "OS=\(ProcessInfo.processInfo.operatingSystemVersionString)")
+      session = try SKTestSession(contentsOf: configuration)
+    } catch {
+      print("[StoreKitRefundTests] Session setup for \(configuration.path) threw \(error as NSError)")
+      throw error
+    }
     session.resetToDefaultState()
     session.disableDialogs = true
     session.clearTransactions()
+    print(
+      "[StoreKitRefundTests] storefront=\(session.storefront) locale=\(session.locale.identifier) "
+        + "transactions after clear=\(session.allTransactions().count)")
     return session
   }
 
