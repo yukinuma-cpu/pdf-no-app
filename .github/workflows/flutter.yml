@@ -6,6 +6,11 @@ on:
     paths: ["app/**", "core/**", "tool/**", "third_party/**", "LICENSE", "NOTICE", ".github/workflows/flutter.yml", ".github/actions/frb-generate/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      store_screenshots:
+        description: Capture the six store screenshots on four device types
+        type: boolean
+        default: false
 # PR は最新コミットだけ検証し、古いコミットの実行は取り消す。main/develop は統合ごとに全件検証する（取り消さない）。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -64,7 +69,7 @@ jobs:
 
   analyze-test:
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -117,7 +122,7 @@ jobs:
           key: ${{ steps.pdfium-cache.outputs.cache-primary-key }}
   android:
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -187,7 +192,7 @@ jobs:
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
   ios:
     needs: changes
-    if: needs.changes.outputs.run == 'true'
+    if: needs.changes.outputs.run == 'true' && !inputs.store_screenshots
     runs-on: macos-latest
     defaults:
       run:
@@ -255,6 +260,8 @@ jobs:
     # iOS シミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: macos-latest
     timeout-minutes: 60
+    env:
+      INTEGRATION_TARGET: ${{ inputs.store_screenshots && 'integration_test/store_screenshots_test.dart' || 'integration_test/all_test.dart' }}
     defaults:
       run:
         working-directory: app
@@ -278,9 +285,33 @@ jobs:
       - name: Boot simulator
         env:
           SIMULATOR_FAMILY: ${{ matrix.device }}
+          STORE_SCREENSHOTS: ${{ inputs.store_screenshots || false }}
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,os,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith(os.environ['SIMULATOR_FAMILY'])))")
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, os, sys
+          family = os.environ["SIMULATOR_FAMILY"]
+          prefix = family
+          if os.environ["STORE_SCREENSHOTS"] == "true":
+              prefixes = ("iPhone 16 Pro Max", "iPhone 17 Pro Max") if family == "iPhone" else ("iPad Pro 13-inch (M4)", "iPad Pro 13-inch (M5)")
+          else:
+              prefixes = (prefix,)
+          devices = json.load(sys.stdin)["devices"]
+          for runtime, entries in devices.items():
+              if "iOS" in runtime:
+                  for device in entries:
+                      if device["name"].startswith(prefixes):
+                          print(device["udid"])
+                          sys.exit(0)
+          sys.exit(f"No available simulator matching {prefixes!r}")
+          ')
           echo "UDID=$UDID" >> $GITHUB_ENV
+          if [[ "$STORE_SCREENSHOTS" == true ]]; then
+            if [[ "$SIMULATOR_FAMILY" == iPhone ]]; then
+              printf 'STORE_WIDTH=1320\nSTORE_HEIGHT=2868\n' >> "$GITHUB_ENV"
+            else
+              printf 'STORE_WIDTH=2064\nSTORE_HEIGHT=2752\n' >> "$GITHUB_ENV"
+            fi
+          fi
           xcrun simctl boot "$UDID" || true
           # 起動完了まで待つ（未完了のままテストを始めるとアプリ起動待ちでハングすることがある）
           xcrun simctl bootstatus "$UDID" -b
@@ -288,7 +319,12 @@ jobs:
       # 2026-12-11 の調査で、打ち切り 900 秒のうち初回ビルドが最大 559 秒を使っていた。
       - name: Pre-build integration app (simulator)
         timeout-minutes: 20
-        run: flutter build ios --simulator --debug --target integration_test/all_test.dart
+        run: |
+          defines=()
+          if [[ -n "${STORE_WIDTH:-}" ]]; then
+            defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+          fi
+          flutter build ios --simulator --debug --target "$INTEGRATION_TARGET" "${defines[@]}"
       # iOS シミュレータでは「Xcode build done」の後、アプリは起動して描画しているのに
       # flutter test がアプリに接続できず（VM service 未接続）最初のテストが始まらないことがある
       # （2026-12-09〜11 に iPad 4 回・iPhone 1 回。シミュレータのログで Runner の描画を確認）。
@@ -306,8 +342,12 @@ jobs:
           # Returns 0 on success, 124 when no test started after the build or the attempt ran too long.
           run_attempt() {
             local log="$RUNNER_TEMP/flutter-$1.log"
+            local defines=()
+            if [[ -n "${STORE_WIDTH:-}" ]]; then
+              defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+            fi
             : > "$log"
-            flutter test integration_test/all_test.dart -d "$UDID" --no-uninstall --reporter expanded -v > "$log" 2>&1 &
+            flutter test "$INTEGRATION_TARGET" "${defines[@]}" -d "$UDID" --no-uninstall --reporter expanded -v > "$log" 2>&1 &
             local pid=$!
             local started=$SECONDS built=0 hung=0 shown=0
             # -v の行（"[  +12 ms] ..."）を除いて通常の出力だけを表示する（バックグラウンドの tail は使わない）
@@ -357,7 +397,9 @@ jobs:
             echo "::group::attempt $attempt"
             status=0
             run_attempt "$attempt" || status=$?
-            collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+            if [[ -z "${STORE_WIDTH:-}" || "$status" -eq 0 ]]; then
+              collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+            fi
             echo "::endgroup::"
             if [ "$status" -eq 0 ]; then
               exit 0
@@ -378,10 +420,35 @@ jobs:
             fi
           done
           exit 1
+      - &prepare_store_images
+        name: Verify and convert store PNGs to RGB
+        if: success() && inputs.store_screenshots
+        run: |
+          python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/store-pillow" Pillow
+          PYTHONPATH="$RUNNER_TEMP/store-pillow" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from PIL import Image
+
+          folder = Path(os.environ["RUNNER_TEMP"]) / "screenshots"
+          images = sorted(folder.rglob("*.png"))
+          expected = [
+              "01-home.png", "02-split.png", "03-floating.png",
+              "04-history.png", "05-organizer.png", "06-annotations.png",
+          ]
+          if sorted(path.name for path in images) != expected:
+              raise SystemExit(f"Expected six store screenshots, found {images}")
+          for path in images:
+              with Image.open(path) as image:
+                  rgb = image.convert("RGB")
+              rgb.save(path)
+              if os.environ["RUNNER_OS"] == "Linux" and path.stat().st_size > 8_000_000:
+                  raise SystemExit(f"Play screenshot exceeds 8 MB: {path}")
+          PY
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-screenshots-${{ matrix.device }}
+          name: ${{ inputs.store_screenshots && 'store-' || '' }}ios-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/**/*.png
           if-no-files-found: warn
           retention-days: 7
@@ -402,8 +469,12 @@ jobs:
         include:
           - device: phone
             profile: ''
+            size: 1080x1920
+            density: 420
           - device: tablet
             profile: Nexus 7
+            size: 1440x2560
+            density: 240
     # Android エミュレータ上で FFI 往復・安全保存を実行（実機ではない）
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -470,17 +541,30 @@ jobs:
             mkdir -p "$RUNNER_TEMP/android-logs";
             (adb logcat -b all -v threadtime > "$RUNNER_TEMP/android-logs/logcat.txt" 2>&1 &);
             (while adb get-state > /dev/null 2>&1; do sleep 5; done; date -u '+%FT%TZ emulator lost' > "$RUNNER_TEMP/android-logs/emulator-lost.txt"; free -m >> "$RUNNER_TEMP/android-logs/emulator-lost.txt"; ps aux --sort=-rss | head -15 >> "$RUNNER_TEMP/android-logs/emulator-lost.txt") &
-            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' ! -name 'offline_test.dart' -print);
+            if [ "${{ inputs.store_screenshots || false }}" = true ]; then
+            size="${{ matrix.size }}";
+            adb shell wm size "$size" &&
+            adb shell wm density "${{ matrix.density }}" &&
+            adb shell settings put system accelerometer_rotation 0 &&
+            adb shell settings put system user_rotation 0 &&
+            flutter test integration_test/store_screenshots_test.dart
+            --dart-define="STORE_SCREENSHOT_WIDTH=${size%x*}"
+            --dart-define="STORE_SCREENSHOT_HEIGHT=${size#*x}"
+            --no-uninstall --reporter expanded || status=$?;
+            else
+            tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' ! -name 'offline_test.dart' ! -name 'store_screenshots_test.dart' -print);
             flutter test $tests --no-uninstall --reporter expanded || status=$?;
+            fi;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
-            if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
+            if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
             exit "$status"
+      - *prepare_store_images
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-screenshots-${{ matrix.device }}
+          name: ${{ inputs.store_screenshots && 'store-' || '' }}android-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
           retention-days: 7
