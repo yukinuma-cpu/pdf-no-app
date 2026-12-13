@@ -408,6 +408,9 @@ void main() {
       tester,
       find.descendant(of: day, matching: find.byType(Badge)),
     );
+    // The day can sit below the fold on short screens; scroll it into view.
+    await tester.ensureVisible(day);
+    await tester.pumpAndSettle();
     await tap(tester, day.hitTestable());
     final calendar = find.byKey(const PageStorageKey('history-calendar'));
     final favorite = find

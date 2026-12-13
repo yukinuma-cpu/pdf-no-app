@@ -302,7 +302,18 @@ jobs:
                       if device["name"].startswith(prefixes):
                           print(device["udid"])
                           sys.exit(0)
-          sys.exit(f"No available simulator matching {prefixes!r}")
+          if os.environ["STORE_SCREENSHOTS"] != "true":
+              sys.exit(f"No available simulator matching {prefixes!r}")
+          # Store sizes: create a matching device when the image has none.
+          import subprocess
+          types = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "-j"]))["devicetypes"]
+          wanted = "Pro Max" if family == "iPhone" else "iPad Pro 13-inch"
+          kind = next((t for t in reversed(types) if wanted in t["name"]), None)
+          runtimes = [r for r in json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+          if kind is None or not runtimes:
+              sys.exit(f"No device type matching {wanted!r} or no iOS runtime")
+          udid = subprocess.check_output(["xcrun", "simctl", "create", "store-" + family, kind["identifier"], runtimes[-1]["identifier"]], text=True).strip()
+          print(udid)
           ')
           echo "UDID=$UDID" >> $GITHUB_ENV
           if [[ "$STORE_SCREENSHOTS" == true ]]; then
