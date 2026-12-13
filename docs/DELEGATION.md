@@ -7,8 +7,8 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 | 委譲先 | 実行場所 | 主な担当 |
 |---|---|---|
-| Codex Cloud（chatgpt.com/codex、ChatGPT プラン枠） | OpenAI のクラウド環境 | ファイル入出力・保存安全性・Dart UI の統合 |
-| Antigravity Remote Agents（antigravity.google.com、Google AI Pro 枠） | Google のクラウド環境 | Rust コアの構造処理・新機能の追加 |
+| Codex | OpenAI のクラウド環境 | ファイル入出力・保存安全性・Dart UI の統合 |
+| Antigravity | Google のクラウド環境 | Rust コアの構造処理・新機能の追加 |
 
 追加費用が発生する設定（有料プランへの変更、従量課金）は使わない。発生しそうな場合はオーナーに確認する。
 
@@ -24,12 +24,12 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 ## PR レビューの運用（オーナー指示 2026-12-11）
 
 - 機能実装・不具合修正の PR では、利用枠の範囲内で **GitHub Copilot Code Review** を使う。利用可能なら低い思考レベルで実施する。
-- 利用枠が不足している場合（例: #75 で「insufficient remaining quota」により失敗）は、Claude・Codex・Antigravity（agy）のレビューで代替する。
+- Copilot Code Review が使えない場合は、Claude・Codex・Antigravity（agy）のレビューで代替する。
 - Copilot の指摘は妥当性を確認し、重大な問題は修正してからマージする。軽微な指摘は判断のうえ対応または後続に回し、理由を PR に残す。
 - Copilot CLI によるレビューとの過度な重複は避ける（同じ観点を二重に回さない）。
 - ドキュメントのみの軽微な変更では省略してよい。
-- 追加課金（追加クレジット・上位プラン）は行わない。
-- レビューの失敗や利用上限を理由に開発を停止しない（代替レビューで進める）。
+- 追加費用が発生する使い方はしない。
+- レビューが使えないことを理由に開発を停止しない（代替レビューで進める）。
 - 最終的な統合判断は Claude が行う。
 
 ## 並行開発のルール（ADR-0010、2026-12-11）
@@ -61,7 +61,7 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 - **CI の監視は 1 本に集約**: `../ci-watch.sh`（開いている PR を毎回取り直し、新しい結果が出たら報告して終了。報告済みの結果は記録して二重に報告しない）。終了のたびに 1 本だけ起動し直す。
 - **統合時の回帰に注意**: 同じ領域（同じディレクトリ）を触る PR は 1 本ずつ統合し、先に統合した PR で develop が進んだ後は、後続 PR を develop に追従させて（merge）CI を通し直してから統合する。統合後は develop の push CI の結果を確認する。
 - **共有 docs と生成コード（[ADR-0011](adr/0011-shared-docs-and-generated-code.md)、2026-12-11）**: 機能 PR は共有 docs（ARCHITECTURE・REAL_DEVICE_CHECKLIST・FEATURES・PROGRESS・OSS_RESEARCH）を直接編集せず `docs/changes/<ブランチ名>.md` の断片で出し、マージ後に一括反映する（RD 番号は一括反映時に採番）。FRB 生成コードとライセンス一覧は CI で生成しコミットしない（移行 PR のマージ後から適用）。`Cargo.lock` の衝突は develop 側を採って再生成。
-- **AI の利用上限と担当の切り替え**: 上限に達したら追加購入はせず（費用はオーナー承認事項）、解除まで実装は Antigravity、軽い修正は Copilot に振り、レビューは Claude が全 diff で行う。2026-12-11 に Codex が上限に達したが、同日オーナーがリセットし利用可能に戻った。同日 15 時台に再び上限に達し、16:21 まで利用不可（その間は Antigravity・Copilot に振り替え）。解除後に N1・Z1/Z2 の UI（PR #68）と OCR 評価の拡張を実装したが、19:20 ごろ 3 回目の上限に達し 21:22 まで利用不可。以後も各 AI の利用状況に応じて担当を柔軟に変える。
+- **担当の切り替え**: ある AI が使えないときは、実装を他の AI に振り、レビューは Claude が全 diff で行う。
 - **効果測定**: `python tool/ci_metrics.py 2026-12-11T00:00:00Z` で改善前後の所要時間・失敗率・再実行・消費時間を比較し、1 週間後に ADR-0010 に追記する。
 
 ### タスクの依存関係と変更範囲（並行の判断に使う）
@@ -82,7 +82,6 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 なし（2026-12-10 時点で C1・C3・C4・C5・C6・A1・A2・A3 は統合済み）。
 
-2026-12-11 21:22 に Codex の利用上限が解除され、現在利用中。
 
 | ブランチ | 担当 | 内容・状態 |
 |---|---|---|
@@ -129,6 +128,6 @@ Claude は設計判断・タスク分配・進捗管理・PR レビュー・CI �
 
 - 通常の変更は既存 CI（エミュレータ・シミュレータ）で確認する。BrowserStack の実機テストは、主要機能の完成時とマイルストーン受入時に手動起動（workflow_dispatch）で実行する。
 - 認証情報（ユーザー名・アクセスキー）は GitHub Actions Secrets の `BROWSERSTACK_USERNAME` / `BROWSERSTACK_ACCESS_KEY` にだけ置く。リポジトリ・Notion・ログに出さない。
-- BrowserStack の状況（2026-12-09 確認）: 学生特典は Live（Desktop & Mobile）と Automate（Desktop & Mobile、並列 1）の Extended Trial のみ。ネイティブアプリ用はフリープランで、App Automate は合計 100 分、App Live は 1 端末 2 分。受入時の最終確認にだけ使う。
+- BrowserStack のネイティブアプリ用はフリープランの範囲で使い、受入時の最終確認にだけ使う。
 - Firebase Test Lab を併用する（オーナー提案 2026-12-09）。Android の実機・仮想端末テストは主に Test Lab で回し、BrowserStack の 100 分は iPhone・iPad と節目の確認に残す。無料の Spark プランの範囲だけを使い、課金（Blaze）を有効にしない。GitHub Actions からの認証は Workload Identity Federation を優先し、鍵ファイルを使う場合も Secrets にだけ置く。Spark の 1 日あたりの実行回数と、iOS テストに署名が要るかは未検証。
 - iOS 実機用のテストパッケージは署名済みビルドが必要な可能性があり、Apple Developer Program（有料）が前提になるかは未検証。
