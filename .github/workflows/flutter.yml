@@ -486,12 +486,35 @@ jobs:
       - &prepare_store_images
         name: Verify and convert store PNGs to RGB
         if: success() && inputs.store_screenshots
+        env:
+          ANDROID_STORE_SIZE: ${{ matrix.size }}
         run: |
           python3 -m pip install --disable-pip-version-check --target "$RUNNER_TEMP/store-pillow" Pillow
           PYTHONPATH="$RUNNER_TEMP/store-pillow" python3 - <<'PY'
           import os
           from pathlib import Path
-          from PIL import Image
+          from PIL import Image, ImageChops
+
+          def has_white_rectangle(rgb, min_width, min_height):
+              # All three channels must be 255 at every pixel in the rectangle.
+              red, green, blue = rgb.split()
+              mask = ImageChops.darker(ImageChops.darker(red, green), blue)
+              mask = mask.point([0] * 255 + [255])
+              for axis, minimum in enumerate((min_width, min_height)):
+                  span = 1
+                  while span < minimum:
+                      shift = min(span, minimum - span)
+                      width, height = mask.size
+                      if axis == 0:
+                          first = (0, 0, width - shift, height)
+                          second = (shift, 0, width, height)
+                      else:
+                          first = (0, 0, width, height - shift)
+                          second = (0, shift, width, height)
+                      # Each surviving pixel starts a solid run of span + shift.
+                      mask = ImageChops.darker(mask.crop(first), mask.crop(second))
+                      span += shift
+              return mask.getbbox() is not None
 
           folder = Path(os.environ["RUNNER_TEMP"]) / "screenshots"
           images = sorted(folder.rglob("*.png"))
@@ -501,14 +524,35 @@ jobs:
           ]
           if sorted(path.name for path in images) != expected:
               raise SystemExit(f"Expected six store screenshots, found {images}")
+          android_size = os.environ["ANDROID_STORE_SIZE"]
+          size = (
+              tuple(map(int, android_size.split("x"))) if android_size else
+              (int(os.environ["STORE_WIDTH"]), int(os.environ["STORE_HEIGHT"]))
+          )
           for path in images:
               with Image.open(path) as image:
+                  if image.size != size:
+                      raise SystemExit(f"Expected {size}, found {image.size}: {path}")
                   rgb = image.convert("RGB")
+              # Detect a near-black strip spanning the full width at either edge.
+              width, height = rgb.size
+              for top in (0, height - 8):
+                  strip = rgb.crop((0, top, width, top + 8))
+                  if all(maximum <= 8 for _, maximum in strip.getextrema()):
+                      raise SystemExit(f"Black strip at row {top}: {path}")
+              # _drawPage uses #FAF8F1 paper. Require a contiguous block wide
+              # enough for a split pane and short enough for a clipped page.
+              min_width = (width * 12 + 99) // 100
+              min_height = (height * 5 + 99) // 100
+              if has_white_rectangle(rgb, min_width, min_height):
+                  raise SystemExit(
+                      f"Pure white rectangle of at least {min_width}x{min_height}: {path}"
+                  )
               rgb.save(path)
               if os.environ["RUNNER_OS"] == "Linux" and path.stat().st_size > 8_000_000:
                   raise SystemExit(f"Play screenshot exceeds 8 MB: {path}")
           PY
-      - if: always()
+      - if: always() && (!inputs.store_screenshots || success())
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.store_screenshots && 'store-' || '' }}ios-screenshots-${{ matrix.device }}
@@ -624,7 +668,7 @@ jobs:
             if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
             exit "$status"
       - *prepare_store_images
-      - if: always()
+      - if: always() && (!inputs.store_screenshots || success())
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.store_screenshots && 'store-' || '' }}android-screenshots-${{ matrix.device }}
