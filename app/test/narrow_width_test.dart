@@ -192,7 +192,7 @@ void main() {
           ),
         );
         await _pumpFrames(tester);
-        expect(find.text(ja ? 'PDFのアプリ' : 'PDF no App'), findsOneWidget);
+        expect(find.text(ja ? 'PDFのアプリ' : 'PDF App'), findsOneWidget);
         expect(
           find.text(ja ? 'PDFを開く（複数選択可）' : 'Open PDFs (multiple selection)'),
           findsOneWidget,

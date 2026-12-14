@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appName": "PDF no App",
+  "appName": "PDF App",
   "openPdfs": "Open PDFs (multiple selection)",
   "recentFiles": "Recent files",
   "reloadRecentFiles": "Reload recent files",
@@ -75,7 +75,7 @@
   "historyForDate": "History for {date}",
   "historyCountForDate": "{date}, {count, plural, one{1 entry} other{{count} entries}}",
   "historyRetentionDays": "{count, plural, one{1 day} other{{count} days}}",
-  "applicationLegalese": "Apache License 2.0\nThe PDF no App name, logo, and icon are subject to the trademark policy.",
+  "applicationLegalese": "Apache License 2.0\nThe PDF App name, logo, and icon are subject to the trademark policy.",
   "imageInvalid": "The image is corrupt or uses an unsupported format.",
   "imageTooLarge": "The images are too large. Use smaller or fewer images.",
   "imagePdfCreateFailed": "Could not create the PDF. Check the image formats, sizes, and number of images.",
