@@ -160,6 +160,7 @@ jobs:
           report="$RUNNER_TEMP/android-candidate-audit.md"
           python3 ../tool/release_audit.py android build/app --aab-only --output "$report"
           python3 ../tool/ci/check_release_licenses.py build/app/outputs/bundle/release/app-release.aab
+          python3 ../tool/ci/check_production_ads.py build/app/outputs/bundle/release/app-release.aab "$ANDROID_ADMOB_APP_ID"
       - uses: actions/upload-artifact@v4
         if: steps.secrets.outputs.ready == 'true'
         with:
@@ -301,6 +302,7 @@ jobs:
             --export-options-plist "$RUNNER_TEMP/rc-ios/ExportOptions.plist"
           codesign --verify --deep --strict build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
           python3 ../tool/ci/check_release_licenses.py build/ios/ipa/*.ipa
+          python3 ../tool/ci/check_production_ads.py build/ios/ipa/*.ipa "$IOS_ADMOB_APP_ID"
       - uses: actions/upload-artifact@v4
         if: steps.secrets.outputs.ready == 'true'
         with:

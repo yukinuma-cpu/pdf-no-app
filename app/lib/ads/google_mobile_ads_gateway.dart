@@ -129,6 +129,8 @@ class GoogleMobileAdsGateway implements AdsGateway {
 
   @override
   Future<LoadedAdBanner?> loadAdaptiveBanner(int width) async {
+    final adUnitId = AdsConfiguration.bannerId;
+    if (adUnitId.isEmpty) return null;
     final generation = _bannerRequestGeneration;
     // ignore: deprecated_member_use
     final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
@@ -143,7 +145,7 @@ class GoogleMobileAdsGateway implements AdsGateway {
     final loaded = Completer<LoadedAdBanner?>();
     late final BannerAd banner;
     banner = BannerAd(
-      adUnitId: AdsConfiguration.bannerId,
+      adUnitId: adUnitId,
       size: size,
       request: request,
       listener: BannerAdListener(

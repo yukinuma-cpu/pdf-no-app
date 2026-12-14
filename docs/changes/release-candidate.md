@@ -63,3 +63,5 @@ base64 < api-key.p8 | tr -d '\r\n' | gh secret set APPSTORE_API_KEY_P8_BASE64
 - 両ジョブは終了時に一時鍵ファイルを削除する。iOS ではキーチェーンとインストールしたプロファイルも削除する。
 
 Apple 側の事前準備とアップロード要件は公式手順を参照。[配布用プロビジョニングプロファイル](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile)、[ビルドのアップロード](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds)
+
+- 配布候補の AAB・IPA について、アプリ自身のファイル（マニフェストまたは Info.plist と、コンパイル済みの Dart コード）に Google のサンプル広告 ID が残っていないこと、本番のアプリ ID が入っていることを `tool/ci/check_production_ads.py` で確認する。リリースビルドではサンプル ID をコンパイル時に空にし、本番 ID がなければバナーを要求しない。

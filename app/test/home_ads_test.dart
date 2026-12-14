@@ -248,6 +248,18 @@ void main() {
         AdsConfiguration.bannerIdFor(TargetPlatform.iOS, android: '', ios: ''),
         AdsConfiguration.iosTestBannerId,
       );
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+        expect(
+          AdsConfiguration.bannerIdFor(
+            platform,
+            android: '',
+            ios: '',
+            allowTestIds: false,
+          ),
+          isEmpty,
+          reason: 'release builds must not fall back to sample ad units',
+        );
+      }
       expect(
         AdsConfiguration.bannerIdFor(
           TargetPlatform.android,
