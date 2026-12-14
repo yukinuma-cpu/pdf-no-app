@@ -301,6 +301,7 @@ fn path_string(path: PathBuf) -> Result<String, String> {
 pub(super) fn edit_error(error: EditError) -> String {
     match error {
         EditError::DigitallySigned => format!("digitally_signed: {error}"),
+        EditError::ImpositionContentLimit => format!("imposition_content_limit: {error}"),
         _ => error.to_string(),
     }
 }
