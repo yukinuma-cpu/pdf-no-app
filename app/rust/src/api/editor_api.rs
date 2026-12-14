@@ -68,6 +68,7 @@ impl EditorSession {
     }
 
     pub fn extract(&self, pages: Vec<u32>, path: String) -> Result<(), String> {
+        ensure_new_output(&path)?;
         self.with_editor(|editor| {
             editor
                 .extract_pages(&indices(pages))?
@@ -213,6 +214,7 @@ pub fn merge_pdfs(paths: Vec<String>, output: String) -> Result<(), String> {
     if paths.len() < 2 {
         return Err("select at least two PDFs to merge".to_owned());
     }
+    ensure_new_output(&output)?;
     let workspace = workspace_for_path(Path::new(&output));
     let inputs = paths
         .iter()
@@ -223,6 +225,16 @@ pub fn merge_pdfs(paths: Vec<String>, output: String) -> Result<(), String> {
     LopdfEditor::merge(&documents)
         .and_then(|mut editor| editor.save(Path::new(&output)))
         .map_err(edit_error)
+}
+
+/// Extract and merge always write a new file, so an existing output path
+/// (including one of the inputs) is refused rather than replaced.
+fn ensure_new_output(path: &str) -> Result<(), String> {
+    match Path::new(path).try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("output already exists".to_owned()),
+        Err(error) => Err(format!("cannot check output: {error}")),
+    }
 }
 
 pub struct PendingPdfEdit {
@@ -376,6 +388,37 @@ mod tests {
         )?;
         session.save(output.clone())?;
         assert_eq!(validate_pdf(output)?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn extract_and_merge_refuse_an_existing_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+            Ok(dir
+                .path()
+                .join(name)
+                .to_str()
+                .ok_or("non-UTF8 path")?
+                .to_owned())
+        };
+        let session = EditorSession::create_blank(595.0, 842.0, 2, path("ws")?)?;
+        let first = path("first.pdf")?;
+        let second = path("second.pdf")?;
+        session.save(first.clone())?;
+        session.save(second.clone())?;
+        let original = std::fs::read(&first)?;
+
+        assert!(session.extract(vec![0], first.clone()).is_err());
+        assert!(merge_pdfs(vec![first.clone(), second.clone()], first.clone()).is_err());
+        assert_eq!(std::fs::read(&first)?, original);
+
+        let extracted = path("extracted.pdf")?;
+        session.extract(vec![0], extracted.clone())?;
+        assert_eq!(validate_pdf(extracted)?, 1);
+        let merged = path("merged.pdf")?;
+        merge_pdfs(vec![first, second], merged.clone())?;
+        assert_eq!(validate_pdf(merged)?, 4);
         Ok(())
     }
 }
