@@ -13,7 +13,7 @@ class _SharedRead {
 class DocumentOpener {
   DocumentOpener(
     this.fileAccess, {
-    this.readTimeout = const Duration(seconds: 10),
+    this.readTimeout = const Duration(seconds: 60),
   });
 
   final FileAccessApi fileAccess;

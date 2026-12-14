@@ -304,7 +304,7 @@ internal class FileAccessChannel(
         action: (() -> Boolean) -> Any?,
     ) = runProvider(
         readProviders,
-        timeoutSeconds = 10,
+        timeoutSeconds = 60,
         complete = { output ->
             output.fold(result::success) { result.error(errorCode(it), it.message, null) }
         },
