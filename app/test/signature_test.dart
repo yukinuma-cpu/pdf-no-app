@@ -180,6 +180,58 @@ void main() {
     }
   });
 
+  testWidgets('署名パッドは描画したときだけ戻る前に破棄を確認する', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push<HandwrittenSignature>(
+              MaterialPageRoute(builder: (_) => const SignaturePad()),
+            ),
+            child: const Text('署名パッドを開く'),
+          ),
+        ),
+      ),
+    );
+    final open = find.text('署名パッドを開く');
+    final title = find.text('署名を作成');
+    final confirm = find.text('署名を破棄しますか？');
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(confirm, findsNothing);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const ValueKey('signature-pad')),
+      const Offset(40, 20),
+    );
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(confirm, findsOneWidget);
+    await tester.tap(find.text('キャンセル'));
+    await tester.pumpAndSettle();
+    expect(title, findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'プレビュー'))
+          .onPressed,
+      isNotNull,
+    );
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(confirm, findsOneWidget);
+    await tester.tap(find.text('破棄'));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(open, findsOneWidget);
+  });
+
   testWidgets('署名パッドでペンと指の記録、消去、やり直し、プレビュー', (tester) async {
     HandwrittenSignature? result;
     await tester.pumpWidget(
