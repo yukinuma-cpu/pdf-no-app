@@ -67,14 +67,16 @@ class StoreProductQuery {
 ///
 /// Only [revoked] may take a local entitlement away: it means the store
 /// positively reported a refund or revocation. Offline, network or
-/// verification failures and "nothing found yet" are [unknown].
-enum AdRemovalEntitlement { owned, revoked, unknown }
+/// verification failures are [unknown]. A successful empty query is [notFound].
+enum AdRemovalEntitlement { owned, revoked, notFound, unknown }
 
 class StoreRestoreResult {
-  const StoreRestoreResult.success() : succeeded = true;
-  const StoreRestoreResult.failure() : succeeded = false;
+  const StoreRestoreResult.success() : succeeded = true, canceled = false;
+  const StoreRestoreResult.failure() : succeeded = false, canceled = false;
+  const StoreRestoreResult.canceled() : succeeded = false, canceled = true;
 
   final bool succeeded;
+  final bool canceled;
 }
 
 abstract interface class PurchaseGateway {
@@ -225,8 +227,18 @@ class StorePurchaseGateway implements PurchaseGateway {
 
   @override
   Future<StoreRestoreResult> restorePurchases() async {
-    if (!await _store.isAvailable()) return const StoreRestoreResult.failure();
     try {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final synced = await _entitlements.invokeMethod<bool>('sync');
+        return switch (synced) {
+          true => const StoreRestoreResult.success(),
+          false => const StoreRestoreResult.canceled(),
+          null => const StoreRestoreResult.failure(),
+        };
+      }
+      if (!await _store.isAvailable()) {
+        return const StoreRestoreResult.failure();
+      }
       await _store.restorePurchases();
       return const StoreRestoreResult.success();
     } catch (_) {
@@ -277,6 +289,11 @@ AdRemovalEntitlement adRemovalEntitlementFromSummary(
   if (summary['active'] == true) return AdRemovalEntitlement.owned;
   if (summary['unverified'] == true) return AdRemovalEntitlement.unknown;
   if (summary['revoked'] == true) return AdRemovalEntitlement.revoked;
+  if (summary['active'] == false &&
+      summary['unverified'] == false &&
+      summary['revoked'] == false) {
+    return AdRemovalEntitlement.notFound;
+  }
   return AdRemovalEntitlement.unknown;
 }
 

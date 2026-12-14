@@ -39,6 +39,18 @@ base64 < api-key.p8 | tr -d '\r\n' | gh secret set APPSTORE_API_KEY_P8_BASE64
 
 鍵ファイルと Base64 化した値はリポジトリ外で管理する。
 
+## GitHub Actions Variables
+
+| 名前 | 設定値 |
+| --- | --- |
+| `ANDROID_ADMOB_APP_ID` | Android の本番 AdMob アプリ ID |
+| `ANDROID_ADMOB_BANNER_ID` | Android の本番バナー広告ユニット ID |
+| `IOS_ADMOB_APP_ID` | iOS の本番 AdMob アプリ ID |
+| `IOS_ADMOB_BANNER_ID` | iOS の本番バナー広告ユニット ID |
+| `PRIVACY_POLICY_URL` | 両ストアに登録する公開プライバシーポリシーの HTTPS URL |
+
+未設定の値や Google のサンプル ID があれば候補ビルドを開始しない。署名済み候補では本番広告配信、公開ポリシー URL とストア登録 URL の一致、全課金商品の ID・表示価格・購入可否を照合する。
+
 ## 実行手順と点検内容
 
 1. ワークフローを既定ブランチ `develop` に追加し、配布対象の変更とともに `main` に取り込む。Actions の `release-candidate` で **Run workflow** を選び、ブランチに `main` を指定する（D-020）。

@@ -23,6 +23,8 @@ android {
     }
 
     defaultConfig {
+        manifestPlaceholders["adMobAppId"] = providers.environmentVariable("ANDROID_ADMOB_APP_ID")
+            .getOrElse("ca-app-pub-3940256099942544~3347511713")
         // 識別子は ADR-0006。変更は tool/set_app_id.py で行う（ストア初回登録後は変更不可）。
         applicationId = "jp.pdfnoapp.app"
         // You can update the following values to match your application needs.

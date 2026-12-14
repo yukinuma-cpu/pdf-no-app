@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/ads/ad_configuration.dart';
 import 'package:pdf_no_app/ads/ad_gateway.dart';
 import 'package:pdf_no_app/ads/ads_controller.dart';
 import 'package:pdf_no_app/ads/google_mobile_ads_gateway.dart';
@@ -232,6 +233,40 @@ Widget _home(_Fixture fixture, ValueNotifier<DisplaySettings> display) =>
     );
 
 void main() {
+  test(
+    'banner configuration selects each platform and defaults to test IDs',
+    () {
+      expect(
+        AdsConfiguration.bannerIdFor(
+          TargetPlatform.android,
+          android: '',
+          ios: '',
+        ),
+        AdsConfiguration.androidTestBannerId,
+      );
+      expect(
+        AdsConfiguration.bannerIdFor(TargetPlatform.iOS, android: '', ios: ''),
+        AdsConfiguration.iosTestBannerId,
+      );
+      expect(
+        AdsConfiguration.bannerIdFor(
+          TargetPlatform.android,
+          android: 'android',
+          ios: 'ios',
+        ),
+        'android',
+      );
+      expect(
+        AdsConfiguration.bannerIdFor(
+          TargetPlatform.iOS,
+          android: 'android',
+          ios: 'ios',
+        ),
+        'ios',
+      );
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
   const tracking = MethodChannel('pdfnoapp/tracking');
   const mobileAds = MethodChannel('plugins.flutter.io/google_mobile_ads');

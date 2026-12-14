@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../ads/ad_gateway.dart';
 import '../ads/ads_controller.dart';
@@ -32,9 +33,14 @@ import 'pdf_password.dart';
 import 'workspace_view.dart';
 
 class PdfNoApp extends StatefulWidget {
-  const PdfNoApp({super.key, required this.services});
+  const PdfNoApp({
+    super.key,
+    required this.services,
+    this.privacyPolicyUrl = const String.fromEnvironment('PRIVACY_POLICY_URL'),
+  });
 
   final AppServices services;
+  final String privacyPolicyUrl;
 
   @override
   State<PdfNoApp> createState() => _PdfNoAppState();
@@ -94,6 +100,7 @@ class _PdfNoAppState extends State<PdfNoApp> {
         services: widget.services,
         display: _display,
         onDisplayChanged: _saveDisplay,
+        privacyPolicyUrl: widget.privacyPolicyUrl,
       ),
     );
   }
@@ -105,11 +112,13 @@ class HomePage extends StatefulWidget {
     required this.services,
     required this.display,
     required this.onDisplayChanged,
+    this.privacyPolicyUrl = '',
   });
 
   final AppServices services;
   final ValueNotifier<DisplaySettings> display;
   final Future<void> Function(DisplaySettings) onDisplayChanged;
+  final String privacyPolicyUrl;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -732,6 +741,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _openPrivacyPolicy() async {
+    final uri = Uri.tryParse(widget.privacyPolicyUrl);
+    try {
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.host.isNotEmpty &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (error) {
+      debugPrint('Privacy policy launch failed: $error');
+    }
+    if (mounted) _notice('プライバシーポリシーを開けませんでした。');
+  }
+
   void _showLicenses() => showLicensePage(
     context: context,
     applicationName: 'PDFのアプリ',
@@ -938,6 +962,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                       _HomeMenu.blank => unawaited(_createBlankPdf()),
                       _HomeMenu.purchases => unawaited(_openPurchases()),
+                      _HomeMenu.privacyPolicy => unawaited(
+                        _openPrivacyPolicy(),
+                      ),
                       _HomeMenu.licenses => _showLicenses(),
                     },
                     itemBuilder: (_) => [
@@ -964,6 +991,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         child: ListTile(
                           leading: Icon(Icons.favorite_border),
                           title: Text('広告を削除・応援'),
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: _HomeMenu.privacyPolicy,
+                        child: ListTile(
+                          leading: Icon(Icons.privacy_tip_outlined),
+                          title: Text('プライバシーポリシー'),
                         ),
                       ),
                       const PopupMenuItem(
@@ -1278,4 +1312,4 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 }
 
-enum _HomeMenu { merge, images, blank, purchases, licenses }
+enum _HomeMenu { merge, images, blank, purchases, privacyPolicy, licenses }

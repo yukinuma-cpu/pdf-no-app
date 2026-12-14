@@ -143,7 +143,7 @@ class GoogleMobileAdsGateway implements AdsGateway {
     final loaded = Completer<LoadedAdBanner?>();
     late final BannerAd banner;
     banner = BannerAd(
-      adUnitId: AdsConfiguration.testBannerId,
+      adUnitId: AdsConfiguration.bannerId,
       size: size,
       request: request,
       listener: BannerAdListener(
