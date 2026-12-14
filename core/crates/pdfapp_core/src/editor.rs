@@ -12,6 +12,8 @@ pub enum EditError {
     DigitallySigned,
     #[error("invalid PDF: {0}")]
     InvalidPdf(String),
+    #[error("page content exceeds the imposition memory limit")]
+    ImpositionContentLimit,
     #[error("page index {index} is out of range for {page_count} pages")]
     PageOutOfRange { index: usize, page_count: usize },
     #[error("page index {0} occurs more than once")]

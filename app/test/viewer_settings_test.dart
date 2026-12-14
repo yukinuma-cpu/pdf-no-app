@@ -19,7 +19,7 @@ void main() {
     () async {
       final settings = InMemorySettingsStore();
       const key = 'content://documents/first';
-      var pdfDirection = 'r2l';
+      String? pdfDirection = 'r2l';
       var reads = 0;
       Future<BindingDirection> direction(BindingDirection fallback) async =>
           await readDocumentBindingDirection(
@@ -43,6 +43,11 @@ void main() {
         await direction(BindingDirection.rightToLeft),
         BindingDirection.rightToLeft,
       );
+      pdfDirection = null;
+      expect(
+        await direction(BindingDirection.leftToRight),
+        BindingDirection.leftToRight,
+      );
       await settings.saveDocumentBindingDirection(
         key,
         BindingDirection.leftToRight,
@@ -52,7 +57,7 @@ void main() {
         await direction(BindingDirection.rightToLeft),
         BindingDirection.leftToRight,
       );
-      expect(reads, 2);
+      expect(reads, 3);
     },
   );
 

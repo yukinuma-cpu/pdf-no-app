@@ -31,6 +31,8 @@ String? pdfEditRestriction(Object error) {
   return switch (pdfErrorCode(error)) {
     'signed' || 'digitally_signed' => signedPdfMessage,
     'encrypted' => protectedPdfMessage,
+    'imposition_content_limit' =>
+      '面付けできるページ内容の容量を超えました。ページ数やページ内容を減らした PDF でお試しください。',
     _ when error.toString().contains('encrypted PDFs cannot be edited') =>
       protectedPdfMessage,
     _ => null,
