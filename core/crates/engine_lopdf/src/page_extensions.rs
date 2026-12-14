@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,29 @@ use crate::{add_object, invalid, page_labels, page_tree, verify_page_count, Lopd
 const SPLIT_LIMIT: usize = 10_000;
 
 impl LopdfEditor {
+    /// Counts form widgets and non-link annotations omitted by page exports.
+    pub fn omitted_page_annotations(
+        &self,
+        pages: &[usize],
+    ) -> Result<BTreeMap<String, usize>, EditError> {
+        let mut counts = BTreeMap::new();
+        for id in self.selected(pages)? {
+            let page = self.document.get_dictionary(id).map_err(invalid)?;
+            for (_, annotation) in read_annotations(&self.document, page)? {
+                let subtype = annotation
+                    .get_deref(b"Subtype", &self.document)
+                    .and_then(Object::as_name)
+                    .unwrap_or_default();
+                if subtype != b"Link" {
+                    *counts
+                        .entry(String::from_utf8_lossy(subtype).into_owned())
+                        .or_default() += 1;
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     /// Returns the number of form widgets omitted from the copies.
     pub fn duplicate(&mut self, pages: &[usize]) -> Result<usize, EditError> {
         let selected = self.selected(pages)?;

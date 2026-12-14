@@ -891,6 +891,59 @@ fn duplicate_copies_annotations_and_repairs_relationships() -> TestResult {
 }
 
 #[test]
+fn page_export_reports_omitted_form_widgets_and_ink() -> TestResult {
+    let mut input = fixture(&[100, 200], "Helvetica");
+    let page_id = input.get_pages()[&1];
+    let rect = vec![0.into(), 0.into(), 20.into(), 20.into()];
+    let widget = input.add_object(dictionary! {
+        "Subtype" => "Widget", "FT" => "Tx", "P" => page_id,
+        "T" => Object::string_literal("Name"), "V" => Object::string_literal("Sample"),
+        "Rect" => rect.clone(),
+    });
+    input.catalog_mut()?.set(
+        "AcroForm",
+        dictionary! { "Fields" => vec![Object::Reference(widget)] },
+    );
+    let ink = input.add_object(dictionary! {
+        "Subtype" => "Ink", "Rect" => rect.clone(),
+        "InkList" => vec![Object::Array(vec![0.into(), 0.into(), 10.into(), 10.into()])],
+    });
+    let link = input.add_object(dictionary! {
+        "Subtype" => "Link", "Rect" => rect,
+        "A" => dictionary! { "S" => "URI", "URI" => Object::string_literal("https://example.com") },
+    });
+    let annots = input.add_object(vec![
+        Object::Reference(widget),
+        Object::Reference(ink),
+        Object::Reference(link),
+    ]);
+    input.get_dictionary_mut(page_id)?.set("Annots", annots);
+    let mut editor = LopdfEditor::from_bytes(&bytes(&mut input)?)?;
+    let counts = [("Ink".to_owned(), 1), ("Widget".to_owned(), 1)].into();
+    assert_eq!(editor.omitted_page_annotations(&[0])?, counts);
+    assert!(editor.omitted_page_annotations(&[1])?.is_empty());
+    editor.reorder_pages(&[1, 0])?;
+    assert_eq!(editor.omitted_page_annotations(&[1])?, counts);
+
+    let extracted = editor.extract_pages(&[1])?;
+    let merged = LopdfEditor::merge(&[&editor, &editor])?;
+    let directory = tempfile::tempdir()?;
+    let range = 1..2;
+    let parts = editor.split(std::slice::from_ref(&range), directory.path(), "part")?;
+    let part = LopdfEditor::open(&parts[0])?;
+    for (output, page_index) in [(&extracted, 0), (&merged, 1), (&part, 0)] {
+        let document = output.document();
+        assert!(!document.catalog()?.has(b"AcroForm"));
+        let id = output.select_page_ids(&[page_index])?[0];
+        let annotations = document.get_dictionary(id)?.get(b"Annots")?.as_array()?;
+        assert_eq!(annotations.len(), 1);
+        let (_, annotation) = document.dereference(&annotations[0])?;
+        assert_eq!(annotation.as_dict()?.get(b"Subtype")?.as_name()?, b"Link");
+    }
+    Ok(())
+}
+
+#[test]
 fn split_preserves_existing_outputs_and_validates_every_part() -> TestResult {
     let directory = tempfile::tempdir()?;
     let existing = directory.path().join("sample (1).pdf");
