@@ -606,7 +606,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         } on PlatformException catch (error) {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
-          } else {
+          } else if (!await _reviewFailedOpen(document, error)) {
             _fileError(error);
           }
         } catch (_) {
@@ -630,6 +630,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _refreshRecent();
         if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
       }
+    }
+  }
+
+  Future<bool> _reviewFailedOpen(
+    PickedDocument document,
+    PlatformException error,
+  ) async {
+    if (!mounted || error.code == 'cancelled') return false;
+    try {
+      return await reviewPendingWriteBack(
+        context,
+        widget.services.fileAccess,
+        document.documentKey,
+      );
+    } on PlatformException {
+      return false;
     }
   }
 

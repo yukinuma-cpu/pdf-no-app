@@ -99,6 +99,56 @@ void main() {
     expect(saves, 2);
   });
 
+  for (final bytes in [1024, 8 * 1024 * 1024]) {
+    testWidgets('continuous activity respects the deadline for $bytes bytes', (
+      tester,
+    ) async {
+      final delay = EditAutosave.delayForSize(bytes);
+      final deadline = EditAutosave.minGapForSize(bytes);
+      final firstSave = Completer<void>();
+      var saves = 0;
+      final tracker = EditAutosave(
+        delay: delay,
+        minGap: deadline,
+        save: () async {
+          if (++saves == 1) await firstSave.future;
+        },
+        clear: () async {},
+        onError: () => fail('unexpected error'),
+      );
+      addTearDown(() async {
+        if (!firstSave.isCompleted) firstSave.complete();
+        await tracker.close(clear: false);
+      });
+
+      Future<void> keepUsingEditor() async {
+        for (
+          var elapsed = Duration.zero;
+          elapsed < deadline - const Duration(seconds: 1);
+          elapsed += const Duration(seconds: 1)
+        ) {
+          await tester.pump(const Duration(seconds: 1));
+          tracker.activity();
+        }
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      tracker.changed();
+      await keepUsingEditor();
+      expect(saves, 1);
+      tracker.changed();
+      await keepUsingEditor();
+      expect(saves, 1);
+      tracker.activity();
+      firstSave.complete();
+      await tester.pump();
+      expect(saves, 2);
+      await tester.pump(deadline);
+      expect(saves, 2);
+      await tracker.close(clear: false);
+    });
+  }
+
   test(
     'takes a checkpoint, detects original updates and discards only the draft',
     () async {

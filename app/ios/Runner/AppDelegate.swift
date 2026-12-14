@@ -572,11 +572,18 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
             self.defaults.removeObject(forKey: try self.storageKey(key))
           }
         case "recoverWriteBack":
-          return try self.hasPendingWrite(key) ? "needs_review" : nil
+          return try self.recoverWriteBack(key)
         default:
           break
         }
         return nil
+      }
+    case "copyWriteBackBackup":
+      runIO(result) {
+        let key = try self.string("documentKey", in: arguments)
+        let path = try self.string("directory", in: arguments)
+        let directory = try Self.appFile(URL(fileURLWithPath: path, isDirectory: true))
+        return try self.copyWriteBackBackup(key, to: directory)
       }
     default:
       result(FlutterMethodNotImplemented)
@@ -1045,15 +1052,19 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return support.appendingPathComponent("writeback-" + id, isDirectory: true)
   }
 
-  private func hasPendingWrite(_ key: String) throws -> Bool {
-    let support = try writeBackSupport()
-    let directory = backupDirectory(key, in: support)
+  private func readWriteBackMetadata(_ key: String, in directory: URL) -> WriteBackMetadata? {
     let metadataURL = directory.appendingPathComponent("metadata.json")
     if let data = try? Data(contentsOf: metadataURL),
       let metadata = try? JSONDecoder().decode(WriteBackMetadata.self, from: data),
       metadata.documentKey == key {
-      return true
+      return metadata
     }
+    return nil
+  }
+
+  private func hasPendingWrite(_ key: String) throws -> Bool {
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
     // A missing or damaged manifest cannot authorize clearing a known backup.
     if files.fileExists(atPath: directory.path) { return true }
     // Legacy UUID directories have no key. Keep access while any legacy original remains.
@@ -1063,6 +1074,55 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         UUID(uuidString: String(name.dropFirst("writeback-".count))) != nil &&
         files.fileExists(atPath: url.appendingPathComponent("original.pdf").path)
     }
+  }
+
+  private func recoverWriteBack(_ key: String) throws -> String? {
+    guard try hasPendingWrite(key) else { return nil }
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
+    guard let metadata = readWriteBackMetadata(key, in: directory),
+          let access = try? acquire(key)
+    else { return "needs_review" }
+    defer { access.close() }
+
+    var matches = false
+    func inspect(_ url: URL) {
+      matches = Self.matchesWriteBack(url, original: metadata.original, candidate: metadata.candidate)
+    }
+    if access.scoped {
+      var error: NSError?
+      NSFileCoordinator().coordinate(readingItemAt: access.url, options: [],
+                                     error: &error, byAccessor: inspect)
+      if error != nil { return "needs_review" }
+    } else {
+      inspect(access.url)
+    }
+    guard matches else { return "needs_review" }
+    do {
+      try files.removeItem(at: directory)
+    } catch {
+      return "needs_review"
+    }
+    return try hasPendingWrite(key) ? "needs_review" : nil
+  }
+
+  static func matchesWriteBack(_ url: URL, original: Fingerprint, candidate: Fingerprint) -> Bool {
+    guard let current = try? fingerprint(url) else { return false }
+    return current == original || current == candidate
+  }
+
+  private func copyWriteBackBackup(_ key: String, to directory: URL) throws -> Bool {
+    let pending = backupDirectory(key, in: try writeBackSupport())
+    let backup = pending.appendingPathComponent("original.pdf")
+    guard let metadata = readWriteBackMetadata(key, in: pending) else { return false }
+    let snapshot = directory.appendingPathComponent("original-backup.pdf")
+    return try Self.copyVerifiedBackup(backup, to: snapshot, expected: metadata.original)
+  }
+
+  static func copyVerifiedBackup(_ backup: URL, to snapshot: URL, expected: Fingerprint) throws -> Bool {
+    guard (try? fingerprint(backup)) == expected else { return false }
+    try FileManager.default.copyItem(at: backup, to: snapshot)
+    return try fingerprint(snapshot) == expected
   }
 
   private func requireResolved(_ key: String) throws {
@@ -1127,17 +1187,18 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try backupDirectory.setResourceValues(values)
-    try files.copyItem(at: original, to: backup)
-    try synchronize(backup)
-    guard try Self.fingerprint(backup) == before else {
-      throw AccessError("original_changed", "The original PDF changed during editing")
-    }
     let metadataURL = backupDirectory.appendingPathComponent("metadata.json")
     let metadata = WriteBackMetadata(documentKey: key, original: before, candidate: candidate)
     try JSONEncoder().encode(metadata).write(to: metadataURL, options: .atomic)
     try synchronize(metadataURL)
     try synchronize(backupDirectory, directory: true)
     try synchronize(support, directory: true)
+    try files.copyItem(at: original, to: backup)
+    try synchronize(backup)
+    guard try Self.fingerprint(backup) == before else {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+    try synchronize(backupDirectory, directory: true)
 
     var replacementStarted = false
     do {

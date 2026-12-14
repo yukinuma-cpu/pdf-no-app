@@ -42,33 +42,10 @@ Future<AnnotationEditResult?> editAnnotations(
   ValueNotifier<PdfDocument>? preview;
   String? previewPath;
   try {
-    final writable = restored == null && await access.canWrite(documentKey);
-    final recovery = restored == null
-        ? await access.recoverWriteBack(documentKey)
-        : WriteBackRecoveryResult.resolved;
-    if (!context.mounted) {
-      return null;
-    }
-    if (recovery == WriteBackRecoveryResult.needsReview) {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          title: const Text('前回の保存が中断されました'),
-          scrollable: true,
-          content: const Text(
-            '元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('閉じる'),
-            ),
-          ],
-        ),
-      );
-      return null;
-    }
+    final writable = restored == null
+        ? await checkPdfWriteAccess(context, access, documentKey)
+        : false;
+    if (writable == null || !context.mounted) return null;
 
     final temporary = await temporaryDirectory();
     final working = directory = await temporary.createTemp('annotations-');

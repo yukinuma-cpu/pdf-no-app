@@ -296,8 +296,8 @@ class EditAutosave with WidgetsBindingObserver {
   final VoidCallback? _onClose;
   final Duration delay;
 
-  /// Minimum time between foreground saves, to bound flash writes on large
-  /// documents. Moving to the background still saves at once.
+  /// Minimum time between foreground save starts and deadline for dirty edits.
+  /// Moving to the background still requests a save immediately.
   final Duration minGap;
   final _sinceSave = Stopwatch();
   static Duration delayForSize(int bytes) =>
@@ -306,6 +306,7 @@ class EditAutosave with WidgetsBindingObserver {
       Duration(seconds: bytes < 8 * 1024 * 1024 ? 30 : 180);
   Future<bool> Function()? prepare;
   Timer? _timer;
+  Timer? _deadline;
   Future<void>? _active;
   int _generation = 0;
   int _saved = 0;
@@ -318,6 +319,9 @@ class EditAutosave with WidgetsBindingObserver {
   void changed() {
     if (_closed) return;
     _generation++;
+    if (minGap > Duration.zero) {
+      _deadline ??= Timer(minGap, () => unawaited(flush()));
+    }
     activity();
   }
 
@@ -327,7 +331,9 @@ class EditAutosave with WidgetsBindingObserver {
     if (_background) {
       unawaited(flush());
     } else {
-      _flushAfterSave = false;
+      // Activity can defer an idle save, even while a save is in progress.
+      // An expired deadline stays queued until that save finishes.
+      if (_deadline?.isActive != false) _flushAfterSave = false;
       var wait = delay;
       if (_sinceSave.isRunning) {
         final gap = minGap - _sinceSave.elapsed;
@@ -345,7 +351,12 @@ class EditAutosave with WidgetsBindingObserver {
       await active;
       return;
     }
+    _deadline?.cancel();
+    _deadline = null;
     final generation = _generation;
+    _sinceSave
+      ..reset()
+      ..start();
     final active =
         Future<void>.sync(() async {
           if (await prepare?.call() != false) await _save();
@@ -353,9 +364,6 @@ class EditAutosave with WidgetsBindingObserver {
           (_) {
             _saved = generation;
             _reported = false;
-            _sinceSave
-              ..reset()
-              ..start();
           },
           onError: (Object error, StackTrace _) {
             if (_closed) return;
@@ -394,6 +402,7 @@ class EditAutosave with WidgetsBindingObserver {
   Future<void> close({required bool clear}) async {
     _closed = true;
     _timer?.cancel();
+    _deadline?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     await _active;
     _onClose?.call();
