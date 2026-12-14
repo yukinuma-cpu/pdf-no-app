@@ -606,7 +606,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         } on PlatformException catch (error) {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
-          } else if (!await _reviewFailedOpen(document, error)) {
+          } else if (!await _reviewFailedOpen(document, error) && mounted) {
             _fileError(error);
           }
         } catch (_) {
