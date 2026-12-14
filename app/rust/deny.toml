@@ -1,0 +1,7 @@
+# Advisory check for the app-side Rust library (licenses and sources are
+# checked on core/, whose dependencies the app library shares).
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"

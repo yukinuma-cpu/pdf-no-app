@@ -2,6 +2,10 @@
 
 関連 Issue は #133（配布署名の開発側）と #95（配布物の点検）。
 
+- CI の外部 Actions は、確認済みのバージョンをコミット SHA で固定する。配布候補では FRB 生成器のキャッシュを使わない。
+- Android と iOS の署名ジョブは GitHub Environment `release-candidate` を使用する。オーナーにはデプロイ元を `main` に限定し、承認者を設定することを推奨する。
+- Android の Gradle Wrapper は、ダウンロードした Gradle 9.5.0 配布 ZIP を SHA-256 で検証する。
+
 ## GitHub Actions Secrets
 
 Android は次の 4 件を登録する。Play Console に登録する upload 証明書に対応する鍵を使用する。
