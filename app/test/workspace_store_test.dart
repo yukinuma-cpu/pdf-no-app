@@ -50,6 +50,87 @@ class _DelayedFileAccess extends FakeFileAccess {
 }
 
 void main() {
+  const backupKey = 'content://documents/backup';
+  const reviewTitle = '前回の保存が中断されました';
+
+  testWidgets('offers backup review when opening a PDF times out', (
+    tester,
+  ) async {
+    final access = _DelayedFileAccess()
+      ..onOpen = (_) async {
+        throw TimeoutException('PDF open timed out');
+      }
+      ..nextSelection = [
+        const PickedDocument(documentKey: backupKey, displayName: 'Backup.pdf'),
+      ]
+      ..pendingWriteBackReviews.add(backupKey);
+    await tester.pumpWidget(
+      PdfNoApp(
+        services: AppServices(
+          history: InMemoryHistoryRepository(),
+          fileAccess: access,
+          settings: InMemorySettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    await tester.pumpAndSettle();
+    expect(find.text(reviewTitle), findsOneWidget);
+    expect(find.text('バックアップを書き出す'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('PDFを開けませんでした。'), findsNothing);
+  });
+
+  for (final needsReview in [true, false]) {
+    testWidgets('workspace read error offers backup review ($needsReview)', (
+      tester,
+    ) async {
+      final access = _DelayedFileAccess()
+        ..onOpen = (_) async => throw PlatformException(code: 'not_found');
+      if (needsReview) access.pendingWriteBackReviews.add(backupKey);
+      final ids = counterIdGen();
+      final store = _MemoryStore()
+        ..saved = WorkspaceSnapshot(
+          Workspace.empty(ids).openDocument(backupKey, ids),
+          {backupKey: 'Backup.pdf'},
+        );
+      await tester.pumpWidget(
+        PdfNoApp(
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            fileAccess: access,
+            settings: InMemorySettingsStore(),
+            workspaceStore: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('続きから（1 タブ）'));
+      await tester.pumpAndSettle();
+      expect(find.text('PDFを読み込めませんでした。'), findsOneWidget);
+      expect(find.text('再試行'), findsOneWidget);
+      final review = find.text('バックアップを確認');
+      expect(review, findsOneWidget);
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+
+      if (needsReview) {
+        expect(find.text(reviewTitle), findsOneWidget);
+        expect(find.text('バックアップを書き出す'), findsOneWidget);
+        await tester.tap(find.text('閉じる'));
+      } else {
+        expect(find.text(reviewTitle), findsNothing);
+        expect(find.text('確認が必要なバックアップはありません。'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   test('round trips split, floating state, positions and focus', () async {
     final dir = await Directory.systemTemp.createTemp('workspace-store');
     addTearDown(() => dir.delete(recursive: true));
