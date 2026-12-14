@@ -211,6 +211,7 @@ internal class FileAccessChannel(
         }
         when (call.method) {
             "openForRead", "close", "isAccessible", "canWrite", "writeBack", "recoverWriteBack",
+            "copyWriteBackBackup",
             "persistedDocumentKeys", "forget" -> runIo(result) {
                 when (call.method) {
                     "close" -> descriptors.remove(argument(call, "handleId"))?.close()
@@ -244,6 +245,9 @@ internal class FileAccessChannel(
                 call.argument<String>("expectedOriginal")?.let { appFile(File(it)) },
             )
             "recoverWriteBack" -> if (uri.scheme == "file") null else recover(uri)
+            "copyWriteBackBackup" -> copyWriteBackBackup(
+                uri, appFile(File(argument(call, "directory"))),
+            )
             "forget" -> forget(uri)
             else -> error("Unexpected file access operation")
         }
@@ -834,6 +838,18 @@ internal class FileAccessChannel(
     private fun needsReview() =
         AccessError("needs_review", "The PDF and its write-back backup need review")
 
+    private fun copyWriteBackBackup(uri: Uri, directory: File): Boolean {
+        if (uri.scheme != "content") return false
+        val pending = pendingWrite(uri)
+        val original = readJournal(pending)?.original ?: return false
+        if (!pending.backup.isFile || pending.backup.inputStream().use(::fingerprint) != original) {
+            return false
+        }
+        val snapshot = File(directory, "original-backup.pdf")
+        atomicCopy(snapshot) { pending.backup.inputStream() }
+        return snapshot.inputStream().use(::fingerprint) == original
+    }
+
     private fun requireResolved(uri: Uri) {
         if (recover(uri) == "needs_review") throw needsReview()
     }
@@ -852,8 +868,8 @@ internal class FileAccessChannel(
             clearPending(pending)
             return null
         }
-        requireGrant(uri)
         val current = try {
+            requireGrant(uri)
             input(uri).use(::fingerprint)
         } catch (_: Exception) {
             null
@@ -871,9 +887,9 @@ internal class FileAccessChannel(
             RecoveryAction.NEEDS_REVIEW -> return "needs_review"
             RecoveryAction.RESTORE -> Unit
         }
-        requireGrant(uri, write = true)
         val restoring = journal.copy(state = WriteState.restoring)
         try {
+            requireGrant(uri, write = true)
             if (pending.backup.inputStream().use(::fingerprint) != journal.original) {
                 return "needs_review"
             }
@@ -886,9 +902,8 @@ internal class FileAccessChannel(
             writeVerified(uri, pending.backup, journal.original) {
                 beginVerification(pending, restoring, WriteState.verifyingRestore)
             }
-        } catch (error: AccessError) {
-            if (error.code == "verify_failed" || error.code == "needs_review") return "needs_review"
-            throw error
+        } catch (_: Exception) {
+            return "needs_review"
         }
         finishWrite(pending, restoring)
         return null

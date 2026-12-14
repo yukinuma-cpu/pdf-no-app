@@ -16,7 +16,7 @@ runs:
     - name: Restore FRB code generator and cargo-expand
       id: cache
       if: inputs.use-cache == 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           ~/.cargo/bin/flutter_rust_bridge_codegen
@@ -48,7 +48,7 @@ runs:
       run: python3 ../tool/gen_third_party_licenses.py
     - name: Save FRB code generator and cargo-expand
       if: success() && inputs.use-cache == 'true' && inputs.save-cache == 'true' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           ~/.cargo/bin/flutter_rust_bridge_codegen

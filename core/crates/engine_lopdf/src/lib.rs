@@ -10,6 +10,7 @@ mod validation;
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use lopdf::{dictionary, Dictionary, Document, LoadOptions, Object, ObjectId};
@@ -18,12 +19,33 @@ use pdfapp_core::recovery;
 
 use page_tree::{PageTree, INHERITED};
 
+// Direction is optional during rendering, so keep its extra mobile memory use small.
+const READING_DIRECTION_MAX_INPUT: u64 = 8 * 1024 * 1024;
+const READING_DIRECTION_MAX_STREAM: usize = 256 * 1024;
+
 /// Returns the explicit right-to-left reading preference, if present.
 pub fn pdf_reading_direction(path: &Path) -> Option<&'static str> {
-    // lopdf loads the whole file to resolve references, including object streams.
-    // Reuse the strict reader without doing the editor's page-tree traversal.
-    let bytes = fs::read(path).ok()?;
-    let document = load(&bytes).ok()?;
+    let file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > READING_DIRECTION_MAX_INPUT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(READING_DIRECTION_MAX_INPUT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > READING_DIRECTION_MAX_INPUT {
+        return None;
+    }
+    let document = load_with_options(
+        &bytes,
+        LoadOptions {
+            strict: true,
+            max_decompressed_size: Some(READING_DIRECTION_MAX_STREAM),
+            ..LoadOptions::default()
+        },
+    )
+    .ok()?;
     let preferences = document
         .catalog()
         .ok()?
@@ -506,10 +528,16 @@ fn blank_page(root: ObjectId, width: f32, height: f32) -> Result<Dictionary, Edi
     })
 }
 fn load(bytes: &[u8]) -> Result<Document, EditError> {
-    let options = LoadOptions {
-        strict: true,
-        ..LoadOptions::default()
-    };
+    load_with_options(
+        bytes,
+        LoadOptions {
+            strict: true,
+            ..LoadOptions::default()
+        },
+    )
+}
+
+fn load_with_options(bytes: &[u8], options: LoadOptions) -> Result<Document, EditError> {
     let document = Document::load_mem_with_options(bytes, options).map_err(|err| match err {
         lopdf::Error::Decryption(_) => EditError::Encrypted,
         _ => invalid(err),

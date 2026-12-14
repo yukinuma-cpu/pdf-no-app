@@ -171,6 +171,24 @@ void main() {
     );
   });
 
+  test(
+    'requests a verified backup copy without opening the original',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'copyWriteBackBackup');
+        expect(call.arguments, {
+          'documentKey': key,
+          'directory': '/tmp/recovery',
+        });
+        return true;
+      });
+      expect(await access.copyWriteBackBackup(key, '/tmp/recovery'), isTrue);
+
+      messenger.setMockMethodCallHandler(channel, (_) async => false);
+      expect(await access.copyWriteBackBackup(key, '/tmp/recovery'), isFalse);
+    },
+  );
+
   test('preserves needs_review when native forget protects a backup', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'forget');

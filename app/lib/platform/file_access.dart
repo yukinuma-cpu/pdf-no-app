@@ -47,8 +47,11 @@ abstract class FileAccessApi {
   Future<bool> canWrite(String documentKey);
   Future<void> exportPdf(String sourcePath);
 
-  /// Check and, when safe, recover an interrupted Android SAF write.
+  /// Check and, when safe, resolve an interrupted write-back.
   Future<WriteBackRecoveryResult> recoverWriteBack(String documentKey);
+
+  /// Write a verified original-backup.pdf into a caller-owned temp directory.
+  Future<bool> copyWriteBackBackup(String documentKey, String directory);
   Future<List<String>> persistedDocumentKeys();
   Future<void> forget(String documentKey);
 }
@@ -128,6 +131,17 @@ class FileAccess implements FileAccessApi, ImagePickerApi, DocumentScannerApi {
   @override
   Future<void> exportPdf(String sourcePath) =>
       _channel.invokeMethod<void>('exportPdf', {'sourcePath': sourcePath});
+
+  @override
+  Future<bool> copyWriteBackBackup(
+    String documentKey,
+    String directory,
+  ) async =>
+      await _channel.invokeMethod<bool>('copyWriteBackBackup', {
+        'documentKey': documentKey,
+        'directory': directory,
+      }) ??
+      false;
 
   @override
   Future<void> writeBack(

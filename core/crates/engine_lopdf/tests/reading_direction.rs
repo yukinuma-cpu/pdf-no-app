@@ -65,3 +65,16 @@ fn ignores_broken_and_encrypted_files() -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn skips_reading_direction_for_large_files() -> Result<(), Box<dyn Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("large.pdf");
+    let mut document = fixture(Some("R2L"));
+    document.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        vec![0; 8 * 1024 * 1024],
+    ));
+    assert_eq!(save_and_read(document, &path)?, None);
+    Ok(())
+}
