@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../src/rust/api/editor_api.dart';
 import 'edit_autosave.dart';
 import 'page_edit_dialogs.dart';
 import 'page_edit_files.dart';
@@ -43,6 +44,38 @@ Future<bool> confirmPageAction(
 Future<bool> confirmPdfOverwrite(BuildContext context) =>
     confirmPageAction(context, '元の PDF を上書きしますか？', '上書き保存');
 
+Future<bool> confirmOmittedPageAnnotations(
+  BuildContext context,
+  Iterable<OmittedPageAnnotation> omissions,
+) async {
+  if (!context.mounted) return false;
+  final counts = <String, int>{};
+  for (final omission in omissions) {
+    final label = switch (omission.subtype) {
+      'Widget' => 'フォーム欄（入力値を含む）',
+      'Ink' => '手書き注釈（手書き署名を含む）',
+      'FreeText' => 'テキスト注釈',
+      'Text' => '付箋',
+      'Highlight' => 'ハイライト',
+      'Stamp' => 'スタンプ',
+      'Line' || 'Square' || 'Circle' || 'Polygon' || 'PolyLine' => '図形注釈',
+      'Popup' => 'ポップアップ注釈',
+      _ => 'その他の注釈',
+    };
+    final int added = omission.count;
+    counts.update(label, (count) => count + added, ifAbsent: () => added);
+  }
+  if (counts.isEmpty) return true;
+  return confirmPageAction(
+    context,
+    '出力先に引き継がれない項目があります',
+    '続行',
+    detail: [
+      for (final entry in counts.entries) '${entry.key} ${entry.value} 件',
+    ].join('\n'),
+  );
+}
+
 Future<String?> askPdfName(BuildContext context, String suggested) async =>
     (await askPdfSaveOptions(context, suggested, canProtect: false))?.name;
 
@@ -54,6 +87,7 @@ class PageOrganizer extends StatefulWidget {
     required this.thumbnail,
     required this.onSaveAs,
     required this.onExtract,
+    this.inspectExport,
     this.onOverwrite,
     this.onSplit,
     this.onCrop,
@@ -66,6 +100,8 @@ class PageOrganizer extends StatefulWidget {
   final Future<void> Function(PdfSaveOptions options) onSaveAs;
   final Future<void> Function(List<int> pages, PdfSaveOptions options)
   onExtract;
+  final Future<List<OmittedPageAnnotation>> Function(List<int> pages)?
+  inspectExport;
   final Future<void> Function(List<PageRange> ranges, PdfSaveOptions options)?
   onSplit;
   final Future<CropChoice?> Function(BuildContext context, int page)? onCrop;
@@ -173,6 +209,13 @@ class _PageOrganizerState extends State<PageOrganizer> {
         onPressed: _busy ? null : action,
       );
 
+  Future<bool> _confirmExport(List<int> pages) async {
+    final inspect = widget.inspectExport;
+    if (inspect == null) return true;
+    final omissions = await inspect(pages);
+    return mounted && await confirmOmittedPageAnnotations(context, omissions);
+  }
+
   Future<void> _edit(_PageAction action, List<int> selected) async {
     switch (action) {
       case _PageAction.duplicate:
@@ -188,6 +231,11 @@ class _PageOrganizerState extends State<PageOrganizer> {
         if (ranges == null || !mounted) {
           return;
         }
+        final pages = {
+          for (final range in ranges)
+            for (var page = range.start; page < range.end; page++) page,
+        };
+        if (!await _confirmExport(pages.toList()) || !mounted) return;
         final options = await askPdfSaveOptions(
           context,
           widget.title,
@@ -361,6 +409,10 @@ class _PageOrganizerState extends State<PageOrganizer> {
                   Icons.file_download_outlined,
                   hasSelection
                       ? () => _run(() async {
+                          if (!await _confirmExport(selected) ||
+                              !context.mounted) {
+                            return;
+                          }
                           final options = await askPdfSaveOptions(
                             context,
                             '抽出_${widget.title}',

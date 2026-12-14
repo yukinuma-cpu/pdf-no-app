@@ -8,12 +8,74 @@ import 'package:pdf_no_app/editor/page_edit_flow.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
 import 'package:pdf_no_app/editor/page_ranges.dart';
+import 'package:pdf_no_app/src/rust/api/editor_api.dart';
 
 Finder iconButton(String label) => find.byWidgetPredicate(
   (widget) => widget is IconButton && widget.tooltip == label,
 );
 
 void main() {
+  for (final split in [false, true]) {
+    testWidgets('warns before naming an ${split ? 'split' : 'extract'}', (
+      tester,
+    ) async {
+      final inspected = <List<int>>[];
+      var saved = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PageOrganizer(
+            title: 'test.pdf',
+            history: PageHistory(3),
+            thumbnail: (_) => const SizedBox.shrink(),
+            onSaveAs: (_) async {},
+            onExtract: (_, _) async => saved++,
+            onSplit: (_, _) async => saved++,
+            inspectExport: (pages) async {
+              inspected.add(pages);
+              return [
+                OmittedPageAnnotation(subtype: 'Widget', count: 1),
+                OmittedPageAnnotation(subtype: 'Ink', count: 2),
+              ];
+            },
+          ),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> start() async {
+        if (split) {
+          await tap(find.byTooltip('ページ操作'));
+          await tap(find.text('分割…'));
+          await tester.enterText(find.byType(TextFormField), '2, 2-3');
+          await tap(find.widgetWithText(FilledButton, '次へ'));
+        } else {
+          await tap(iconButton('選択ページを抽出'));
+        }
+        expect(find.textContaining('フォーム欄（入力値を含む） 1 件'), findsOneWidget);
+        expect(find.textContaining('手書き注釈（手書き署名を含む） 2 件'), findsOneWidget);
+        expect(find.text('ファイル名'), findsNothing);
+      }
+
+      if (!split) {
+        await tap(find.byKey(const ValueKey('organizer-page-1')));
+      }
+      await start();
+      await tap(find.text('キャンセル'));
+      expect(find.text('ファイル名'), findsNothing);
+      expect(saved, 0);
+      await start();
+      await tap(find.widgetWithText(FilledButton, '続行'));
+      expect(find.text('ファイル名'), findsOneWidget);
+      await tap(find.widgetWithText(FilledButton, '保存'));
+      expect(saved, 1);
+      final expected = split ? [1, 2] : [1];
+      expect(inspected, [expected, expected]);
+    });
+  }
+
   for (final exit in ['Android', 'iOS', 'AppBar', 'save', 'clean', 'removed']) {
     testWidgets('organizer exit: $exit', (tester) async {
       final dir = Directory.systemTemp.createTempSync('organizer-exit-');

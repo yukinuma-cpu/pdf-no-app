@@ -265,6 +265,13 @@ Future<OrganizerResult?> organizePdf(
               notifyExcludedWidgets(excluded);
             }
           },
+          inspectExport: (pages) async {
+            late List<OmittedPageAnnotation> omissions;
+            await writePageEdits(source.path, history.edits, (editor) async {
+              omissions = await editor.omittedPageAnnotations(pages: pages);
+            });
+            return omissions;
+          },
           onExtract: (pages, options) async {
             final output = await directory.createTemp('extract-');
             try {
@@ -425,14 +432,22 @@ Future<PickedDocument?> pickAndMergePdfs(
   if (accepted != true || !context.mounted) {
     return null;
   }
-  final inputs = <OpenedDocument>[];
+  final temporary = await getTemporaryDirectory();
+  final directory = await temporary.createTemp('merge-');
+  final paths = <String>[];
+  final omissions = <OmittedPageAnnotation>[];
   try {
     for (final item in order) {
-      final input = await access.openForRead(item.documentKey);
-      inputs.add(input);
+      final input = File('${directory.path}/${paths.length}.pdf');
+      await copyPdfForEditing(access, item.documentKey, input);
+      paths.add(input.path);
       try {
         final editor = await EditorSession.open(path: input.path);
-        editor.dispose();
+        try {
+          omissions.addAll(await editor.omittedPageAnnotations());
+        } finally {
+          editor.dispose();
+        }
       } catch (error) {
         final message = pdfEditRestriction(error);
         if (message == null) rethrow;
@@ -447,16 +462,18 @@ Future<PickedDocument?> pickAndMergePdfs(
       }
       if (!context.mounted) return null;
     }
+    if (!context.mounted) return null;
+    if (!await confirmOmittedPageAnnotations(context, omissions) ||
+        !context.mounted) {
+      return null;
+    }
     final name = await askPdfName(context, '結合.pdf');
     if (name == null || !context.mounted) return null;
     return await createPdf(
       name,
-      (output) => mergePdfs(
-        paths: inputs.map((input) => input.path).toList(),
-        output: output,
-      ),
+      (output) => mergePdfs(paths: paths, output: output),
     );
   } finally {
-    await Future.wait(inputs.map((input) => access.close(input.handleId)));
+    await directory.delete(recursive: true);
   }
 }

@@ -12,6 +12,11 @@ pub struct EditorSession {
     editor: Mutex<LopdfEditor>,
 }
 
+pub struct OmittedPageAnnotation {
+    pub subtype: String,
+    pub count: u32,
+}
+
 impl EditorSession {
     pub fn open(path: String) -> Result<Self, String> {
         Self::open_in(path, None)
@@ -67,6 +72,26 @@ impl EditorSession {
             editor
                 .extract_pages(&indices(pages))?
                 .save(Path::new(&path))
+        })
+    }
+
+    /// None inspects all pages, as used for merge inputs.
+    pub fn omitted_page_annotations(
+        &self,
+        pages: Option<Vec<u32>>,
+    ) -> Result<Vec<OmittedPageAnnotation>, String> {
+        self.with_editor(|editor| {
+            let pages = pages
+                .map(indices)
+                .unwrap_or_else(|| (0..editor.page_count()).collect());
+            Ok(editor
+                .omitted_page_annotations(&pages)?
+                .into_iter()
+                .map(|(subtype, count)| OmittedPageAnnotation {
+                    subtype,
+                    count: u32::try_from(count).unwrap_or(u32::MAX),
+                })
+                .collect())
         })
     }
 
