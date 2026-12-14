@@ -203,7 +203,7 @@ void main() {
     final confirm = find.text('署名を破棄しますか？');
     await tester.tap(open);
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     expect(title, findsNothing);
     expect(confirm, findsNothing);
@@ -215,7 +215,7 @@ void main() {
       const Offset(40, 20),
     );
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     expect(confirm, findsOneWidget);
     await tester.tap(find.text('キャンセル'));

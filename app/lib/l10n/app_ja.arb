@@ -46,8 +46,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {count, plural, one{1 day ago} other{{count} days ago}}"
@@ -57,8 +56,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Resume ({count, plural, one{1 tab} other{{count} tabs}})"
@@ -68,8 +66,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Return to workspace ({count, plural, one{1 tab} other{{count} tabs}})"
@@ -79,13 +76,11 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "failures": {
         "type": "int",
-        "description": "Value for failures in this message.",
-        "format": "decimalPattern"
+        "description": "Value for failures in this message."
       }
     },
     "description": "UI message: Could not open {failures} of {total} shared files."
@@ -136,8 +131,7 @@
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {date}, {count, plural, one{1 entry} other{{count} entries}}"
@@ -147,8 +141,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {count, plural, one{1 day} other{{count} days}}"
@@ -192,8 +185,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Enter a whole number between 1 and {max}."
@@ -203,8 +195,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Enter a value between 1 and {max} mm."
@@ -214,13 +205,11 @@
     "placeholders": {
       "completed": {
         "type": "int",
-        "description": "Value for completed in this message.",
-        "format": "decimalPattern"
+        "description": "Value for completed in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     },
     "description": "UI message: {completed} / {total, plural, one{1 image} other{{total} images}}"
@@ -355,13 +344,11 @@
     "placeholders": {
       "pages": {
         "type": "int",
-        "description": "Value for pages in this message.",
-        "format": "decimalPattern"
+        "description": "Value for pages in this message."
       },
       "selected": {
         "type": "int",
-        "description": "Value for selected in this message.",
-        "format": "decimalPattern"
+        "description": "Value for selected in this message."
       }
     },
     "description": "UI message: {pages, plural, one{1 page} other{{pages} pages}} · {selected} selected"
@@ -406,8 +393,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Permanently delete {count, plural, one{1 item} other{{count} items}}, including all folder contents."
@@ -417,8 +403,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {count, plural, one{1 item} other{{count} items}} selected"
@@ -534,8 +519,7 @@
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {type}: {count}"
@@ -565,8 +549,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Delete {count, plural, one{1 page} other{{count} pages}}?"
@@ -576,8 +559,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Original page {page}"
@@ -587,8 +569,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Select page {page}"
@@ -598,8 +579,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "label": {
         "type": "String",
@@ -626,18 +606,15 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "saved": {
         "type": "int",
-        "description": "Value for saved in this message.",
-        "format": "decimalPattern"
+        "description": "Value for saved in this message."
       },
       "remaining": {
         "type": "int",
-        "description": "Value for remaining in this message.",
-        "format": "decimalPattern"
+        "description": "Value for remaining in this message."
       }
     },
     "description": "UI message: Exported {saved} of {total} files. {remaining} remaining."
@@ -702,8 +679,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Page {page}"
@@ -713,13 +689,11 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Page {page} of {total}"
@@ -729,8 +703,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Page number (1–{max})"
@@ -770,8 +743,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Searching ({count, plural, one{1 match} other{{count} matches}})"
@@ -781,8 +753,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {count, plural, one{1 match} other{{count} matches}}"
@@ -792,13 +763,11 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {index} / {count} matches"
@@ -832,8 +801,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Could not recognize text on page {page}."
@@ -843,13 +811,11 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     },
     "description": "UI message: Checking page {page} of {total}"
@@ -859,13 +825,11 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     },
     "description": "UI message: Recognizing text on page {page} of {total}"
@@ -875,8 +839,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Page {page}"
@@ -886,8 +849,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Skipped {count, plural, one{1 page} other{{count} pages}} with existing text."
@@ -1020,8 +982,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: Output: {count, plural, one{1 page} other{{count} pages}}"
@@ -1031,8 +992,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     },
     "description": "UI message: {count, plural, one{1 annotation was omitted} other{{count} annotations were omitted}}."
@@ -1042,8 +1002,7 @@
     "placeholders": {
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     },
     "description": "UI message: {bytes} B"
@@ -1057,8 +1016,7 @@
       },
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     },
     "description": "UI message: {amount} KB ({bytes} B)"
@@ -1072,8 +1030,7 @@
       },
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     },
     "description": "UI message: {amount} MB ({bytes} B)"
@@ -1138,8 +1095,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Enter {max, plural, one{1 character} other{{max} characters}} or fewer."
@@ -1218,8 +1174,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Use {max} characters or fewer."
@@ -1242,8 +1197,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Enter a range between 1 and {max}."
@@ -1329,8 +1283,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     },
     "description": "UI message: Autosave supports {max} drafts at a time. Save or close another draft to resume autosaving."
@@ -1390,13 +1343,11 @@
     "placeholders": {
       "completed": {
         "type": "int",
-        "description": "Value for completed in this message.",
-        "format": "decimalPattern"
+        "description": "Value for completed in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     },
     "description": "UI message: {completed} / {total, plural, one{1 page} other{{total} pages}}"
@@ -1406,8 +1357,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     },
     "description": "UI message: Page {page}"
@@ -1431,13 +1381,11 @@
       },
       "width": {
         "type": "int",
-        "description": "Value for width in this message.",
-        "format": "decimalPattern"
+        "description": "Value for width in this message."
       },
       "opacity": {
         "type": "int",
-        "description": "Value for opacity in this message.",
-        "format": "decimalPattern"
+        "description": "Value for opacity in this message."
       }
     },
     "description": "UI message: {color}, {widthLabel} {width} pt, opacity {opacity}%"
@@ -1460,8 +1408,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     },
     "description": "UI message: Move preset {index} up"
@@ -1471,8 +1418,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     },
     "description": "UI message: Move preset {index} down"
@@ -1482,8 +1428,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     },
     "description": "UI message: Delete preset {index}"
@@ -1510,8 +1455,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       },
       "color": {
         "type": "String",
@@ -1548,12 +1492,10 @@
     "placeholders": {
       "current": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "Current position or number of items used."
       },
       "total": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "Total number of items or maximum allowed."
       }
     }
@@ -1564,7 +1506,6 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "One-based PDF page number."
       }
     }
@@ -1648,8 +1589,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Size in points.",
-        "format": "decimalPattern"
+        "description": "Size in points."
       }
     }
   },
@@ -1659,8 +1599,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Percentage as an integer between zero and 100.",
-        "format": "decimalPattern"
+        "description": "Percentage as an integer between zero and 100."
       }
     }
   },
@@ -1670,8 +1609,7 @@
     "placeholders": {
       "angle": {
         "type": "int",
-        "description": "Clockwise angle in degrees.",
-        "format": "decimalPattern"
+        "description": "Clockwise angle in degrees."
       }
     }
   },
@@ -1681,8 +1619,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Number displayed by itself.",
-        "format": "decimalPattern"
+        "description": "Number displayed by itself."
       }
     }
   }

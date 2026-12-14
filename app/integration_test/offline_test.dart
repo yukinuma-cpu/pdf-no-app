@@ -223,7 +223,7 @@ void main() {
     await waitFor(tester, find.text('このフォルダは空です'));
     await settle(tester);
     expectNoBlockingError();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await waitFor(tester, open);
     await settle(tester);
     expectNoBlockingError();

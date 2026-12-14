@@ -708,8 +708,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -717,8 +716,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -726,8 +724,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -735,13 +732,11 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "failures": {
         "type": "int",
-        "description": "Value for failures in this message.",
-        "format": "decimalPattern"
+        "description": "Value for failures in this message."
       }
     }
   },
@@ -761,8 +756,7 @@
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -770,8 +764,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -779,8 +772,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -788,8 +780,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -797,13 +788,11 @@
     "placeholders": {
       "completed": {
         "type": "int",
-        "description": "Value for completed in this message.",
-        "format": "decimalPattern"
+        "description": "Value for completed in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     }
   },
@@ -839,13 +828,11 @@
     "placeholders": {
       "pages": {
         "type": "int",
-        "description": "Value for pages in this message.",
-        "format": "decimalPattern"
+        "description": "Value for pages in this message."
       },
       "selected": {
         "type": "int",
-        "description": "Value for selected in this message.",
-        "format": "decimalPattern"
+        "description": "Value for selected in this message."
       }
     }
   },
@@ -853,8 +840,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -862,8 +848,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -891,8 +876,7 @@
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -916,8 +900,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -925,8 +908,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -934,8 +916,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -943,8 +924,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "label": {
         "type": "String",
@@ -956,18 +936,15 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "saved": {
         "type": "int",
-        "description": "Value for saved in this message.",
-        "format": "decimalPattern"
+        "description": "Value for saved in this message."
       },
       "remaining": {
         "type": "int",
-        "description": "Value for remaining in this message.",
-        "format": "decimalPattern"
+        "description": "Value for remaining in this message."
       }
     }
   },
@@ -991,8 +968,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -1000,13 +976,11 @@
     "placeholders": {
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       },
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -1014,8 +988,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -1047,8 +1020,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1056,8 +1028,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1065,13 +1036,11 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       },
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1079,8 +1048,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -1088,13 +1056,11 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     }
   },
@@ -1102,13 +1068,11 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     }
   },
@@ -1116,8 +1080,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -1125,8 +1088,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1166,8 +1128,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1175,8 +1136,7 @@
     "placeholders": {
       "count": {
         "type": "int",
-        "description": "Value for count in this message.",
-        "format": "decimalPattern"
+        "description": "Value for count in this message."
       }
     }
   },
@@ -1184,8 +1144,7 @@
     "placeholders": {
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     }
   },
@@ -1197,8 +1156,7 @@
       },
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     }
   },
@@ -1210,8 +1168,7 @@
       },
       "bytes": {
         "type": "int",
-        "description": "Value for bytes in this message.",
-        "format": "decimalPattern"
+        "description": "Value for bytes in this message."
       }
     }
   },
@@ -1235,8 +1192,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -1260,8 +1216,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -1269,8 +1224,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -1326,8 +1280,7 @@
     "placeholders": {
       "max": {
         "type": "int",
-        "description": "Value for max in this message.",
-        "format": "decimalPattern"
+        "description": "Value for max in this message."
       }
     }
   },
@@ -1367,13 +1320,11 @@
     "placeholders": {
       "completed": {
         "type": "int",
-        "description": "Value for completed in this message.",
-        "format": "decimalPattern"
+        "description": "Value for completed in this message."
       },
       "total": {
         "type": "int",
-        "description": "Value for total in this message.",
-        "format": "decimalPattern"
+        "description": "Value for total in this message."
       }
     }
   },
@@ -1381,8 +1332,7 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "description": "Value for page in this message.",
-        "format": "decimalPattern"
+        "description": "Value for page in this message."
       }
     }
   },
@@ -1398,13 +1348,11 @@
       },
       "width": {
         "type": "int",
-        "description": "Value for width in this message.",
-        "format": "decimalPattern"
+        "description": "Value for width in this message."
       },
       "opacity": {
         "type": "int",
-        "description": "Value for opacity in this message.",
-        "format": "decimalPattern"
+        "description": "Value for opacity in this message."
       }
     }
   },
@@ -1420,8 +1368,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     }
   },
@@ -1429,8 +1376,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     }
   },
@@ -1438,8 +1384,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       }
     }
   },
@@ -1447,8 +1392,7 @@
     "placeholders": {
       "index": {
         "type": "int",
-        "description": "Value for index in this message.",
-        "format": "decimalPattern"
+        "description": "Value for index in this message."
       },
       "color": {
         "type": "String",
@@ -1472,12 +1416,10 @@
     "placeholders": {
       "current": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "Current position or number of items used."
       },
       "total": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "Total number of items or maximum allowed."
       }
     }
@@ -1486,7 +1428,6 @@
     "placeholders": {
       "page": {
         "type": "int",
-        "format": "decimalPattern",
         "description": "One-based PDF page number."
       }
     }
@@ -1517,8 +1458,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Size in points.",
-        "format": "decimalPattern"
+        "description": "Size in points."
       }
     }
   },
@@ -1527,8 +1467,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Percentage as an integer between zero and 100.",
-        "format": "decimalPattern"
+        "description": "Percentage as an integer between zero and 100."
       }
     }
   },
@@ -1537,8 +1476,7 @@
     "placeholders": {
       "angle": {
         "type": "int",
-        "description": "Clockwise angle in degrees.",
-        "format": "decimalPattern"
+        "description": "Clockwise angle in degrees."
       }
     }
   },
@@ -1547,8 +1485,7 @@
     "placeholders": {
       "value": {
         "type": "int",
-        "description": "Number displayed by itself.",
-        "format": "decimalPattern"
+        "description": "Number displayed by itself."
       }
     }
   }

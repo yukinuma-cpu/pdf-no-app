@@ -737,7 +737,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_button(custom));
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('開く'));
     await tester.pumpAndSettle();

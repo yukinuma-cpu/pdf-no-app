@@ -1,5 +1,3 @@
-import 'package:intl/intl.dart';
-
 import '../l10n/app_localizations.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -240,12 +238,14 @@ Future<CompressionSettings?> askCompression(
 }
 
 String _size(AppLocalizations l10n, int bytes) {
-  final decimal = NumberFormat("0.0", l10n.localeName);
   if (bytes < 1024) return l10n.fileSizeBytes(bytes);
   if (bytes < 1024 * 1024) {
-    return l10n.fileSizeKilobytes(decimal.format(bytes / 1024), bytes);
+    return l10n.fileSizeKilobytes((bytes / 1024).toStringAsFixed(1), bytes);
   }
-  return l10n.fileSizeMegabytes(decimal.format(bytes / (1024 * 1024)), bytes);
+  return l10n.fileSizeMegabytes(
+    (bytes / (1024 * 1024)).toStringAsFixed(1),
+    bytes,
+  );
 }
 
 Future<PdfOutputAction?> showCompressionResult(
@@ -267,11 +267,7 @@ Future<PdfOutputAction?> showCompressionResult(
     content: [
       Text(l10n.originalFileSize(_size(l10n, originalSize))),
       Text(l10n.resultFileSize(_size(l10n, resultSize))),
-      Text(
-        l10n.compressionReduction(
-          NumberFormat("0.0", l10n.localeName).format(reduction),
-        ),
-      ),
+      Text(l10n.compressionReduction(reduction.toStringAsFixed(1))),
       if (!smaller) Text(l10n.compressionNoReduction),
     ],
     canSave: smaller,

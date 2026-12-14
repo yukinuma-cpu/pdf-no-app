@@ -173,12 +173,13 @@ String _purchaseMessage(
   PurchaseMessages.checkingPurchases => l10n.purchaseStatusCheckingPurchases,
   PurchaseMessages.restoreCanceled => l10n.purchaseStatusRestoreCanceled,
   PurchaseMessages.adRemovalActive => l10n.purchaseStatusAdRemovalActive,
-  PurchaseMessages.noAdRemovalToRestore =>
+  PurchaseMessages.noAdRemovalToRestore ||
+  PurchaseMessages.tipsCannotBeRestored =>
     l10n.purchaseStatusNoAdRemovalToRestore,
   PurchaseMessages.settingsSaveFailed => l10n.purchaseStatusSettingsSaveFailed,
   PurchaseMessages.pending => l10n.purchaseStatusPending,
   PurchaseMessages.canceled => l10n.purchaseStatusCanceled,
-  PurchaseMessages.tipsCannotBeRestored =>
+  PurchaseMessages.tipRestoreUnsupported =>
     l10n.purchaseStatusTipsCannotBeRestored,
   PurchaseMessages.adRemovalSaveFailed =>
     l10n.purchaseStatusAdRemovalSaveFailed,

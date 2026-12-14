@@ -26,6 +26,7 @@ enum PurchaseMessages {
   pending,
   canceled,
   tipsCannotBeRestored,
+  tipRestoreUnsupported,
   adRemovalSaveFailed,
   purchaseSaveFailed,
   adRemovalRestored,
@@ -241,7 +242,7 @@ class PurchaseController extends ChangeNotifier {
       if (userRequested) {
         _setMessage(
           saved
-              ? PurchaseMessages.noAdRemovalToRestore
+              ? PurchaseMessages.tipsCannotBeRestored
               : PurchaseMessages.settingsSaveFailed,
         );
       }
@@ -358,7 +359,7 @@ class PurchaseController extends ChangeNotifier {
         update.productId != PurchaseProductIds.removeAds &&
         !gateway.restoreListsAllOwned) {
       if (_userRequestedRestore) {
-        _setMessage(PurchaseMessages.tipsCannotBeRestored);
+        _setMessage(PurchaseMessages.tipRestoreUnsupported);
       }
       return;
     }

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       store_screenshots:
-        description: Capture the six store screenshots on four device types
+        description: Capture Japanese and English store screenshots on four device types
         type: boolean
         default: false
 # PR は最新コミットだけ検証し、古いコミットの実行は取り消す。main/develop は統合ごとに全件検証する（取り消さない）。
@@ -390,7 +390,7 @@ jobs:
         run: |
           defines=()
           if [[ -n "${STORE_WIDTH:-}" ]]; then
-            defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+            defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT" --dart-define=SCREENSHOT_LOCALE=ja)
           fi
           flutter build ios --simulator --debug --target "$INTEGRATION_TARGET" "${defines[@]}"
       # iOS シミュレータでは「Xcode build done」の後、アプリは起動して描画しているのに
@@ -401,18 +401,24 @@ jobs:
       - name: Integration tests (iOS simulator, with hang guard)
         run: |
           collect_screenshots() {
-            local container
+            local container source destination
             container=$(xcrun simctl get_app_container "$UDID" jp.pdfnoapp.app data) || return
-            mkdir -p "$RUNNER_TEMP/screenshots/attempt-$1"
-            cp "$container"/Library/Caches/m1-screenshots/*.png "$RUNNER_TEMP/screenshots/attempt-$1/"
+            source="$container/Library/Caches/m1-screenshots"
+            destination="$RUNNER_TEMP/screenshots/attempt-$1"
+            if [[ -n "$locale" ]]; then
+              source="$source/$locale"
+              destination="$RUNNER_TEMP/screenshots/$locale"
+            fi
+            mkdir -p "$destination"
+            cp "$source"/*.png "$destination/"
           }
 
           # Returns 0 on success, 124 when no test started after the build or the attempt ran too long.
           run_attempt() {
-            local log="$RUNNER_TEMP/flutter-$1.log"
+            local log="$RUNNER_TEMP/flutter-${locale:+$locale-}$1.log"
             local defines=()
             if [[ -n "${STORE_WIDTH:-}" ]]; then
-              defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT")
+              defines=(--dart-define="STORE_SCREENSHOT_WIDTH=$STORE_WIDTH" --dart-define="STORE_SCREENSHOT_HEIGHT=$STORE_HEIGHT" --dart-define="SCREENSHOT_LOCALE=$locale")
             fi
             : > "$log"
             flutter test "$INTEGRATION_TARGET" "${defines[@]}" -d "$UDID" --no-uninstall --reporter expanded -v > "$log" 2>&1 &
@@ -461,33 +467,43 @@ jobs:
             return "$status"
           }
 
-          for attempt in 1 2; do
-            echo "::group::attempt $attempt"
-            status=0
-            run_attempt "$attempt" || status=$?
-            if [[ -z "${STORE_WIDTH:-}" || "$status" -eq 0 ]]; then
-              collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
-            fi
-            echo "::endgroup::"
-            if [ "$status" -eq 0 ]; then
-              exit 0
-            fi
-            echo "::warning::iOS integration attempt $attempt failed or hung (status $status)"
-            xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-$attempt.log" 2>&1 || true
-            tail -n 80 "$RUNNER_TEMP/sim-$attempt.log" || true
-            # テスト自体の失敗（ハングでない）は再試行しない
-            if [ "$status" -ne 124 ]; then
-              exit "$status"
-            fi
-            if [ "$attempt" -eq 1 ]; then
-              pkill -f xcodebuild || true
-              xcrun simctl terminate "$UDID" jp.pdfnoapp.app || true
-              xcrun simctl shutdown "$UDID" || true
-              xcrun simctl boot "$UDID" || true
-              xcrun simctl bootstatus "$UDID" -b
-            fi
-          done
-          exit 1
+          run_suite() {
+            local locale="$1" attempt status
+            for attempt in 1 2; do
+              echo "::group::attempt $attempt"
+              status=0
+              run_attempt "$attempt" || status=$?
+              if [[ -z "${STORE_WIDTH:-}" || "$status" -eq 0 ]]; then
+                collect_screenshots "$attempt" || echo "::warning::iOS screenshots unavailable for attempt $attempt"
+              fi
+              echo "::endgroup::"
+              if [ "$status" -eq 0 ]; then
+                return 0
+              fi
+              echo "::warning::iOS integration attempt $attempt failed or hung (status $status)"
+              xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Runner"' > "$RUNNER_TEMP/sim-${locale:+$locale-}$attempt.log" 2>&1 || true
+              tail -n 80 "$RUNNER_TEMP/sim-${locale:+$locale-}$attempt.log" || true
+              # テスト自体の失敗（ハングでない）は再試行しない
+              if [ "$status" -ne 124 ]; then
+                return "$status"
+              fi
+              if [ "$attempt" -eq 1 ]; then
+                pkill -f xcodebuild || true
+                xcrun simctl terminate "$UDID" jp.pdfnoapp.app || true
+                xcrun simctl shutdown "$UDID" || true
+                xcrun simctl boot "$UDID" || true
+                xcrun simctl bootstatus "$UDID" -b
+              fi
+            done
+            return 1
+          }
+
+          if [[ -n "${STORE_WIDTH:-}" ]]; then
+            run_suite ja || exit "$?"
+            run_suite en || exit "$?"
+          else
+            run_suite ""
+          fi
       - &prepare_store_images
         name: Verify and convert store PNGs to RGB
         if: success() && inputs.store_screenshots
@@ -522,13 +538,16 @@ jobs:
               return mask.getbbox() is not None
 
           folder = Path(os.environ["RUNNER_TEMP"]) / "screenshots"
-          images = sorted(folder.rglob("*.png"))
           expected = [
               "01-home.png", "02-split.png", "03-floating.png",
               "04-history.png", "05-organizer.png", "06-annotations.png",
           ]
-          if sorted(path.name for path in images) != expected:
-              raise SystemExit(f"Expected six store screenshots, found {images}")
+          images = []
+          for locale in ("ja", "en"):
+              localized = sorted((folder / locale).glob("*.png"))
+              if [path.name for path in localized] != expected:
+                  raise SystemExit(f"Expected six {locale} store screenshots, found {localized}")
+              images.extend(localized)
           android_size = os.environ["ANDROID_STORE_SIZE"]
           size = (
               tuple(map(int, android_size.split("x"))) if android_size else
@@ -557,12 +576,26 @@ jobs:
               if os.environ["RUNNER_OS"] == "Linux" and path.stat().st_size > 8_000_000:
                   raise SystemExit(f"Play screenshot exceeds 8 MB: {path}")
           PY
-      - if: always() && (!inputs.store_screenshots || success())
+      - if: always() && !inputs.store_screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ inputs.store_screenshots && 'store-' || '' }}ios-screenshots-${{ matrix.device }}
+          name: ios-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/**/*.png
           if-no-files-found: warn
+          retention-days: 7
+      - if: success() && inputs.store_screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-ios-screenshots-${{ matrix.device }}-ja
+          path: ${{ runner.temp }}/screenshots/ja/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - if: success() && inputs.store_screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-ios-screenshots-${{ matrix.device }}-en
+          path: ${{ runner.temp }}/screenshots/en/*.png
+          if-no-files-found: error
           retention-days: 7
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -659,27 +692,47 @@ jobs:
             adb shell wm size "$size" &&
             adb shell wm density "${{ matrix.density }}" &&
             adb shell settings put system accelerometer_rotation 0 &&
-            adb shell settings put system user_rotation 0 &&
+            adb shell settings put system user_rotation 0 || exit "$?";
+            for locale in ja en; do
             flutter test integration_test/store_screenshots_test.dart
             --dart-define="STORE_SCREENSHOT_WIDTH=${size%x*}"
             --dart-define="STORE_SCREENSHOT_HEIGHT=${size#*x}"
-            --no-uninstall --reporter expanded || status=$?;
+            --dart-define="SCREENSHOT_LOCALE=$locale"
+            --no-uninstall --reporter expanded || exit "$?";
+            mkdir -p "$RUNNER_TEMP/screenshots/$locale";
+            adb exec-out run-as jp.pdfnoapp.app tar -cf - -C "cache/m1-screenshots/$locale" . |
+            tar -xf - -C "$RUNNER_TEMP/screenshots/$locale" || exit "$?";
+            done;
             else
             tests=$(find integration_test -type f -name '*_test.dart' ! -name 'perf_test.dart' ! -name 'offline_test.dart' ! -name 'store_screenshots_test.dart' -print);
             flutter test $tests --no-uninstall --reporter expanded || status=$?;
-            fi;
             mkdir -p "$RUNNER_TEMP/screenshots";
             adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/m1-screenshots . |
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
+            fi;
             if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
             exit "$status"
       - *prepare_store_images
-      - if: always() && (!inputs.store_screenshots || success())
+      - if: always() && !inputs.store_screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ inputs.store_screenshots && 'store-' || '' }}android-screenshots-${{ matrix.device }}
+          name: android-screenshots-${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
+          retention-days: 7
+      - if: success() && inputs.store_screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-android-screenshots-${{ matrix.device }}-ja
+          path: ${{ runner.temp }}/screenshots/ja/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - if: success() && inputs.store_screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: store-android-screenshots-${{ matrix.device }}-en
+          path: ${{ runner.temp }}/screenshots/en/*.png
+          if-no-files-found: error
           retention-days: 7
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

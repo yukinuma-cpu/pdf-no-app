@@ -49,13 +49,13 @@ void main() {
     expect(find.textContaining('表示中のページから'), findsOneWidget);
     await tester.tap(find.text('表示中のページを認識'));
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     expect(find.text('結果を破棄しますか？'), findsOneWidget);
     await tester.tap(find.text('キャンセル'));
     await tester.pumpAndSettle();
     expect(find.text('文字が見つかりませんでした。'), findsOneWidget);
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('破棄'));
     await tester.pumpAndSettle();
