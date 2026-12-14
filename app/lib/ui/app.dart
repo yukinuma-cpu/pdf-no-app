@@ -608,10 +608,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           } else if (!await _reviewFailedOpen(document, error) && mounted) {
             _fileError(error);
           }
-        } catch (_) {
+        } catch (error) {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
-          } else {
+          } else if (!await _reviewFailedOpen(document, error) && mounted) {
             _notice('PDFを開けませんでした。');
           }
         }
@@ -632,18 +632,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> _reviewFailedOpen(
-    PickedDocument document,
-    PlatformException error,
-  ) async {
-    if (!mounted || error.code == 'cancelled') return false;
+  Future<bool> _reviewFailedOpen(PickedDocument document, Object error) async {
+    if (!mounted ||
+        error is ViewerPasswordCancelled ||
+        (error is PlatformException && error.code == 'cancelled')) {
+      return false;
+    }
     try {
       return await reviewPendingWriteBack(
         context,
         widget.services.fileAccess,
         document.documentKey,
       );
-    } on PlatformException {
+    } catch (_) {
       return false;
     }
   }
@@ -701,6 +702,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           onDisplayChanged: widget.onDisplayChanged,
           onChanged: _workspaceChanged,
           passwords: _passwords,
+          onReviewBackup: (context, documentKey) async {
+            var message = '確認が必要なバックアップはありません。';
+            try {
+              if (await reviewPendingWriteBack(
+                context,
+                widget.services.fileAccess,
+                documentKey,
+              )) {
+                return;
+              }
+            } catch (_) {
+              message = 'バックアップを確認できませんでした。';
+            }
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(message)));
+            }
+          },
         ),
       ),
     );
