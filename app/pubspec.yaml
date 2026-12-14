@@ -44,6 +44,7 @@ dependencies:
   in_app_purchase: 3.3.2
   google_mobile_ads: 9.2.0
   in_app_purchase_android: 0.5.5
+  url_launcher: 6.3.3
 
 dev_dependencies:
   flutter_test:

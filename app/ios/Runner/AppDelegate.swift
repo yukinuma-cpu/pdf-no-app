@@ -174,6 +174,19 @@ final class EntitlementsChannel {
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/entitlements", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
+      if call.method == "sync" {
+        Task { @MainActor in
+          do {
+            try await AppStore.sync()
+            result(true)
+          } catch StoreKitError.userCancelled {
+            result(false)
+          } catch {
+            result(FlutterError(code: "sync_failed", message: nil, details: nil))
+          }
+        }
+        return
+      }
       guard call.method == "productTransactions",
         let productId = (call.arguments as? [String: Any])?["productId"] as? String
       else {

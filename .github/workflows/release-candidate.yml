@@ -19,6 +19,11 @@ permissions:
 env:
   BUILD_NAME: ${{ inputs.build_name }}
   BUILD_NUMBER: ${{ inputs.build_number }}
+  ANDROID_ADMOB_APP_ID: ${{ vars.ANDROID_ADMOB_APP_ID }}
+  ANDROID_ADMOB_BANNER_ID: ${{ vars.ANDROID_ADMOB_BANNER_ID }}
+  IOS_ADMOB_APP_ID: ${{ vars.IOS_ADMOB_APP_ID }}
+  IOS_ADMOB_BANNER_ID: ${{ vars.IOS_ADMOB_BANNER_ID }}
+  PRIVACY_POLICY_URL: ${{ vars.PRIVACY_POLICY_URL }}
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -32,6 +37,22 @@ jobs:
           fi
           if [[ ! "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Use a three-component version and a positive integer build number"
+            exit 1
+          fi
+      - name: Validate production configuration
+        shell: bash
+        run: |
+          for name in ANDROID_ADMOB_APP_ID IOS_ADMOB_APP_ID ANDROID_ADMOB_BANNER_ID IOS_ADMOB_BANNER_ID; do
+            separator='~'
+            if [[ "$name" == *_BANNER_ID ]]; then separator='/'; fi
+            pattern="^ca-app-pub-[0-9]{16}$separator[0-9]{10}$"
+            if [[ ! "${!name}" =~ $pattern || "${!name}" == ca-app-pub-3940256099942544* ]]; then
+              echo "::error::$name must contain a production AdMob ID"
+              exit 1
+            fi
+          done
+          if [[ ! "$PRIVACY_POLICY_URL" =~ ^https://[^/?#[:space:]]+[^[:space:]]*$ ]]; then
+            echo "::error::PRIVACY_POLICY_URL must contain the public HTTPS policy URL"
             exit 1
           fi
   android:
@@ -115,6 +136,8 @@ jobs:
             -storepass:env trust_password -alias upload -file "$signing_dir/upload.pem"
 
           flutter build appbundle --release --target-platform android-arm64,android-x64 \
+            --dart-define="ANDROID_ADMOB_BANNER_ID=$ANDROID_ADMOB_BANNER_ID" \
+            --dart-define="PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL" \
             --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER"
           aab=build/app/outputs/bundle/release/app-release.aab
           jarsigner -J-Duser.language=en -J-Duser.country=US -verify -strict \
@@ -139,6 +162,7 @@ jobs:
           report="$RUNNER_TEMP/android-candidate-audit.md"
           python3 ../tool/release_audit.py android build/app --aab-only --output "$report"
           python3 ../tool/ci/check_release_licenses.py build/app/outputs/bundle/release/app-release.aab
+          python3 ../tool/ci/check_production_ads.py build/app/outputs/bundle/release/app-release.aab "$ANDROID_ADMOB_APP_ID"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.secrets.outputs.ready == 'true'
         with:
@@ -275,10 +299,14 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         working-directory: app
         run: |
+          printf 'ADMOB_APP_ID = %s\n' "$IOS_ADMOB_APP_ID" > ios/Flutter/ReleaseCandidate.xcconfig
           flutter build ipa --release --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER" \
+            --dart-define="IOS_ADMOB_BANNER_ID=$IOS_ADMOB_BANNER_ID" \
+            --dart-define="PRIVACY_POLICY_URL=$PRIVACY_POLICY_URL" \
             --export-options-plist "$RUNNER_TEMP/rc-ios/ExportOptions.plist"
           codesign --verify --deep --strict build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
           python3 ../tool/ci/check_release_licenses.py build/ios/ipa/*.ipa
+          python3 ../tool/ci/check_production_ads.py build/ios/ipa/*.ipa "$IOS_ADMOB_APP_ID"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.secrets.outputs.ready == 'true'
         with:
