@@ -754,15 +754,14 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
           shrinkWrap: true,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           children: [
-            Row(
+            Text(
+              field.required_ ? '${field.name}（必須）' : field.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
               children: [
-                Expanded(
-                  child: Text(
-                    field.required_ ? '${field.name}（必須）' : field.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
                 TextButton(
                   onPressed: _busy || previous == null
                       ? null
@@ -915,7 +914,11 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     },
     child: Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+            ? 96
+            : null,
+        titleTextStyle: Theme.of(context).textTheme.titleMedium,
+        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (widget.canOverwrite)
             IconButton(

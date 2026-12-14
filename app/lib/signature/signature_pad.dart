@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 
+import '../editor/unsaved_edit_dialog.dart';
 import 'signature.dart';
 import 'signature_store.dart';
 
@@ -128,6 +130,24 @@ class _SignaturePadState extends State<SignaturePad> {
   Size? _referenceSize;
   int? _pointer;
   int _count = 0;
+  bool _confirmingExit = false;
+
+  Future<void> _confirmExit() async {
+    if (_confirmingExit || _strokes.isEmpty) return;
+    _confirmingExit = true;
+    try {
+      final action = await askUnsavedEditAction(
+        context,
+        title: '署名を破棄しますか？',
+        canSave: false,
+      );
+      if (mounted && action == UnsavedEditAction.discard) {
+        Navigator.pop(context);
+      }
+    } finally {
+      _confirmingExit = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -249,7 +269,7 @@ class _SignaturePadState extends State<SignaturePad> {
   @override
   Widget build(BuildContext context) {
     final idle = _pointer == null;
-    return Scaffold(
+    final scaffold = Scaffold(
       appBar: AppBar(title: const Text('署名を作成')),
       body: SafeArea(
         child: Padding(
@@ -353,6 +373,13 @@ class _SignaturePadState extends State<SignaturePad> {
           ),
         ),
       ),
+    );
+    return PopScope<HandwrittenSignature>(
+      canPop: _strokes.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_confirmExit());
+      },
+      child: scaffold,
     );
   }
 }

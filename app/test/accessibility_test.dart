@@ -1,13 +1,19 @@
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:typed_data' show Float32List;
+import 'dart:ui' show SemanticsAction, Tristate;
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/annotations/annotation_geometry.dart';
 import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/conversion/image_pdf_page.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
+import 'package:pdf_no_app/forms/form_store.dart';
+import 'package:pdf_no_app/forms/forms_page.dart';
 import 'package:pdf_no_app/history/history_page.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/home_customize_page.dart';
@@ -22,6 +28,8 @@ import 'package:pdf_no_app/platform/file_access.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 import 'package:pdf_no_app/purchase/purchase_page.dart';
+import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
+import 'package:pdf_no_app/src/rust/api/forms_api.dart';
 import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 import 'package:pdf_no_app/ui/workspace_view.dart';
@@ -74,6 +82,28 @@ AppServices _services() => AppServices(
   settings: InMemorySettingsStore(),
   clock: () => DateTime(2026, 12, 9),
 );
+
+Future<void> _moveDown(WidgetTester tester, Finder item) async {
+  final label = WidgetsLocalizations.of(tester.element(item)).reorderItemDown;
+  final action = CustomSemanticsAction(label: label);
+  final semantics = find.ancestor(
+    of: item,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          (widget.properties.customSemanticsActions?.containsKey(action) ??
+              false),
+    ),
+  );
+  expect(semantics, findsOneWidget);
+  final node = tester.getSemantics(semantics);
+  node.owner!.performAction(
+    node.id,
+    SemanticsAction.customAction,
+    CustomSemanticsAction.getIdentifier(action),
+  );
+  await tester.pumpAndSettle();
+}
 
 // testWidgets enables semantics and disposes its handle before verification.
 void main() {
@@ -186,6 +216,130 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('次の一致').hitTestable(), findsOneWidget);
     await _check(tester);
+  }, timeout: _timeout);
+
+  testWidgets('form title and input sheet at 320dp and 200%', (tester) async {
+    _setViewport(tester);
+    const title = '文字を拡大して確認する長いファイル名のフォーム入力用資料.pdf';
+    const name = '申請者の連絡先と日中の電話番号';
+    await _show(
+      tester,
+      FormsPage<String>(
+        title: title,
+        initialPage: 0,
+        pages: const [
+          PageGeometry(
+            cropBox: RectDto(x1: 0, y1: 0, x2: 400, y2: 400),
+            rotation: 0,
+          ),
+        ],
+        initialFields: [
+          FormFieldDto(
+            name: name,
+            kind: 'text',
+            textValue: '',
+            checked: null,
+            selected: const [],
+            options: const [],
+            readOnly: false,
+            required_: true,
+            multiline: false,
+            password: false,
+            comb: false,
+            maxLen: null,
+            multiSelect: false,
+            edit: false,
+            widgets: [
+              FormWidgetDto(
+                page: 0,
+                rect: Float32List.fromList([45, 308, 140, 340]),
+              ),
+            ],
+          ),
+        ],
+        preview: (_) => const ColoredBox(color: Colors.white),
+        store: _UneditedFormStore(),
+        canOverwrite: true,
+        save: (_) async => 'saved',
+      ),
+    );
+    final titleFinder = find.text(title);
+    expect(tester.widget<Text>(titleFinder).maxLines, 1);
+    expect(tester.widget<Text>(titleFinder).overflow, TextOverflow.ellipsis);
+    expect(
+      tester
+          .getRect(find.byType(AppBar))
+          .contains(tester.getCenter(titleFinder)),
+      isTrue,
+    );
+    await tester.tap(find.bySemanticsLabel(RegExp('^$name、')));
+    await tester.pumpAndSettle();
+
+    final label = find.text('$name（必須）');
+    expect(label.hitTestable(), findsOneWidget);
+    expect(tester.getSize(label).width, greaterThan(260));
+    for (final button in ['前へ', '次へ', '完了']) {
+      final finder = find.widgetWithText(TextButton, button);
+      expect(finder.hitTestable(), findsOneWidget);
+      expect(
+        tester.getTopLeft(finder).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(label).dy),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  }, timeout: _timeout);
+
+  testWidgets('reorderable rows expose a working move-down action', (
+    tester,
+  ) async {
+    final history = PageHistory(2);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PageOrganizer(
+          title: '資料.pdf',
+          history: history,
+          thumbnail: (_) => const SizedBox.shrink(),
+          onSaveAs: (_) async {},
+          onExtract: (_, _) async {},
+        ),
+      ),
+    );
+    await _moveDown(tester, find.byKey(const ValueKey('organizer-page-0')));
+    expect(history.pages.map((page) => page.original), [1, 0]);
+
+    final settings = InMemorySettingsStore();
+    final items = HomeLayout.defaults.items;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeCustomizePage(
+          initial: HomeLayout.defaults,
+          settings: settings,
+        ),
+      ),
+    );
+    await _moveDown(tester, find.byKey(ValueKey(items.first)));
+    expect(
+      (await settings.loadHomeLayout()).items.take(2),
+      items.take(2).toList().reversed,
+    );
+
+    final images = [
+      PickedImage('一枚目', Uint8List(1)),
+      PickedImage('二枚目', Uint8List(1)),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ImagePdfPage(
+          images: images,
+          create: (_, _, _, _, _) async => null,
+        ),
+      ),
+    );
+    await _moveDown(tester, find.text('一枚目'));
+    expect(
+      tester.getTopLeft(find.text('二枚目')).dy,
+      lessThan(tester.getTopLeft(find.text('一枚目')).dy),
+    );
   }, timeout: _timeout);
 
   testWidgets('page organizer selection at 320dp and 200%', (tester) async {
@@ -302,6 +456,11 @@ void main() {
     expect(find.byTooltip('初期状態に戻す'), findsOneWidget);
     await _check(tester);
   }, timeout: _timeout);
+}
+
+class _UneditedFormStore implements FormStore {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _Reader extends ChangeNotifier implements ReaderActions {
