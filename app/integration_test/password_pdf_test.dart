@@ -39,6 +39,7 @@ void main() {
       ..nextSelection = [picked];
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: access,

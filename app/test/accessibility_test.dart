@@ -21,6 +21,7 @@ import 'package:pdf_no_app/home/home_layout.dart';
 import 'package:pdf_no_app/home/reader_toolbar_customize_page.dart';
 import 'package:pdf_no_app/home/reader_toolbar_layout.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/library/library_page.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
@@ -51,6 +52,9 @@ Future<void> _show(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      locale: const Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF2F6FDE),
         brightness: brightness,
@@ -301,6 +305,9 @@ void main() {
     final history = PageHistory(2);
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: PageOrganizer(
           title: '資料.pdf',
           history: history,
@@ -317,6 +324,9 @@ void main() {
     final items = HomeLayout.defaults.items;
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: HomeCustomizePage(
           initial: HomeLayout.defaults,
           settings: settings,
@@ -335,6 +345,9 @@ void main() {
     ];
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: ImagePdfPage(
           images: images,
           create: (_, _, _, _, _) async => null,
@@ -480,7 +493,7 @@ class _Reader extends ChangeNotifier implements ReaderActions {
   bool hasMatches = false;
 
   @override
-  String get matchCount => hasMatches ? '1 / 2 件' : '0件';
+  String matchCount(AppLocalizations l10n) => hasMatches ? '1 / 2 件' : '0件';
 
   @override
   void search(String query) {

@@ -19,10 +19,28 @@ typedef _Move = ({String path, String target, bool folder});
 
 enum LibrarySort { name, modified }
 
-class LibraryException implements Exception {
-  const LibraryException(this.message);
+enum LibraryError {
+  invalidName,
+  nameTooLong,
+  rootUnavailable,
+  folderUnavailable,
+  outsideLibrary,
+  entryUnavailable,
+  duplicateName,
+  movingFolderAndChild,
+  movingIntoSelection,
+  partialMove,
+  cannotDelete,
+  deletionContentsChanged,
+  partialDelete,
+  pdfRequired,
+  unsavedEdits,
+}
 
-  final String message;
+class LibraryException implements Exception {
+  const LibraryException(this.code);
+
+  final LibraryError code;
 }
 
 class LibraryEntry {
@@ -139,10 +157,10 @@ class LibraryStore {
         name.startsWith('.') ||
         name.endsWith('.') ||
         _invalid.hasMatch(name)) {
-      throw const LibraryException('使用できない名前です。');
+      throw const LibraryException(LibraryError.invalidName);
     }
     if (utf8.encode(name).length > 255) {
-      throw const LibraryException('名前は UTF-8 で 255 バイト以内にしてください。');
+      throw const LibraryException(LibraryError.nameTooLong);
     }
   }
 
@@ -165,14 +183,14 @@ class LibraryStore {
   Future<void> _folder(String path) async {
     var current = '';
     if (await _fs.type(current) != FileSystemEntityType.directory) {
-      throw const LibraryException('ライブラリを開けません。');
+      throw const LibraryException(LibraryError.rootUnavailable);
     }
     if (path.isEmpty) return;
     for (final part in path.split('/')) {
       validateName(part);
       current = _join(current, part);
       if (await _fs.type(current) != FileSystemEntityType.directory) {
-        throw const LibraryException('フォルダを開けません。');
+        throw const LibraryException(LibraryError.folderUnavailable);
       }
     }
   }
@@ -181,13 +199,13 @@ class LibraryStore {
     validateName(path.split('/').last);
     // A leading slash has an empty first component, including '/name'.
     if (path.startsWith('/')) {
-      throw const LibraryException('ライブラリ内のパスを指定してください。');
+      throw const LibraryException(LibraryError.outsideLibrary);
     }
     await _folder(_parent(path));
     final type = await _fs.type(path);
     if (type == FileSystemEntityType.directory) return true;
     if (type == FileSystemEntityType.file && _pdf.hasMatch(path)) return false;
-    throw const LibraryException('フォルダまたは PDF を開けません。');
+    throw const LibraryException(LibraryError.entryUnavailable);
   }
 
   Future<List<LibraryEntry>> list(String folder, LibrarySort sort) =>
@@ -248,7 +266,7 @@ class LibraryStore {
   }) async {
     validateName(name);
     if (await _exists(folder, name, except: except)) {
-      throw const LibraryException('同じ名前の項目があります。');
+      throw const LibraryException(LibraryError.duplicateName);
     }
     return _join(folder, name);
   }
@@ -288,15 +306,15 @@ class LibraryStore {
     for (final path in selected) {
       final folder = await _entryIsFolder(path);
       if (selected.any((other) => path.startsWith('$other/'))) {
-        throw const LibraryException('親フォルダとその中の項目は同時に移動できません。');
+        throw const LibraryException(LibraryError.movingFolderAndChild);
       }
       if (_parent(path) == destination) continue;
       if (destination == path || destination.startsWith('$path/')) {
-        throw const LibraryException('選択したフォルダの中には移動できません。');
+        throw const LibraryException(LibraryError.movingIntoSelection);
       }
       final name = path.split('/').last;
       if (!names.add(name.toLowerCase())) {
-        throw const LibraryException('同じ名前の項目があります。');
+        throw const LibraryException(LibraryError.duplicateName);
       }
       moves.add((
         path: path,
@@ -344,7 +362,7 @@ class LibraryStore {
         }
       }
       if (rollbackFailed) {
-        throw const LibraryException('移動を完了できませんでした。一部の項目が移動先に残っている可能性があります。');
+        throw const LibraryException(LibraryError.partialMove);
       }
       rethrow;
     }
@@ -359,13 +377,13 @@ class LibraryStore {
     if (folder) {
       for (final name in await _fs.children(path)) {
         if (name.isEmpty || name == '.' || name == '..' || name.contains('/')) {
-          throw const LibraryException('削除できない項目が含まれています。');
+          throw const LibraryException(LibraryError.cannotDelete);
         }
         final child = _join(path, name);
         final type = await _fs.type(child);
         if (type != FileSystemEntityType.directory &&
             type != FileSystemEntityType.file) {
-          throw const LibraryException('削除できない項目が含まれています。');
+          throw const LibraryException(LibraryError.cannotDelete);
         }
         await _collect(child, type == FileSystemEntityType.directory, entries);
       }
@@ -388,14 +406,14 @@ class LibraryStore {
       _run(() async {
         final entries = await _deletionEntries(paths);
         if (entries.length != confirmedCount) {
-          throw const LibraryException('内容が変わりました。削除をやり直してください。');
+          throw const LibraryException(LibraryError.deletionContentsChanged);
         }
         try {
           for (final entry in entries.entries) {
             await _fs.delete(entry.key, folder: entry.value);
           }
         } catch (_) {
-          throw const LibraryException('削除を完了できませんでした。一部の項目が削除されている可能性があります。');
+          throw const LibraryException(LibraryError.partialDelete);
         }
       });
 
@@ -430,7 +448,7 @@ class LibraryStore {
 
   Future<String> duplicate(String path) => _run(() async {
     if (await _entryIsFolder(path)) {
-      throw const LibraryException('PDF を選択してください。');
+      throw const LibraryException(LibraryError.pdfRequired);
     }
     return _copy(_fs.localPath(path), _parent(path), path.split('/').last);
   });
@@ -444,7 +462,7 @@ class LibraryStore {
 
   Future<String> pdfPath(String path) => _run(() async {
     if (await _entryIsFolder(path)) {
-      throw const LibraryException('PDF を選択してください。');
+      throw const LibraryException(LibraryError.pdfRequired);
     }
     return _fs.localPath(path);
   });

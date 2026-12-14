@@ -9,6 +9,7 @@ import '../editor/page_edit_flow.dart';
 import '../editor/pdf_action_messages.dart';
 import '../home/settings_store.dart';
 import '../editor/edit_autosave.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
@@ -35,6 +36,7 @@ Future<AnnotationEditResult?> editAnnotations(
   Future<AnnotationSession> Function({required String path}) openSession =
       AnnotationSession.open,
 }) async {
+  final l10n = AppLocalizations.of(context);
   Directory? directory;
   EditAutosave? autosave;
   Object? routeResult;
@@ -66,7 +68,10 @@ Future<AnnotationEditResult?> editAnnotations(
       return null;
     }
     if (hasSignature) {
-      await showPdfEditRestriction(context, signedPdfMessage);
+      await showPdfEditRestriction(
+        context,
+        AppLocalizations.of(context).signedPdfMessage,
+      );
       return null;
     }
 
@@ -211,7 +216,7 @@ Future<AnnotationEditResult?> editAnnotations(
               await requireValidSavedPdf(path, count, validateOutput);
               final copy = await createPdf(name, (output) async {
                 await File(path).copy(output);
-              });
+              }, fallback: l10n.defaultPdfFileName);
               return (copy: copy);
             },
           ),
@@ -227,8 +232,8 @@ Future<AnnotationEditResult?> editAnnotations(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            pdfReadMessage(pdfErrorCode(error)) ??
-                annotationErrorMessage(error),
+            pdfReadMessage(AppLocalizations.of(context), pdfErrorCode(error)) ??
+                annotationErrorMessage(AppLocalizations.of(context), error),
           ),
         ),
       );

@@ -1,0 +1,4 @@
+/* TODO: The owner will decide the final English display name. */
+"CFBundleDisplayName" = "PDF no App";
+"NSCameraUsageDescription" = "The camera is used to photograph documents and convert them to PDFs.";
+"NSUserTrackingUsageDescription" = "If you allow tracking, it will be used to show you personalized ads. You can use all app features without granting permission.";

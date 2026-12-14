@@ -10,6 +10,7 @@ import '../editor/page_edit_flow.dart';
 import '../editor/pdf_action_messages.dart';
 import '../home/settings_store.dart';
 import '../editor/edit_autosave.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/forms_api.dart';
@@ -29,6 +30,7 @@ Future<FormEditResult?> editForms(
   required SettingsStore settings,
   required int initialPage,
 }) async {
+  final l10n = AppLocalizations.of(context);
   Directory? directory;
   EditAutosave? autosave;
   Object? routeResult;
@@ -67,7 +69,7 @@ Future<FormEditResult?> editForms(
     }
     if (fields.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('この PDF には入力欄がありません')));
+          .showSnackBar(SnackBar(content: Text(l10n.noPdfFormFields)));
       return null;
     }
 
@@ -117,7 +119,7 @@ Future<FormEditResult?> editForms(
     }
 
     if (!await settings.loadFormScriptNoticeSeen() && context.mounted) {
-      await _notice(context, 'フォーム入力', '計算・自動入力などのスクリプトは動きません');
+      await _notice(context, l10n.formFilling, l10n.pdfFormScriptsUnavailable);
       await settings.saveFormScriptNoticeSeen();
     }
     if (!context.mounted) {
@@ -161,7 +163,7 @@ Future<FormEditResult?> editForms(
               await requireValidSavedPdf(path, pages.length, validateSavedPdf);
               final copy = await createPdf(name, (output) async {
                 await File(path).copy(output);
-              });
+              }, fallback: l10n.defaultPdfFileName);
               return (copy: copy);
             },
           ),
@@ -174,9 +176,13 @@ Future<FormEditResult?> editForms(
   } catch (error) {
     if (context.mounted) {
       final message =
-          pdfReadMessage(pdfErrorCode(error)) ??
-          formErrorMessage(error, fallback: 'フォーム入力を開けませんでした。');
-      await _notice(context, 'フォーム入力', message);
+          pdfReadMessage(AppLocalizations.of(context), pdfErrorCode(error)) ??
+          formErrorMessage(
+            AppLocalizations.of(context),
+            error,
+            fallback: l10n.openFormFailed,
+          );
+      await _notice(context, l10n.formFilling, message);
     }
     return null;
   } finally {
@@ -209,7 +215,7 @@ Future<void> _notice(BuildContext context, String title, String message) =>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('閉じる'),
+            child: Text(AppLocalizations.of(context).close),
           ),
         ],
       ),

@@ -5,12 +5,32 @@ import 'package:flutter/foundation.dart';
 import '../home/settings_store.dart';
 import 'purchase_gateway.dart';
 
-abstract final class PurchaseMessages {
-  static const unavailable = 'ストアに接続できません。ネット接続を確認してください。';
-  static const missingProduct = '商品情報を取得できません。ストアの設定を確認してください。';
-  static const queryFailed = '価格を取得できませんでした。時間をおいて再度お試しください。';
-  static const purchaseFailed = '購入を完了できませんでした。時間をおいて再度お試しください。';
-  static const restoreFailed = '購入を確認できませんでした。ネット接続を確認して再試行してください。';
+enum PurchaseMessages {
+  unavailable,
+  missingProduct,
+  queryFailed,
+  purchaseFailed,
+  restoreFailed,
+  settingsLoadFailed,
+  adRemovalRevoked,
+  restoreRequired,
+  loadingPrices,
+  purchaseUnavailable,
+  connectingToStore,
+  purchaseLaunchFailed,
+  checkingPurchases,
+  restoreCanceled,
+  adRemovalActive,
+  noAdRemovalToRestore,
+  settingsSaveFailed,
+  pending,
+  canceled,
+  tipsCannotBeRestored,
+  adRemovalSaveFailed,
+  purchaseSaveFailed,
+  adRemovalRestored,
+  adRemovalEnabled,
+  thankYou,
 }
 
 class PurchaseController extends ChangeNotifier {
@@ -36,8 +56,8 @@ class PurchaseController extends ChangeNotifier {
   bool _restoreFailed = false;
   bool _userRequestedRestore = false;
   bool _disposed = false;
-  String? _message;
-  String? get message => _message;
+  PurchaseMessages? _message;
+  PurchaseMessages? get message => _message;
   final _purchasing = <String>{};
   final _completedThisRun = <String>{};
   StreamSubscription<StorePurchaseUpdate>? _subscription;
@@ -60,7 +80,7 @@ class PurchaseController extends ChangeNotifier {
       _localSettings = loaded;
     } catch (error, stack) {
       debugPrint('purchase settings load failed: $error\n$stack');
-      _setMessage('購入状態を読み込めません。広告を表示せず、復元をお試しください。');
+      _setMessage(PurchaseMessages.settingsLoadFailed);
     }
     _settingsReady.complete();
     await refreshProducts();
@@ -105,7 +125,7 @@ class PurchaseController extends ChangeNotifier {
       final saved = await _saveSettings(
         _localSettings.copyWith(adRemovalPurchased: false),
       );
-      if (saved) _setMessage('広告削除の購入が取り消されたため、広告を表示します。');
+      if (saved) _setMessage(PurchaseMessages.adRemovalRevoked);
     }
     return result;
   }
@@ -144,20 +164,20 @@ class PurchaseController extends ChangeNotifier {
       _purchasing.isEmpty &&
       !(productId == PurchaseProductIds.removeAds && isAdRemovalPurchased);
 
-  String unavailableReason(String productId) {
-    if (!_settingsLoaded) return '購入状態を確認できません。購入を復元してください。';
-    if (_loadingProducts) return '価格を読み込み中です。';
+  PurchaseMessages unavailableReason(String productId) {
+    if (!_settingsLoaded) return PurchaseMessages.restoreRequired;
+    if (_loadingProducts) return PurchaseMessages.loadingPrices;
     if (!_productsAvailable) return PurchaseMessages.unavailable;
     if (_productQueryFailed) return PurchaseMessages.queryFailed;
     if (!_products.containsKey(productId)) {
       return PurchaseMessages.missingProduct;
     }
-    return '購入できません。';
+    return PurchaseMessages.purchaseUnavailable;
   }
 
   Future<void> purchase(String productId) async {
     if (!canPurchase(productId) || !_purchasing.add(productId)) return;
-    _setMessage('ストアに接続しています。');
+    _setMessage(PurchaseMessages.connectingToStore);
     try {
       final launched = await gateway.buy(
         productId: productId,
@@ -165,7 +185,7 @@ class PurchaseController extends ChangeNotifier {
       );
       if (!launched) {
         _purchasing.remove(productId);
-        _setMessage('購入を開始できませんでした。時間をおいて再度お試しください。');
+        _setMessage(PurchaseMessages.purchaseLaunchFailed);
       }
     } catch (error, stack) {
       debugPrint('purchase launch failed: $error\n$stack');
@@ -184,13 +204,13 @@ class PurchaseController extends ChangeNotifier {
     _restoreSawAds = false;
     _restoreFailed = false;
     _userRequestedRestore = userRequested;
-    if (userRequested) _setMessage('購入を確認しています。');
+    if (userRequested) _setMessage(PurchaseMessages.checkingPurchases);
     try {
       final result = await gateway.restorePurchases();
       await Future<void>.delayed(Duration.zero);
       await _eventQueue;
       if (result.canceled) {
-        if (userRequested) _setMessage('購入の復元をキャンセルしました。');
+        if (userRequested) _setMessage(PurchaseMessages.restoreCanceled);
         return;
       }
       if (!result.succeeded || _restoreFailed) {
@@ -204,16 +224,16 @@ class PurchaseController extends ChangeNotifier {
         if (userRequested) {
           _setMessage(switch (entitlement) {
             AdRemovalEntitlement.owned when _localSettings.adRemovalPurchased =>
-              '広告削除は有効です。応援（チップ）は復元できません。',
+              PurchaseMessages.adRemovalActive,
             AdRemovalEntitlement.revoked || AdRemovalEntitlement.notFound =>
-              '復元できる広告削除の購入はありません。応援（チップ）は復元できません。',
+              PurchaseMessages.noAdRemovalToRestore,
             _ => PurchaseMessages.restoreFailed,
           });
         }
         return;
       }
       if (_restoreSawAds) {
-        if (userRequested) _setMessage('広告削除を復元しました。');
+        if (userRequested) _setMessage(PurchaseMessages.adRemovalRestored);
         return;
       }
       final next = _localSettings.copyWith(adRemovalPurchased: false);
@@ -221,8 +241,8 @@ class PurchaseController extends ChangeNotifier {
       if (userRequested) {
         _setMessage(
           saved
-              ? '復元できる広告削除の購入はありません。応援（チップ）は復元できません。'
-              : '購入状態を保存できませんでした。もう一度お試しください。',
+              ? PurchaseMessages.noAdRemovalToRestore
+              : PurchaseMessages.settingsSaveFailed,
         );
       }
     } catch (error, stack) {
@@ -319,10 +339,10 @@ class PurchaseController extends ChangeNotifier {
     switch (update.status) {
       case StorePurchaseStatus.pending:
         _purchasing.add(update.productId);
-        _setMessage('購入は保留中です。承認されるまで権利は有効になりません。');
+        _setMessage(PurchaseMessages.pending);
         return;
       case StorePurchaseStatus.canceled:
-        _setMessage('購入をキャンセルしました。');
+        _setMessage(PurchaseMessages.canceled);
         return;
       case StorePurchaseStatus.error:
         _setMessage(PurchaseMessages.purchaseFailed);
@@ -338,7 +358,7 @@ class PurchaseController extends ChangeNotifier {
         update.productId != PurchaseProductIds.removeAds &&
         !gateway.restoreListsAllOwned) {
       if (_userRequestedRestore) {
-        _setMessage('応援（チップ）は復元できません。');
+        _setMessage(PurchaseMessages.tipsCannotBeRestored);
       }
       return;
     }
@@ -364,19 +384,19 @@ class PurchaseController extends ChangeNotifier {
     if (!saved) {
       _setMessage(
         isAdRemoval
-            ? '広告削除は購入済みですが保存できませんでした。購入を復元してください。'
-            : '購入は完了しましたが、状態を保存できませんでした。',
+            ? PurchaseMessages.adRemovalSaveFailed
+            : PurchaseMessages.purchaseSaveFailed,
       );
       return;
     }
     if (isAdRemoval) {
       _setMessage(
         update.status == StorePurchaseStatus.restored
-            ? '広告削除を復元しました。'
-            : '広告削除が有効になりました。',
+            ? PurchaseMessages.adRemovalRestored
+            : PurchaseMessages.adRemovalEnabled,
       );
     } else {
-      _setMessage('応援ありがとうございます。');
+      _setMessage(PurchaseMessages.thankYou);
     }
   }
 
@@ -399,7 +419,7 @@ class PurchaseController extends ChangeNotifier {
     _setMessage(PurchaseMessages.purchaseFailed);
   }
 
-  void _setMessage(String message) {
+  void _setMessage(PurchaseMessages message) {
     _message = message;
     _notify();
   }

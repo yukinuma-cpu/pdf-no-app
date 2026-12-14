@@ -14,6 +14,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/conversion/image_pdf_page.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
@@ -202,6 +203,15 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
   }
 }
 
+const _screenshotLanguage = String.fromEnvironment(
+  'SCREENSHOT_LOCALE',
+  defaultValue: 'ja',
+);
+
+final _screenshotStrings = lookupAppLocalizations(
+  const Locale(_screenshotLanguage),
+);
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(initRust);
@@ -266,6 +276,7 @@ void main() {
     Widget app({JsonWorkspaceStore? workspaceStore}) => RepaintBoundary(
       key: screenshotBoundary,
       child: PdfNoApp(
+        locale: const Locale(_screenshotLanguage),
         services: AppServices(
           history: history,
           fileAccess: access,
@@ -342,7 +353,7 @@ void main() {
     );
     await unmount();
     await tester.pumpWidget(app(workspaceStore: store));
-    final resume = find.text('続きから（2 タブ）').hitTestable();
+    final resume = find.text(_screenshotStrings.resumeTabs(2)).hitTestable();
     await waitFor(tester, resume);
     await waitFor(tester, find.text(selection.first.displayName));
     expect(purchases.isAdRemovalPurchased, isTrue);
@@ -437,7 +448,11 @@ void main() {
     await waitForViewers(1);
     expect(find.byType(InputChip), findsNWidgets(2));
     Future<void> workspaceAction(String label) async {
-      await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), label);
+      await chooseMenuItem(
+        tester,
+        find.byTooltip(_screenshotStrings.workspaceActions),
+        label,
+      );
       await settle(tester);
     }
 
@@ -453,7 +468,7 @@ void main() {
       );
     }
 
-    await workspaceAction('左右に分割');
+    await workspaceAction(_screenshotStrings.splitSideBySide);
     await waitForViewers(2);
     expect(
       tester.getRect(viewers.at(0)).right,
@@ -462,18 +477,21 @@ void main() {
     await showPage(controllers().last, 3);
     await capture('02-split');
 
-    await workspaceAction('フローティングで開く');
+    await workspaceAction(_screenshotStrings.openFloatingWindow);
     await waitForViewers(3);
-    await workspaceAction('フローティングで開く');
+    await workspaceAction(_screenshotStrings.openFloatingWindow);
     await waitForViewers(4);
     await showPage(controllers().last, 2);
     await capture('03-floating');
 
     await tester.binding.handlePopRoute();
-    await waitFor(tester, find.byTooltip('履歴').hitTestable());
-    await tap(tester, find.byTooltip('履歴').hitTestable());
-    await waitFor(tester, find.text('カレンダー').hitTestable());
-    await tap(tester, find.text('カレンダー').hitTestable());
+    await waitFor(
+      tester,
+      find.byTooltip(_screenshotStrings.history).hitTestable(),
+    );
+    await tap(tester, find.byTooltip(_screenshotStrings.history).hitTestable());
+    await waitFor(tester, find.text(_screenshotStrings.calendar).hitTestable());
+    await tap(tester, find.text(_screenshotStrings.calendar).hitTestable());
     final day = find.byKey(const ValueKey('calendar-day-15'));
     await waitFor(
       tester,
@@ -485,7 +503,10 @@ void main() {
     await tap(tester, day.hitTestable());
     final calendar = find.byKey(const PageStorageKey('history-calendar'));
     final favorite = find
-        .descendant(of: calendar, matching: find.byTooltip('お気に入りを解除'))
+        .descendant(
+          of: calendar,
+          matching: find.byTooltip(_screenshotStrings.removeFavorite),
+        )
         .first;
     await waitFor(tester, favorite);
     await tester.ensureVisible(favorite);
@@ -494,13 +515,20 @@ void main() {
     await unmount();
     await tester.pumpWidget(app());
     await openPdfs([selection.first]);
-    await chooseMenuItem(tester, find.byTooltip('文書の操作'), 'ページを整理');
+    await chooseMenuItem(
+      tester,
+      find.byTooltip(_screenshotStrings.documentActions),
+      _screenshotStrings.organizePages,
+    );
     for (final index in [0, 1]) {
       final page = find.byKey(ValueKey('organizer-page-$index')).hitTestable();
       await waitFor(tester, page);
       await tap(tester, page);
     }
-    await waitFor(tester, find.text('3 ページ · 2 選択'));
+    await waitFor(
+      tester,
+      find.text(_screenshotStrings.organizerSelection(3, 2)),
+    );
     await capture('05-organizer');
 
     await unmount();

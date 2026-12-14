@@ -8,6 +8,7 @@ import 'package:pdf_no_app/editor/page_edit_flow.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
 import 'package:pdf_no_app/editor/page_ranges.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/src/rust/api/editor_api.dart';
 
 Finder iconButton(String label) => find.byWidgetPredicate(
@@ -23,6 +24,9 @@ void main() {
       var saved = 0;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: PageOrganizer(
             title: 'test.pdf',
             history: PageHistory(3),
@@ -90,6 +94,9 @@ void main() {
       final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           navigatorKey: navigator,
           theme: ThemeData(
             platform: exit == 'iOS'
@@ -190,6 +197,9 @@ void main() {
     String? saved;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: PageOrganizer(
           title: 'test.pdf',
           history: history,
@@ -253,6 +263,9 @@ void main() {
     List<PageRange>? exported;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: PageOrganizer(
           title: 'test.pdf',
           history: history,
@@ -456,6 +469,9 @@ void main() {
       final history = PageHistory(3);
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: PageOrganizer(
             title: 'test.pdf',
             history: history,

@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'pen_presets.dart';
@@ -21,6 +23,8 @@ class PenPresetToolbar extends StatefulWidget {
 }
 
 class _PenPresetToolbarState extends State<PenPresetToolbar> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _selectedKey = GlobalKey();
 
   @override
@@ -62,7 +66,7 @@ class _PenPresetToolbarState extends State<PenPresetToolbar> {
                 for (final (index, preset) in presets.items.indexed)
                   IconButton(
                     key: index == presets.selected ? _selectedKey : null,
-                    tooltip: preset.label(tool),
+                    tooltip: preset.label(l10n, tool),
                     isSelected: index == presets.selected,
                     onPressed: enabled
                         ? () {
@@ -79,7 +83,7 @@ class _PenPresetToolbarState extends State<PenPresetToolbar> {
           ),
         ),
         IconButton(
-          tooltip: 'プリセットを管理',
+          tooltip: l10n.managePresets,
           onPressed: enabled ? _manage : null,
           icon: const Icon(Icons.tune),
         ),
@@ -144,6 +148,8 @@ class _ManagePresets extends StatefulWidget {
 }
 
 class _ManagePresetsState extends State<_ManagePresets> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late var _presets = widget.initial;
 
   Future<void> _add() async {
@@ -162,16 +168,16 @@ class _ManagePresetsState extends State<_ManagePresets> {
     insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     scrollable: true,
-    title: Text('${widget.tool.label}のプリセット'),
+    title: Text(l10n.penPresetsTitle(widget.tool.label(l10n))),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final (index, preset) in _presets.items.indexed)
           Row(
             children: [
-              Expanded(child: Text(preset.label(widget.tool))),
+              Expanded(child: Text(preset.label(l10n, widget.tool))),
               IconButton(
-                tooltip: '${index + 1} 番目を上へ',
+                tooltip: l10n.movePresetUp(index + 1),
                 onPressed: index > 0
                     ? () => setState(
                         () => _presets = _presets.move(index, index - 1),
@@ -180,7 +186,7 @@ class _ManagePresetsState extends State<_ManagePresets> {
                 icon: const Icon(Icons.arrow_upward),
               ),
               IconButton(
-                tooltip: '${index + 1} 番目を下へ',
+                tooltip: l10n.movePresetDown(index + 1),
                 onPressed: index + 1 < _presets.items.length
                     ? () => setState(
                         () => _presets = _presets.move(index, index + 1),
@@ -189,7 +195,7 @@ class _ManagePresetsState extends State<_ManagePresets> {
                 icon: const Icon(Icons.arrow_downward),
               ),
               IconButton(
-                tooltip: '${index + 1} 番目を削除',
+                tooltip: l10n.deletePreset(index + 1),
                 onPressed: () =>
                     setState(() => _presets = _presets.remove(index)),
                 icon: const Icon(Icons.delete_outline),
@@ -199,19 +205,19 @@ class _ManagePresetsState extends State<_ManagePresets> {
         TextButton.icon(
           onPressed: _presets.items.length < PenPresetList.limit ? _add : null,
           icon: const Icon(Icons.add),
-          label: const Text('プリセットを追加'),
+          label: Text(l10n.addPreset),
         ),
-        Text('${_presets.items.length} / ${PenPresetList.limit}'),
+        Text(l10n.counter(_presets.items.length, PenPresetList.limit)),
       ],
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('キャンセル'),
+        child: Text(l10n.cancel),
       ),
       FilledButton(
         onPressed: () => Navigator.pop(context, _presets),
-        child: const Text('保存'),
+        child: Text(l10n.save),
       ),
     ],
   );
@@ -228,6 +234,8 @@ class _NewPreset extends StatefulWidget {
 }
 
 class _NewPresetState extends State<_NewPreset> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late var _color = widget.initial.color;
   late var _width = widget.initial.width;
   late var _opacity = widget.initial.opacityPercent;
@@ -236,37 +244,43 @@ class _NewPresetState extends State<_NewPreset> {
   Widget build(BuildContext context) => AlertDialog(
     insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
     scrollable: true,
-    title: const Text('プリセットを追加'),
+    title: Text(l10n.addPreset),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         DropdownButtonFormField<PenColor>(
           initialValue: _color,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: '色'),
+          decoration: InputDecoration(labelText: l10n.color),
           items: [
             for (final color in PenColor.values)
-              DropdownMenuItem(value: color, child: Text(color.label)),
+              DropdownMenuItem(value: color, child: Text(color.label(l10n))),
           ],
           onChanged: (value) => setState(() => _color = value ?? _color),
         ),
         DropdownButtonFormField<int>(
           initialValue: _width,
           isExpanded: true,
-          decoration: InputDecoration(labelText: widget.tool.widthLabel),
+          decoration: InputDecoration(labelText: widget.tool.widthLabel(l10n)),
           items: [
             for (final width in widget.tool.widths)
-              DropdownMenuItem(value: width, child: Text('$width pt')),
+              DropdownMenuItem(
+                value: width,
+                child: Text(l10n.pointsValue(width)),
+              ),
           ],
           onChanged: (value) => setState(() => _width = value ?? _width),
         ),
         DropdownButtonFormField<int>(
           initialValue: _opacity,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: '不透明度'),
+          decoration: InputDecoration(labelText: l10n.opacity),
           items: [
             for (var opacity = 10; opacity <= 100; opacity += 10)
-              DropdownMenuItem(value: opacity, child: Text('$opacity%')),
+              DropdownMenuItem(
+                value: opacity,
+                child: Text(l10n.percentValue(opacity)),
+              ),
           ],
           onChanged: (value) => setState(() => _opacity = value ?? _opacity),
         ),
@@ -275,12 +289,12 @@ class _NewPresetState extends State<_NewPreset> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('キャンセル'),
+        child: Text(l10n.cancel),
       ),
       FilledButton(
         onPressed: () =>
             Navigator.pop(context, PenPreset(_color, _width, _opacity)),
-        child: const Text('追加'),
+        child: Text(l10n.add),
       ),
     ],
   );

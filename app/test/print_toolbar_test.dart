@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/print/pdf_printer.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
@@ -52,7 +53,7 @@ class _FakeReader extends ChangeNotifier implements ReaderActions {
   bool get hasMatches => false;
 
   @override
-  String get matchCount => '0件';
+  String matchCount(AppLocalizations l10n) => '0件';
 
   @override
   void search(String query) {}
@@ -101,6 +102,9 @@ void main() {
     PrintDocumentSource? printDocument,
   }) => tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: ReaderToolbar(reader: reader, printDocument: printDocument),
       ),

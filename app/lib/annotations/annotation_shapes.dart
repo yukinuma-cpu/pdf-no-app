@@ -2,18 +2,24 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import '../src/rust/api/annotation_api.dart';
 import 'annotation_geometry.dart';
 
 enum ShapeTool {
-  square('四角形', AnnotationSubtype.square),
-  circle('楕円', AnnotationSubtype.circle),
-  line('直線', AnnotationSubtype.line),
-  arrow('矢印', AnnotationSubtype.line);
+  square(AnnotationSubtype.square),
+  circle(AnnotationSubtype.circle),
+  line(AnnotationSubtype.line),
+  arrow(AnnotationSubtype.line);
 
-  const ShapeTool(this.label, this.subtype);
+  const ShapeTool(this.subtype);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    square => l10n.rectangleShape,
+    circle => l10n.ovalShape,
+    line => l10n.lineShape,
+    arrow => l10n.arrowShape,
+  };
   final AnnotationSubtype subtype;
 
   AnnotationDto? annotation({
@@ -66,30 +72,51 @@ enum StampTool {
   important('重要'),
   draft('下書き');
 
-  const StampTool(this.label);
+  const StampTool(this.preset);
 
-  final String label;
+  // The Rust annotation API identifies built-in presets by this value.
+  final String preset;
 
-  AnnotationDto annotation(int page, PointDto point, PageGeometry geometry) =>
-      AnnotationDto(
-        id: '',
-        page: page,
-        rect: anchoredAnnotationRect(
-          point,
-          geometry,
-          geometry.rotation == 90 || geometry.rotation == 270
-              ? const Size(32, 96)
-              : const Size(96, 32),
-        ),
-        color: const ColorDto(r: .9, g: .15, b: .15),
-        opacity: 1,
-        subtype: AnnotationSubtype.stamp,
-        quadPoints: const [],
-        strokes: const [],
-        borderWidth: 0,
-        fontSize: 0,
-        stampPreset: label,
-      );
+  String displayLabel(AppLocalizations l10n) => switch (this) {
+    confirmed => l10n.confirmedStamp,
+    approved => l10n.approvedStamp,
+    done => l10n.doneStamp,
+    important => l10n.importantStamp,
+    draft => l10n.draftStamp,
+  };
+
+  static String? displayPreset(AppLocalizations l10n, String? preset) {
+    for (final tool in values) {
+      if (tool.preset == preset) return tool.displayLabel(l10n);
+    }
+    return preset;
+  }
+
+  AnnotationDto annotation(
+    int page,
+    PointDto point,
+    PageGeometry geometry,
+    AppLocalizations l10n,
+  ) => AnnotationDto(
+    id: '',
+    page: page,
+    rect: anchoredAnnotationRect(
+      point,
+      geometry,
+      geometry.rotation == 90 || geometry.rotation == 270
+          ? const Size(32, 96)
+          : const Size(96, 32),
+    ),
+    color: const ColorDto(r: .9, g: .15, b: .15),
+    opacity: 1,
+    subtype: AnnotationSubtype.stamp,
+    quadPoints: const [],
+    strokes: const [],
+    borderWidth: 0,
+    fontSize: 0,
+    stampPreset: preset,
+    contents: l10n.localeName == 'ja' ? null : displayLabel(l10n),
+  );
 }
 
 extension ShapeAnnotation on AnnotationDto {
@@ -140,7 +167,12 @@ extension ShapeAnnotation on AnnotationDto {
     );
   }
 
-  void paintShape(Canvas canvas, PageGeometry geometry, Size display) {
+  void paintShape(
+    Canvas canvas,
+    PageGeometry geometry,
+    Size display,
+    AppLocalizations l10n,
+  ) {
     final scale = display.width / geometry.displaySize.width;
     final bounds = localFromPdfRect(rect, geometry, display);
     Color paintColor(ColorDto? rgb) => Color.from(
@@ -241,7 +273,7 @@ extension ShapeAnnotation on AnnotationDto {
         final inset = math.min(width, height) * .06;
         final painter = TextPainter(
           text: TextSpan(
-            text: stampPreset,
+            text: StampTool.displayPreset(l10n, stampPreset),
             style: TextStyle(
               color: stroke.color,
               fontSize: math.min(height * .6, width * .27),
@@ -255,10 +287,13 @@ extension ShapeAnnotation on AnnotationDto {
         canvas.rotate(geometry.rotation * math.pi / 180);
         canvas.translate(-width / 2, -height / 2);
         canvas.drawRect(frame.deflate(inset), stroke..strokeWidth = inset);
-        painter.paint(
-          canvas,
-          frame.center - Offset(painter.width, painter.height) / 2,
+        final fit = math.min(
+          1.0,
+          (width - 4 * inset) / math.max(1, painter.width),
         );
+        canvas.translate(frame.center.dx, frame.center.dy);
+        canvas.scale(fit);
+        painter.paint(canvas, -Offset(painter.width, painter.height) / 2);
         canvas.restore();
         painter.dispose();
       default:

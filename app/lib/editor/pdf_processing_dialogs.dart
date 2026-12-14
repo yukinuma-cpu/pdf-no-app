@@ -1,3 +1,7 @@
+import 'package:intl/intl.dart';
+
+import '../l10n/app_localizations.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'unsaved_edit_dialog.dart';
@@ -20,13 +24,11 @@ typedef ImpositionSettings = ({
   int pages,
 });
 
-const impositionTitle = 'ページ集約・冊子・余白調整';
-const compressionTitle = 'ファイルサイズを小さくする';
-
 Future<ImpositionSettings?> askImposition(
   BuildContext context,
   int sourcePages,
 ) {
+  final l10n = AppLocalizations.of(context);
   final form = GlobalKey<FormState>();
   var mode = ImpositionMode.nUp;
   var perSheet = 2;
@@ -35,7 +37,7 @@ Future<ImpositionSettings?> askImposition(
   var order = ImpositionOrder.leftToRight;
   var rightBinding = false;
   final margins = List.filled(4, '0');
-  const edges = ['上', '下', '左', '右'];
+  final edges = [l10n.topEdge, l10n.bottomEdge, l10n.leftEdge, l10n.rightEdge];
   return showDialog<ImpositionSettings>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -47,7 +49,7 @@ Future<ImpositionSettings?> askImposition(
         };
         final tooManyPages = mode != ImpositionMode.margins && pages > 10000;
         return AlertDialog(
-          title: const Text(impositionTitle),
+          title: Text(l10n.impositionTitle),
           scrollable: true,
           content: Form(
             key: form,
@@ -55,13 +57,13 @@ Future<ImpositionSettings?> askImposition(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _choice('加工方法', mode, const {
-                  ImpositionMode.nUp: 'ページ集約（N アップ）',
-                  ImpositionMode.booklet: '冊子（中綴じ）',
-                  ImpositionMode.margins: '余白調整',
+                _choice(l10n.impositionMethod, mode, {
+                  ImpositionMode.nUp: l10n.nUpMode,
+                  ImpositionMode.booklet: l10n.bookletMode,
+                  ImpositionMode.margins: l10n.adjustMargins,
                 }, (value) => setState(() => mode = value)),
                 if (mode == ImpositionMode.nUp)
-                  _choice('用紙の片面に配置するページ数', perSheet, const {
+                  _choice(l10n.pagesPerSheetSide, perSheet, {
                     2: '2',
                     4: '4',
                     6: '6',
@@ -69,36 +71,38 @@ Future<ImpositionSettings?> askImposition(
                     16: '16',
                   }, (value) => setState(() => perSheet = value)),
                 if (mode != ImpositionMode.margins)
-                  _choice('用紙サイズ', paper, const {
+                  _choice(l10n.paperSize, paper, {
                     ImpositionPaper.a4: 'A4',
                     ImpositionPaper.a3: 'A3',
-                    ImpositionPaper.letter: 'レター',
-                    ImpositionPaper.source: '元の先頭ページに合わせる',
+                    ImpositionPaper.letter: l10n.letterPaper,
+                    ImpositionPaper.source: l10n.matchFirstSourcePage,
                   }, (value) => setState(() => paper = value)),
                 if (mode == ImpositionMode.nUp) ...[
-                  _choice('用紙の向き', orientation, const {
-                    ImpositionOrientation.auto: '自動',
-                    ImpositionOrientation.portrait: '縦',
-                    ImpositionOrientation.landscape: '横',
+                  _choice(l10n.paperOrientation, orientation, {
+                    ImpositionOrientation.auto: l10n.automatic,
+                    ImpositionOrientation.portrait: l10n.portrait,
+                    ImpositionOrientation.landscape: l10n.landscape,
                   }, (value) => setState(() => orientation = value)),
-                  _choice('ページ順', order, const {
-                    ImpositionOrder.leftToRight: '左→右、上→下',
-                    ImpositionOrder.rightToLeft: '右→左、上→下',
-                    ImpositionOrder.topToBottom: '上→下、左→右',
+                  _choice(l10n.pageOrder, order, {
+                    ImpositionOrder.leftToRight: l10n.leftToRightThenDown,
+                    ImpositionOrder.rightToLeft: l10n.rightToLeftThenDown,
+                    ImpositionOrder.topToBottom: l10n.topToBottomThenRight,
                   }, (value) => setState(() => order = value)),
                 ],
                 if (mode == ImpositionMode.booklet)
-                  _choice('綴じ方向', rightBinding, const {
-                    false: '左綴じ',
-                    true: '右綴じ',
+                  _choice(l10n.bindingDirection, rightBinding, {
+                    false: l10n.leftToRightBinding,
+                    true: l10n.rightToLeftBinding,
                   }, (value) => setState(() => rightBinding = value)),
                 if (mode == ImpositionMode.margins) ...[
-                  const Text('正の値で広げ、負の値で狭めます。'),
+                  Text(l10n.marginAdjustmentHint),
                   for (var i = 0; i < edges.length; i++)
                     TextFormField(
                       key: ValueKey(edges[i]),
                       initialValue: margins[i],
-                      decoration: InputDecoration(labelText: '${edges[i]}（mm）'),
+                      decoration: InputDecoration(
+                        labelText: l10n.marginMillimeters(edges[i]),
+                      ),
                       keyboardType: const TextInputType.numberWithOptions(
                         signed: true,
                         decimal: true,
@@ -107,25 +111,25 @@ Future<ImpositionSettings?> askImposition(
                       validator: (value) {
                         final mm = double.tryParse(value?.trim() ?? '');
                         if (mm == null || !mm.isFinite) {
-                          return '数値を入力してください。';
+                          return l10n.enterNumber;
                         }
                         if (mm.abs() * (72 / 25.4) > 10000) {
-                          return '調整できる範囲を超えています。';
+                          return l10n.adjustmentOutOfRange;
                         }
                         return null;
                       },
                     ),
                 ],
                 const SizedBox(height: 12),
-                Text('処理後のページ数 $pages ページ'),
-                if (tooManyPages) const Text('処理後は10,000ページまでです。'),
+                Text(l10n.processedPageCount(pages)),
+                if (tooManyPages) Text(l10n.impositionPageLimit),
               ],
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('キャンセル'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               onPressed: tooManyPages
@@ -149,7 +153,7 @@ Future<ImpositionSettings?> askImposition(
                         pages: pages,
                       ));
                     },
-              child: const Text('実行'),
+              child: Text(l10n.runAction),
             ),
           ],
         );
@@ -191,44 +195,43 @@ Future<CompressionSettings?> askCompression(
   BuildContext context,
   int originalSize,
 ) {
+  final l10n = AppLocalizations.of(context);
   var lossy = false;
   var preset = CompressionPreset.standard;
   return showDialog<CompressionSettings>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text(compressionTitle),
+        title: Text(l10n.compressionTitle),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('元のサイズ ${_size(originalSize)}'),
-            const Text(
-              '圧縮にはPDF全体を読み込むためのメモリと、作業用の空き容量が必要です。大きなPDFは分割してからお試しください。',
-            ),
+            Text(l10n.originalFileSize(_size(l10n, originalSize))),
+            Text(l10n.compressionRequirements),
             const SizedBox(height: 12),
-            _choice('処理方法', lossy, const {
-              false: '画質そのまま（可逆）',
-              true: '画像を圧縮（非可逆）',
+            _choice(l10n.compressionMethod, lossy, {
+              false: l10n.losslessCompression,
+              true: l10n.lossyCompression,
             }, (value) => setState(() => lossy = value)),
             if (lossy)
-              _choice('画質', preset, const {
-                CompressionPreset.highQuality: '高',
-                CompressionPreset.standard: '標準',
-                CompressionPreset.small: '小さめ',
+              _choice(l10n.imageQuality, preset, {
+                CompressionPreset.highQuality: l10n.highQuality,
+                CompressionPreset.standard: l10n.standardQuality,
+                CompressionPreset.small: l10n.smallQuality,
               }, (value) => setState(() => preset = value)),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.pop(context, (preset: lossy ? preset : null)),
-            child: const Text('実行'),
+            child: Text(l10n.runAction),
           ),
         ],
       ),
@@ -236,14 +239,13 @@ Future<CompressionSettings?> askCompression(
   );
 }
 
-String _size(int bytes) {
-  if (bytes < 1024) {
-    return '$bytes B';
-  }
+String _size(AppLocalizations l10n, int bytes) {
+  final decimal = NumberFormat("0.0", l10n.localeName);
+  if (bytes < 1024) return l10n.fileSizeBytes(bytes);
   if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(1)} KB（$bytes B）';
+    return l10n.fileSizeKilobytes(decimal.format(bytes / 1024), bytes);
   }
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB（$bytes B）';
+  return l10n.fileSizeMegabytes(decimal.format(bytes / (1024 * 1024)), bytes);
 }
 
 Future<PdfOutputAction?> showCompressionResult(
@@ -254,18 +256,23 @@ Future<PdfOutputAction?> showCompressionResult(
   String? writeBackMessage,
   String? saveMessage,
 }) {
+  final l10n = AppLocalizations.of(context);
   final smaller = resultSize < originalSize;
   final reduction = smaller
       ? (originalSize - resultSize) / originalSize * 100
       : 0.0;
   return _showResult(
     context,
-    title: 'ファイルサイズの結果',
+    title: l10n.compressionResult,
     content: [
-      Text('元のサイズ ${_size(originalSize)}'),
-      Text('結果のサイズ ${_size(resultSize)}'),
-      Text('削減率 ${reduction.toStringAsFixed(1)}%'),
-      if (!smaller) const Text('サイズが小さくならなかったため、元のファイルをそのまま残し、保存しません。'),
+      Text(l10n.originalFileSize(_size(l10n, originalSize))),
+      Text(l10n.resultFileSize(_size(l10n, resultSize))),
+      Text(
+        l10n.compressionReduction(
+          NumberFormat("0.0", l10n.localeName).format(reduction),
+        ),
+      ),
+      if (!smaller) Text(l10n.compressionNoReduction),
     ],
     canSave: smaller,
     writable: writable,
@@ -281,19 +288,22 @@ Future<PdfOutputAction?> showImpositionResult(
   required bool writable,
   String? writeBackMessage,
   String? saveMessage,
-}) => _showResult(
-  context,
-  title: 'ページ加工の結果',
-  content: [
-    Text('処理後のページ数 $pages ページ'),
-    if (excludedAnnotations > 0)
-      Text('引き継げなかった注釈が $excludedAnnotations 件あります。'),
-  ],
-  canSave: true,
-  writable: writable,
-  writeBackMessage: writeBackMessage,
-  saveMessage: saveMessage,
-);
+}) {
+  final l10n = AppLocalizations.of(context);
+  return _showResult(
+    context,
+    title: l10n.impositionResult,
+    content: [
+      Text(l10n.processedPageCount(pages)),
+      if (excludedAnnotations > 0)
+        Text(l10n.excludedAnnotations(excludedAnnotations)),
+    ],
+    canSave: true,
+    writable: writable,
+    writeBackMessage: writeBackMessage,
+    saveMessage: saveMessage,
+  );
+}
 
 Future<PdfOutputAction?> _showResult(
   BuildContext context, {
@@ -307,6 +317,7 @@ Future<PdfOutputAction?> _showResult(
   context: context,
   barrierDismissible: !canSave,
   builder: (context) {
+    final l10n = AppLocalizations.of(context);
     Future<void> close() async {
       if (ModalRoute.of(context)?.isCurrent != true) return;
       if ((!canSave || await confirmDiscardPdfResult(context)) &&
@@ -333,17 +344,17 @@ Future<PdfOutputAction?> _showResult(
           ],
         ),
         actions: [
-          TextButton(onPressed: close, child: const Text('閉じる')),
+          TextButton(onPressed: close, child: Text(l10n.close)),
           if (canSave && writable && writeBackMessage == null)
             TextButton(
               onPressed: () =>
                   Navigator.pop(context, PdfOutputAction.overwrite),
-              child: const Text('上書き保存'),
+              child: Text(l10n.overwriteSave),
             ),
           if (canSave)
             FilledButton(
               onPressed: () => Navigator.pop(context, PdfOutputAction.saveAs),
-              child: const Text('別名で保存'),
+              child: Text(l10n.saveUnderNewName),
             ),
         ],
       ),

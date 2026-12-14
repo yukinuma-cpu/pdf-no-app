@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -440,7 +442,7 @@ class EditActivity extends StatelessWidget {
 void showAutosaveError(BuildContext context) {
   if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('編集を自動保存できませんでした。必要に応じて別名で保存してください。')),
+      SnackBar(content: Text(AppLocalizations.of(context).autosaveFailed)),
     );
   }
 }
@@ -451,10 +453,10 @@ void showAutosaveLimit(
   int maxDrafts,
 ) {
   if (!context.mounted) return;
+  final l10n = AppLocalizations.of(context);
   final message = switch (reason) {
-    AutosaveLimit.size => 'このPDFは大きいため自動保存の対象外です。編集内容は手動で保存してください。',
-    AutosaveLimit.count =>
-      '自動保存できる編集は同時に$maxDrafts件までです。ほかの編集を保存するか閉じて枠が空くと、自動保存を再開します。',
+    AutosaveLimit.size => l10n.autosavePdfTooLarge,
+    AutosaveLimit.count => l10n.autosaveDraftLimit(maxDrafts),
   };
   ScaffoldMessenger.maybeOf(context)
       ?.showSnackBar(SnackBar(content: Text(message)));

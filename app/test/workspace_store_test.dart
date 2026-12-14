@@ -66,6 +66,7 @@ void main() {
       ..pendingWriteBackReviews.add(backupKey);
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: access,
@@ -99,6 +100,7 @@ void main() {
         );
       await tester.pumpWidget(
         PdfNoApp(
+          locale: const Locale('ja'),
           services: AppServices(
             history: InMemoryHistoryRepository(),
             fileAccess: access,
@@ -309,6 +311,7 @@ void main() {
       );
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: access,

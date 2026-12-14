@@ -5,12 +5,23 @@ import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/conversion/blank_pdf_dialog.dart';
+import 'package:pdf_no_app/documents/workspace_documents.dart';
+import 'package:pdf_no_app/platform/file_access.dart';
+import 'package:pdf_no_app/workspace/workspace.dart';
+import 'package:pdf_no_app/editor/page_history.dart';
+import 'package:pdf_no_app/editor/page_organizer.dart';
+import 'package:pdf_no_app/editor/pdf_processing_dialogs.dart';
+import 'package:pdf_no_app/home/reader_toolbar_customize_page.dart';
+import 'package:pdf_no_app/home/reader_toolbar_layout.dart';
+import 'package:pdf_no_app/ui/pdf_password.dart';
 import 'package:pdf_no_app/history/history_page.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/home_customize_page.dart';
 import 'package:pdf_no_app/home/home_layout.dart';
 import 'package:pdf_no_app/home/library_button.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/legal/licenses.dart';
 import 'package:pdf_no_app/library/library_page.dart';
 import 'package:pdf_no_app/library/library_store.dart';
@@ -101,9 +112,13 @@ void _setViewport(WidgetTester tester, Size size) {
 Widget _wrapApp(
   Widget home, {
   double textScale = 1.3,
+  Locale locale = const Locale('ja'),
   List<NavigatorObserver> observers = const [],
 }) {
   return MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
     navigatorObservers: observers,
     builder: (context, child) {
       return MediaQuery(
@@ -156,6 +171,191 @@ Future<AppServices> _seededHistoryServices() async {
 }
 
 void main() {
+  for (final locale in const [Locale('en'), Locale('ja')]) {
+    final ja = locale.languageCode == 'ja';
+    for (final scale in [1.0, 1.3]) {
+      testWidgets('localized home at 360dp ($locale, scale $scale)', (
+        tester,
+      ) async {
+        _setViewport(tester, const Size(360, 640));
+        final display = ValueNotifier(const DisplaySettings());
+        addTearDown(display.dispose);
+        await tester.pumpWidget(
+          _wrapApp(
+            HomePage(
+              services: await _seededHistoryServices(),
+              display: display,
+              onDisplayChanged: (_) async {},
+            ),
+            locale: locale,
+            textScale: scale,
+          ),
+        );
+        await _pumpFrames(tester);
+        expect(find.text(ja ? 'PDFのアプリ' : 'PDF no App'), findsOneWidget);
+        expect(
+          find.text(ja ? 'PDFを開く（複数選択可）' : 'Open PDFs (multiple selection)'),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets(
+      'localized workspace and display settings fit at 360dp ($locale)',
+      (tester) async {
+        _setViewport(tester, const Size(360, 640));
+        final services = await _seededHistoryServices();
+        final access = services.fileAccess as FakeFileAccess;
+        final document = Uri.file(
+          Platform.isWindows ? 'C:/test/sample.pdf' : '/test/sample.pdf',
+        );
+        access.files[document.toFilePath()] = Uint8List(0);
+        final ids = counterIdGen();
+        final documents = WorkspaceDocuments(services);
+        final workspace = await documents.open(
+          Workspace.empty(ids),
+          PickedDocument(
+            documentKey: document.toString(),
+            displayName: 'sample.pdf',
+          ),
+          ids,
+          restore: false,
+        );
+        final display = ValueNotifier(const DisplaySettings());
+        addTearDown(display.dispose);
+        await tester.pumpWidget(
+          _wrapApp(
+            WorkspacePage(
+              initial: workspace,
+              ids: ids,
+              documents: documents,
+              display: display,
+              onChanged: (_) {},
+              onDisplayChanged: (_) async {},
+              readPdfDirection: ({required path}) async => null,
+              openPdf: (_, _) async => throw const FormatException('Test PDF'),
+            ),
+            locale: locale,
+            textScale: 1,
+          ),
+        );
+        await _pumpFrames(tester);
+        expect(find.text('sample.pdf'), findsOneWidget);
+        await tester.tap(
+          find.byTooltip(
+            ja ? 'ワークスペースの表示と操作' : 'Workspace display and actions',
+          ),
+        );
+        await _pumpFrames(tester);
+        final settings = find.text(ja ? '表示設定' : 'Display settings');
+        await tester.ensureVisible(settings);
+        await tester.tap(settings);
+        await _pumpFrames(tester);
+        expect(
+          find.text(ja ? 'ページ色を反転' : 'Invert page colors'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('localized screens fit at 360dp ($locale)', (tester) async {
+      _setViewport(tester, const Size(360, 640));
+      final services = await _seededHistoryServices();
+      final screens = <(Widget, String)>[
+        (
+          HistoryPage(services: services, initialTab: 1, onOpen: (_) async {}),
+          ja ? '2026年12月' : 'December 2026',
+        ),
+        (
+          PageOrganizer(
+            title: 'sample.pdf',
+            history: PageHistory(3),
+            thumbnail: (_) => const SizedBox.shrink(),
+            onSaveAs: (_) async {},
+            onExtract: (_, _) async {},
+            onSplit: (_, _) async {},
+          ),
+          ja ? 'ページを整理' : 'Organize pages',
+        ),
+        (
+          HomeCustomizePage(
+            initial: HomeLayout.defaults,
+            settings: services.settings,
+          ),
+          ja ? 'ホームをカスタマイズ' : 'Customize home',
+        ),
+        (
+          ReaderToolbarCustomizePage(
+            initial: ReaderToolbarLayout.defaults,
+            settings: services.settings,
+            onChanged: (_) {},
+          ),
+          ja ? 'ツールバーをカスタマイズ' : 'Customize toolbar',
+        ),
+      ];
+      for (final (screen, title) in screens) {
+        await tester.pumpWidget(_wrapApp(screen, locale: locale, textScale: 1));
+        await _pumpFrames(tester);
+        expect(find.text(title), findsOneWidget);
+        if (screen is HistoryPage) {
+          expect(find.text(ja ? '月' : 'Mon'), findsOneWidget);
+        }
+      }
+    });
+
+    testWidgets('localized dialogs fit at 360dp ($locale)', (tester) async {
+      _setViewport(tester, const Size(360, 640));
+      late BuildContext dialogContext;
+      await tester.pumpWidget(
+        _wrapApp(
+          Builder(
+            builder: (context) {
+              dialogContext = context;
+              return const Scaffold();
+            },
+          ),
+          locale: locale,
+          textScale: 1,
+        ),
+      );
+
+      final password = showPdfPasswordDialog(dialogContext, incorrect: false);
+      await _pumpFrames(tester);
+      expect(
+        find.text(ja ? 'PDFのパスワードを入力' : 'Enter the PDF password'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(ja ? 'キャンセル' : 'Cancel'));
+      await _pumpFrames(tester);
+      expect(await password, isNull);
+
+      final blank = chooseAndCreateBlankPdf(dialogContext);
+      await _pumpFrames(tester);
+      expect(
+        find.text(ja ? '白紙の PDF を作成' : 'Create blank PDF'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(ja ? 'キャンセル' : 'Cancel'));
+      await _pumpFrames(tester);
+      expect(await blank, isNull);
+
+      final imposition = askImposition(dialogContext, 6);
+      await _pumpFrames(tester);
+      expect(
+        find.text(
+          ja ? 'ページ集約・冊子・余白調整' : 'Multiple pages, booklet, and margins',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(ja ? '処理後のページ数 3 ページ' : 'Output: 3 pages'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(ja ? 'キャンセル' : 'Cancel'));
+      await _pumpFrames(tester);
+      expect(await imposition, isNull);
+    });
+  }
   setUpAll(() {
     LicenseRegistry.addLicense(() async* {
       final bundle =

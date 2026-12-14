@@ -6,7 +6,11 @@ import '../annotations/annotation_geometry.dart';
 import '../src/rust/api/annotation_api.dart';
 import 'signature.dart';
 
+// Both descriptions identify existing signature annotations regardless of UI locale.
 const signatureContents = '手書き署名';
+
+bool isSignatureContents(String? contents) =>
+    contents == signatureContents || contents == 'Handwritten signature';
 
 /// Placement coordinates are in the displayed (rotated) page's points.
 class SignaturePlacement {
@@ -136,7 +140,12 @@ class SignaturePlacement {
     }
   }
 
-  AnnotationDto toAnnotation(Rect rect, PageGeometry geometry, int page) {
+  AnnotationDto toAnnotation(
+    Rect rect,
+    PageGeometry geometry,
+    int page, {
+    String contents = signatureContents,
+  }) {
     final size = geometry.displaySize;
     final width = _width(rect);
     final bounds = rect.inflate(width / 2);
@@ -151,7 +160,7 @@ class SignaturePlacement {
       color: ColorDto(r: color.r, g: color.g, b: color.b),
       opacity: 1,
       author: '',
-      contents: signatureContents,
+      contents: contents,
       subtype: AnnotationSubtype.ink,
       quadPoints: const [],
       strokes: [

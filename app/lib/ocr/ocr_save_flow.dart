@@ -9,6 +9,7 @@ import '../annotations/annotation_geometry.dart';
 import '../editor/page_edit_files.dart';
 import '../editor/page_organizer.dart';
 import '../editor/pdf_action_messages.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/editor_api.dart';
@@ -23,6 +24,7 @@ Future<PickedDocument?> showPdfOcr(
   required String title,
   required int currentPage,
 }) async {
+  final l10n = AppLocalizations.of(context);
   final temporary = await getTemporaryDirectory();
   final directory = await temporary.createTemp('pdf-ocr-');
   try {
@@ -34,10 +36,10 @@ Future<PickedDocument?> showPdfOcr(
       editor.dispose();
     } catch (error) {
       debugPrint('OCR 保存の可否の確認: $error');
-      final reason = pdfEditRestriction(error);
+      final reason = pdfEditRestriction(l10n, error);
       saveRestriction = reason == null
-          ? '検索可能な PDF として保存できません。'
-          : '$reason 検索可能な PDF として保存できません。';
+          ? l10n.searchablePdfSaveUnavailable
+          : l10n.searchablePdfSaveRestricted(reason);
     }
     final document = await PdfDocument.openFile(
       source.path,
@@ -60,20 +62,21 @@ Future<PickedDocument?> showPdfOcr(
                     RegExp(r'\.pdf$', caseSensitive: false),
                     '',
                   );
-                  final name = await askPdfName(context, '$base（OCR）.pdf');
+                  final name = await askPdfName(context, l10n.ocrPdfName(base));
                   if (name == null || !context.mounted) return null;
                   final (output, skipped) = await _save(
                     source.path,
                     document,
                     name,
+                    l10n.defaultPdfFileName,
                     results,
                     job,
                     progress,
                   );
                   final summary = skipped == 0
                       ? ''
-                      : '既存のテキストがある $skipped ページをスキップしました。';
-                  if (output == null) return '追加できる OCR テキストがありません。$summary';
+                      : l10n.skippedOcrPages(skipped);
+                  if (output == null) return l10n.noOcrTextToAdd(summary);
                   if (routeContext.mounted) {
                     if (summary.isNotEmpty) {
                       ScaffoldMessenger.of(routeContext)
@@ -107,6 +110,7 @@ Future<(PickedDocument?, int)> _save(
   String source,
   PdfDocument document,
   String name,
+  String fallback,
   Map<int, OcrResult> results,
   OcrJob job,
   void Function(int page, int total) progress,
@@ -186,7 +190,7 @@ Future<(PickedDocument?, int)> _save(
         validateSavedPdf,
       );
       job.checkCancelled();
-    });
+    }, fallback: fallback);
     return (copy, skipped);
   } on _NoSearchablePages {
     return (null, skipped);

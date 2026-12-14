@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
-import '../editor/pdf_action_messages.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import 'pdf_print_validator.dart';
 
@@ -37,17 +37,16 @@ class PdfPrintException implements Exception {
   final PdfPrintFailureReason reason;
   final Object? cause;
 
-  String get userMessage => switch (reason) {
-    PdfPrintFailureReason.empty => 'PDFデータが空のため印刷できません。',
-    PdfPrintFailureReason.unreadable => 'PDFを読み込めないため印刷できません。',
-    PdfPrintFailureReason.passwordProtected => protectedPdfMessage,
-    PdfPrintFailureReason.fileAccessDenied =>
-      'ファイルへのアクセス権限がないため印刷できません。PDFを選び直してください。',
-    PdfPrintFailureReason.fileNotFound => 'PDFファイルが見つからないため印刷できません。',
-    PdfPrintFailureReason.fileReadFailed => 'PDFファイルを読み込めないため印刷できません。',
-    PdfPrintFailureReason.fileTooLarge => 'PDFのサイズが大きすぎるため印刷できません。',
-    PdfPrintFailureReason.unavailable => 'この端末では印刷機能を利用できません。',
-    PdfPrintFailureReason.failed => 'PDFを印刷できませんでした。',
+  String userMessage(AppLocalizations l10n) => switch (reason) {
+    PdfPrintFailureReason.empty => l10n.printEmptyPdf,
+    PdfPrintFailureReason.unreadable => l10n.printUnreadablePdf,
+    PdfPrintFailureReason.passwordProtected => l10n.protectedPdfMessage,
+    PdfPrintFailureReason.fileAccessDenied => l10n.printPdfAccessDenied,
+    PdfPrintFailureReason.fileNotFound => l10n.printPdfNotFound,
+    PdfPrintFailureReason.fileReadFailed => l10n.printPdfReadFailed,
+    PdfPrintFailureReason.fileTooLarge => l10n.printPdfTooLarge,
+    PdfPrintFailureReason.unavailable => l10n.printUnavailable,
+    PdfPrintFailureReason.failed => l10n.printPdfFailed,
   };
 
   @override

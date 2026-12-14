@@ -1,3 +1,5 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -142,6 +144,9 @@ Future<_Store> _mount(
   final store = _Store(fields);
   await tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(

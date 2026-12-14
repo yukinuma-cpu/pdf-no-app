@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 
 import '../editor/page_edit_files.dart';
+import '../l10n/app_localizations.dart';
 import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/convert_api.dart';
@@ -29,8 +30,9 @@ typedef ImagePdfBuilder = Future<PickedDocument?> Function(
 Future<PickedDocument?> pickAndCreateImagePdf(
   BuildContext context,
   ImagePickerApi picker, {
-  ImagePdfBuilder build = buildImagePdf,
+  ImagePdfBuilder? build,
 }) async {
+  final l10n = AppLocalizations.of(context);
   final scanner = picker is DocumentScannerApi
       ? picker as DocumentScannerApi
       : null;
@@ -44,12 +46,12 @@ Future<PickedDocument?> pickAndCreateImagePdf(
           children: [
             ListTile(
               leading: const Icon(Icons.image_outlined),
-              title: const Text('画像を選択'),
+              title: Text(l10n.selectImages),
               onTap: () => Navigator.of(sheetContext).pop(false),
             ),
             ListTile(
               leading: const Icon(Icons.document_scanner_outlined),
-              title: const Text('スキャン'),
+              title: Text(l10n.scan),
               onTap: () => Navigator.of(sheetContext).pop(true),
             ),
           ],
@@ -66,23 +68,28 @@ Future<PickedDocument?> pickAndCreateImagePdf(
     if (!context.mounted) return null;
     if (scan) {
       final message = switch (error.code) {
-        'cancelled' => 'スキャンをキャンセルしました。',
-        'scan_permission' => 'スキャンするには、設定でカメラへのアクセスを許可してください。',
-        _ => error.message ?? 'スキャンできませんでした。',
+        'cancelled' => l10n.scanCancelled,
+        'scan_permission' => l10n.scanPermission,
+        'scan_busy' => l10n.scanBusy,
+        'scan_unavailable' => l10n.scanUnavailable,
+        'scan_start_failed' => l10n.scanStartFailed,
+        'image_limit' => l10n.imageSelectionLimit,
+        'image_too_large' => l10n.imageTooLarge,
+        _ => l10n.scanFailed,
       };
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(message),
           action: error.code == 'scan_permission'
               ? SnackBarAction(
-                  label: '設定を開く',
+                  label: l10n.openSettings,
                   onPressed: () async {
                     try {
                       await scanner!.openCameraSettings();
                     } on PlatformException {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('設定を開けませんでした。')),
+                          SnackBar(content: Text(l10n.openSettingsFailed)),
                         );
                       }
                     }
@@ -94,11 +101,11 @@ Future<PickedDocument?> pickAndCreateImagePdf(
     } else if (error.code != 'cancelled') {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.code.startsWith('image_')
-                ? error.message ?? '画像を読み込めませんでした。'
-                : '画像を読み込めませんでした。',
-          ),
+          content: Text(switch (error.code) {
+            'image_limit' => l10n.imageSelectionLimit,
+            'image_too_large' => l10n.imageTooLarge,
+            _ => l10n.loadImagesFailed,
+          }),
         ),
       );
     }
@@ -107,7 +114,19 @@ Future<PickedDocument?> pickAndCreateImagePdf(
   if (images.isEmpty || !context.mounted) return null;
   return Navigator.of(context).push<PickedDocument>(
     MaterialPageRoute(
-      builder: (_) => ImagePdfPage(images: images, create: build),
+      builder: (_) => ImagePdfPage(
+        images: images,
+        create:
+            build ??
+            (images, turns, options, cancelled, progress) => buildImagePdf(
+              images,
+              turns,
+              options,
+              cancelled,
+              progress,
+              fileName: l10n.imagePdfFileName,
+            ),
+      ),
     ),
   );
 }
@@ -143,7 +162,7 @@ Future<Uint8List?> encodeImagePdf(
 }) async {
   if (cancelled()) return null;
   if (images.length != turns.length) {
-    throw ArgumentError('画像と回転の件数が一致しません。');
+    throw ArgumentError('Image and rotation counts differ.');
   }
   final session = await begin(options);
   try {
@@ -164,8 +183,9 @@ Future<PickedDocument?> buildImagePdf(
   Uint8List turns,
   ImagePdfOptions options,
   bool Function() cancelled,
-  ValueChanged<int> progress,
-) async {
+  ValueChanged<int> progress, {
+  required String fileName,
+}) async {
   final bytes = await encodeImagePdf(
     images,
     turns,
@@ -182,7 +202,7 @@ Future<PickedDocument?> buildImagePdf(
     await requireValidSavedPdf(file.path, images.length, validateSavedPdf);
     if (cancelled()) return null;
     final store = LibraryStore(IoLibraryFileSystem(library));
-    final relative = await store.importPdf(file.path, '', '画像から作成.pdf');
+    final relative = await store.importPdf(file.path, '', fileName);
     if (cancelled()) {
       await store.delete([relative], confirmedCount: 1);
       return null;
@@ -214,6 +234,8 @@ class _ImageRow {
 }
 
 class _ImagePdfPageState extends State<ImagePdfPage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late final _rows = widget.images.map(_ImageRow.new).toList();
   final _margin = TextEditingController(text: '12');
   String _size = 'fit';
@@ -238,7 +260,7 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
     if (_busy || _rows.isEmpty) return;
     final margin = double.tryParse(_margin.text);
     if (margin == null || !margin.isFinite || margin < 0 || margin > 200) {
-      _notice('余白は0〜200 ptで指定してください。');
+      _notice(l10n.imagePdfMarginRange);
       return;
     }
     setState(() {
@@ -262,7 +284,15 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
     } catch (error) {
       if (mounted && !_cancelled) {
         debugPrint('画像からPDFを作成: $error');
-        _notice('PDFを作成できませんでした。画像の形式、サイズ、枚数を確認してください。');
+        _notice(switch (error) {
+          'image_invalid' => l10n.imageInvalid,
+          'image_too_large' => l10n.imageTooLarge,
+          'image_margin_invalid' => l10n.imagePdfMarginRange,
+          'image_count_invalid' => l10n.imageCountInvalid,
+          'image_rotation_invalid' => l10n.imageRotationInvalid,
+          'image_pdf_page_count_invalid' => l10n.imagePdfPageCountInvalid,
+          _ => l10n.imagePdfCreateFailed,
+        });
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -288,13 +318,13 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: Scaffold(
-      appBar: AppBar(title: const Text('画像から PDF を作成')),
+      appBar: AppBar(title: Text(l10n.createPdfFromImages)),
       body: SafeArea(
         child: Column(
           children: [
             if (_busy) ...[
               LinearProgressIndicator(value: _completed / _rows.length),
-              Text('$_completed / ${_rows.length} 枚'),
+              Text(l10n.imageProgress(_completed, _rows.length)),
             ],
             Expanded(
               child: ReorderableListView.builder(
@@ -321,12 +351,12 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    subtitle: Text('${row.turns * 90}°'),
+                    subtitle: Text(l10n.rotationDegrees(row.turns * 90)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          tooltip: '右に90°回転',
+                          tooltip: l10n.rotateRight90,
                           onPressed: _busy
                               ? null
                               : () => setState(
@@ -335,7 +365,7 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
                           icon: const Icon(Icons.rotate_right),
                         ),
                         IconButton(
-                          tooltip: '削除',
+                          tooltip: l10n.delete,
                           onPressed: _busy
                               ? null
                               : () => setState(() => _rows.removeAt(index)),
@@ -352,24 +382,24 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
                 shrinkWrap: true,
                 padding: const EdgeInsets.all(16),
                 children: [
-                  _setting('用紙サイズ', _size, {
-                    'fit': '画像に合わせる',
+                  _setting(l10n.paperSize, _size, {
+                    'fit': l10n.fitToImage,
                     'a4': 'A4',
                     'letter': 'Letter',
                   }, (value) => _size = value),
-                  _setting('向き', _orientation, {
-                    'auto': '自動',
-                    'portrait': '縦',
-                    'landscape': '横',
+                  _setting(l10n.orientation, _orientation, {
+                    'auto': l10n.automatic,
+                    'portrait': l10n.portrait,
+                    'landscape': l10n.landscape,
                   }, (value) => _orientation = value),
-                  _setting('配置', _fit, {
-                    'contain': '全体を収める',
-                    'cover': '用紙を埋める',
+                  _setting(l10n.imagePlacement, _fit, {
+                    'contain': l10n.containImage,
+                    'cover': l10n.coverPage,
                   }, (value) => _fit = value),
                   TextField(
                     controller: _margin,
                     enabled: !_busy,
-                    decoration: const InputDecoration(labelText: '余白（pt）'),
+                    decoration: InputDecoration(labelText: l10n.marginPt),
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -382,12 +412,12 @@ class _ImagePdfPageState extends State<ImagePdfPage> {
                 onPressed: _cancelled
                     ? null
                     : () => setState(() => _cancelled = true),
-                child: Text(_cancelled ? 'キャンセル処理中…' : 'キャンセル'),
+                child: Text(_cancelled ? l10n.canceling : l10n.cancel),
               )
             else
               FilledButton(
                 onPressed: _rows.isEmpty ? null : _create,
-                child: const Text('作成'),
+                child: Text(l10n.create),
               ),
           ],
         ),

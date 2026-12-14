@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'edit_autosave.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/editor_api.dart';
 import '../src/rust/api/password_api.dart';
@@ -23,6 +24,7 @@ Future<void> exportSplitPdfs(
   List<String> paths,
   Future<void> Function(String path) export,
 ) async {
+  final l10n = AppLocalizations.of(context);
   var saved = 0;
   String? errorMessage;
 
@@ -33,7 +35,8 @@ Future<void> exportSplitPdfs(
       ..showSnackBar(
         SnackBar(
           content: Text(
-            '${errorMessage ?? ''}${paths.length} 件中 $saved 件を書き出しました。残り $remaining 件です。',
+            (errorMessage ?? '') +
+                l10n.splitExportProgress(paths.length, saved, remaining),
           ),
         ),
         snackBarAnimationStyle: AnimationStyle.noAnimation,
@@ -50,7 +53,7 @@ Future<void> exportSplitPdfs(
   } on PlatformException catch (error) {
     if (error.code != 'cancelled') {
       debugPrint('分割したPDFの書き出し: $error');
-      errorMessage = 'PDFを書き出せませんでした。 ';
+      errorMessage = l10n.exportPdfFailed;
     }
   }
   if (context.mounted) showProgress();
@@ -81,20 +84,21 @@ Future<bool> reviewPendingWriteBack(
     return false;
   }
   if (recovery == WriteBackRecoveryResult.needsReview) {
+    final l10n = AppLocalizations.of(context);
     final export = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('前回の保存が中断されました'),
-        content: const Text('バックアップを確認し、別のファイルとして書き出せます。'),
+        title: Text(l10n.interruptedSaveTitle),
+        content: Text(l10n.interruptedSaveDetails),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('閉じる'),
+            child: Text(l10n.close),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('バックアップを書き出す'),
+            child: Text(l10n.exportBackup),
           ),
         ],
       ),
@@ -112,6 +116,7 @@ Future<void> _exportWriteBackBackup(
   FileAccessApi access,
   String documentKey,
 ) async {
+  final l10n = AppLocalizations.of(context);
   Directory? directory;
   String? message;
   try {
@@ -121,14 +126,14 @@ Future<void> _exportWriteBackBackup(
     if (await access.copyWriteBackBackup(documentKey, directory.path)) {
       if (!context.mounted) return;
       await access.exportPdf('${directory.path}/original-backup.pdf');
-      message = 'バックアップを書き出しました。';
+      message = l10n.backupExported;
     } else {
-      message = '書き出せるバックアップを確認できませんでした。';
+      message = l10n.noBackupToExport;
     }
   } on PlatformException catch (error) {
-    if (error.code != 'cancelled') message = 'バックアップを書き出せませんでした。';
+    if (error.code != 'cancelled') message = l10n.exportBackupFailed;
   } on FileSystemException {
-    message = 'バックアップを書き出せませんでした。';
+    message = l10n.exportBackupFailed;
   } finally {
     try {
       await directory?.delete(recursive: true);
@@ -154,6 +159,7 @@ Future<OrganizerResult?> organizePdf(
   SavedPdfValidator validateOutput = validateSavedPdf,
   Future<Directory> Function() temporaryDirectory = getTemporaryDirectory,
 }) async {
+  final l10n = AppLocalizations.of(context);
   final writable = restored == null
       ? await checkPdfWriteAccess(context, access, documentKey)
       : false;
@@ -184,7 +190,10 @@ Future<OrganizerResult?> organizePdf(
       return null;
     }
     if (hasSignature) {
-      await showPdfEditRestriction(context, signedPdfMessage);
+      await showPdfEditRestriction(
+        context,
+        AppLocalizations.of(context).signedPdfMessage,
+      );
       return null;
     }
 
@@ -192,7 +201,7 @@ Future<OrganizerResult?> organizePdf(
     try {
       editor = await EditorSession.open(path: source.path);
     } catch (error) {
-      final message = pdfEditRestriction(error);
+      final message = pdfEditRestriction(l10n, error);
       if (message == null) rethrow;
       if (context.mounted) await showPdfEditRestriction(context, message);
       return null;
@@ -243,8 +252,9 @@ Future<OrganizerResult?> organizePdf(
     );
     void notifyExcludedWidgets(int count) {
       if (count > 0 && context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('フォーム欄は複製されません')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.formFieldsNotDuplicated)));
       }
     }
 
@@ -257,7 +267,7 @@ Future<OrganizerResult?> organizePdf(
       final protection = options.protection;
       if (protection != null) {
         if (hasSignature || await checkSignature(path: source.path)) {
-          throw StateError('電子署名付きのPDFは暗号化できません。');
+          throw StateError(l10n.signedPdfCannotBeEncrypted);
         }
         await protectSavedPdf(path, protection, encrypt: encrypt);
       }
@@ -314,7 +324,11 @@ Future<OrganizerResult?> organizePdf(
             final pageCount = history.pages.length;
             final excluded = await saveEdits();
             await prepareOutput(editedPath, pageCount, options);
-            final copy = await savePdfCopy(options, File(editedPath));
+            final copy = await savePdfCopy(
+              options,
+              File(editedPath),
+              fallback: l10n.defaultPdfFileName,
+            );
             if (routeContext.mounted) {
               Navigator.pop(routeContext, (history: history, copy: copy));
               notifyExcludedWidgets(excluded);
@@ -332,7 +346,8 @@ Future<OrganizerResult?> organizePdf(
           onExtract: (pages, options) async {
             final output = await directory.createTemp('extract-');
             try {
-              final path = '${output.path}/${pdfName(options.name)}';
+              final path =
+                  '${output.path}/${pdfName(options.name, fallback: l10n.defaultPdfFileName)}';
               final excluded = await writePageEdits(
                 source.path,
                 history.edits,
@@ -350,6 +365,7 @@ Future<OrganizerResult?> organizePdf(
             try {
               final filename = pdfName(
                 options.name.replaceAll(RegExp(r'[:*?"<>|]'), '_'),
+                fallback: l10n.defaultPdfFileName,
               );
               final base = filename.substring(0, filename.length - 4);
               final paths = <String>[];
@@ -434,9 +450,10 @@ Future<PickedDocument?> pickAndMergePdfs(
   if (picked.isEmpty || !context.mounted) {
     return null;
   }
+  final l10n = AppLocalizations.of(context);
   if (picked.length < 2) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('結合するPDFを2件以上選択してください。')));
+        .showSnackBar(SnackBar(content: Text(l10n.mergeRequiresTwoPdfs)));
     return null;
   }
   final order = picked.toList();
@@ -444,7 +461,7 @@ Future<PickedDocument?> pickAndMergePdfs(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('PDFの結合順'),
+        title: Text(l10n.mergeOrder),
         content: SizedBox(
           width: 420,
           height: 280,
@@ -460,13 +477,16 @@ Future<PickedDocument?> pickAndMergePdfs(
               final item = order[index];
               return ListTile(
                 key: ObjectKey(item),
-                leading: Text('${index + 1}'),
+                leading: Text(l10n.plainCount(index + 1)),
                 title: Text(item.displayName),
                 trailing: ReorderableDragStartListener(
                   index: index,
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.all(12),
-                    child: Icon(Icons.drag_handle, semanticLabel: '結合順を変更'),
+                    child: Icon(
+                      Icons.drag_handle,
+                      semanticLabel: l10n.changeMergeOrder,
+                    ),
                   ),
                 ),
               );
@@ -476,11 +496,11 @@ Future<PickedDocument?> pickAndMergePdfs(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('次へ'),
+            child: Text(l10n.next),
           ),
         ],
       ),
@@ -506,7 +526,7 @@ Future<PickedDocument?> pickAndMergePdfs(
           editor.dispose();
         }
       } catch (error) {
-        final message = pdfEditRestriction(error);
+        final message = pdfEditRestriction(l10n, error);
         if (message == null) rethrow;
         if (context.mounted) {
           await showPdfEditRestriction(
@@ -524,11 +544,12 @@ Future<PickedDocument?> pickAndMergePdfs(
         !context.mounted) {
       return null;
     }
-    final name = await askPdfName(context, '結合.pdf');
+    final name = await askPdfName(context, l10n.mergedPdfName);
     if (name == null || !context.mounted) return null;
     return await createPdf(
       name,
       (output) => mergePdfs(paths: paths, output: output),
+      fallback: l10n.defaultPdfFileName,
     );
   } finally {
     await directory.delete(recursive: true);

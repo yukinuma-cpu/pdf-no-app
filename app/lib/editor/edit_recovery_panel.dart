@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../platform/file_access.dart';
@@ -23,6 +25,8 @@ class EditRecoveryPanel extends StatefulWidget {
 
 class _EditRecoveryPanelState extends State<EditRecoveryPanel>
     with AutomaticKeepAliveClientMixin<EditRecoveryPanel> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late Future<List<EditDraft>> _drafts = widget.initialDrafts;
   bool _busy = false;
 
@@ -41,23 +45,29 @@ class _EditRecoveryPanelState extends State<EditRecoveryPanel>
         context: context,
         builder: (context) => AlertDialog(
           scrollable: true,
-          title: Text(restore ? '前回の編集を復元' : '作業コピーを破棄しますか？'),
+          title: Text(
+            restore
+                ? l10n.restorePreviousEdits
+                : l10n.discardWorkingCopyConfirm,
+          ),
           content: Text(switch (status) {
-            OriginalStatus.changed =>
-              '${draft.title}\n元のPDFは編集開始後に変更されています。復元した編集は別名で保存できます。',
-            OriginalStatus.unavailable =>
-              '${draft.title}\n元のPDFを確認できませんでした。復元した編集は別名で保存できます。',
-            OriginalStatus.unchanged => '${draft.title}\n復元した編集は別名で保存できます。',
-            null => '${draft.title}\nアプリ内の作業コピーを削除します。',
+            OriginalStatus.changed => l10n.restoreChangedOriginal(draft.title),
+            OriginalStatus.unavailable => l10n.restoreUnknownOriginal(
+              draft.title,
+            ),
+            OriginalStatus.unchanged => l10n.restoreOriginalUnchanged(
+              draft.title,
+            ),
+            null => l10n.discardWorkingCopyDetails(draft.title),
           }),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('キャンセル'),
+              child: Text(l10n.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(restore ? '復元' : '破棄する'),
+              child: Text(restore ? l10n.restore : l10n.discardAction),
             ),
           ],
         ),
@@ -73,7 +83,9 @@ class _EditRecoveryPanelState extends State<EditRecoveryPanel>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(restore ? '編集を復元できませんでした。' : '作業コピーを破棄できませんでした。'),
+            content: Text(
+              restore ? l10n.restoreEditsFailed : l10n.discardWorkingCopyFailed,
+            ),
           ),
         );
       }
@@ -93,7 +105,7 @@ class _EditRecoveryPanelState extends State<EditRecoveryPanel>
             onPressed: _busy
                 ? null
                 : () => setState(() => _drafts = widget.recovery.drafts()),
-            child: const Text('作業コピーを確認できませんでした。再試行'),
+            child: Text(l10n.retryWorkingCopies),
           );
         }
         return Column(
@@ -117,13 +129,13 @@ class _EditRecoveryPanelState extends State<EditRecoveryPanel>
                             onPressed: _busy
                                 ? null
                                 : () => _act(draft, restore: true),
-                            child: const Text('前回の編集を復元'),
+                            child: Text(l10n.restorePreviousEdits),
                           ),
                           TextButton(
                             onPressed: _busy
                                 ? null
                                 : () => _act(draft, restore: false),
-                            child: const Text('破棄'),
+                            child: Text(l10n.discard),
                           ),
                         ],
                       ),

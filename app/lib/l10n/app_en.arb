@@ -1,0 +1,1555 @@
+{
+  "@@locale": "en",
+  "appName": "PDF no App",
+  "openPdfs": "Open PDFs (multiple selection)",
+  "recentFiles": "Recent files",
+  "reloadRecentFiles": "Reload recent files",
+  "noRecentPdfs": "No recently opened PDFs",
+  "favorites": "Favorites",
+  "historyTimeline": "History timeline",
+  "historyCalendar": "History calendar",
+  "history": "History",
+  "mergePdfs": "Merge PDFs",
+  "createPdfFromImages": "Create PDF from images",
+  "createBlankPdf": "Create blank PDF",
+  "customizeHome": "Customize home",
+  "more": "More",
+  "privacyPolicy": "Privacy policy",
+  "licenses": "Licenses",
+  "removeAdsAndSupport": "Remove ads and support the app",
+  "adPrivacySettings": "Ad privacy settings",
+  "removeFavorite": "Remove from favorites",
+  "addFavorite": "Add to favorites",
+  "today": "Today",
+  "yesterday": "Yesterday",
+  "workspaceSaveFailed": "Could not save the workspace.",
+  "blankPdfCreateFailed": "Could not create a blank PDF.",
+  "mergePdfFailed": "Could not merge the PDFs.",
+  "openPdfFailed": "Could not open the PDF.",
+  "receiveSharedFilesFailed": "Could not receive the shared files.",
+  "sharedPdf": "Shared PDF",
+  "sharedFilesLimit": "Opened the first 20 files.",
+  "freeUpStorage": "Free up some storage space.",
+  "shareAgain": "Share the file again.",
+  "sharedPdfsReadOnly": "Shared PDFs are read-only. You can only save a copy.",
+  "sharedPdfReadOnly": "This shared PDF is read-only. You can only save a copy.",
+  "missingSharedPdfCopy": "The temporary copy of the shared PDF is missing. Share it again from the original app.",
+  "chooseAgain": "Choose again",
+  "noBackupsToReview": "No backups need review.",
+  "backupReviewFailed": "Could not check the backups.",
+  "adPrivacySettingsFailed": "Could not open ad privacy settings.",
+  "privacyPolicyFailed": "Could not open the privacy policy.",
+  "loadHomeSettingsFailed": "Could not load home settings.",
+  "updateFavoriteFailed": "Could not update favorites.",
+  "daysAgo": "{count, plural, one{1 day ago} other{{count} days ago}}",
+  "resumeTabs": "Resume ({count, plural, one{1 tab} other{{count} tabs}})",
+  "returnToWorkspaceTabs": "Return to workspace ({count, plural, one{1 tab} other{{count} tabs}})",
+  "sharedFilesFailed": "Could not open {failures} of {total} shared files.",
+  "historyUpdateFailed": "Could not update history.",
+  "deleteHistoryEntry": "Delete this history entry",
+  "deleteFileHistory": "Delete all history for this file",
+  "deleteFileBookmarksAlso": "This also deletes the file’s bookmarks.",
+  "historyRetention": "Retention period",
+  "keepHistoryIndefinitely": "Indefinitely",
+  "clearHistoryConfirm": "Delete all history?",
+  "clearHistoryDetails": "This also deletes favorites, bookmarks, and your last reading positions.",
+  "cancel": "Cancel",
+  "delete": "Delete",
+  "searchFileNames": "Search file names",
+  "readingHistory": "Reading history",
+  "closeSearch": "Close search",
+  "search": "Search",
+  "historySettings": "History settings",
+  "historyRecording": "History recording",
+  "deleteAll": "Delete all",
+  "timeline": "Timeline",
+  "calendar": "Calendar",
+  "favoritesOnly": "Favorites only",
+  "reloadHistory": "Reload history",
+  "noHistory": "No history",
+  "previousMonth": "Previous month",
+  "nextMonth": "Next month",
+  "reloadCalendar": "Reload calendar",
+  "recordReadingHistory": "Record reading history",
+  "save": "Save",
+  "historyForDate": "History for {date}",
+  "historyCountForDate": "{date}, {count, plural, one{1 entry} other{{count} entries}}",
+  "historyRetentionDays": "{count, plural, one{1 day} other{{count} days}}",
+  "applicationLegalese": "Apache License 2.0\nThe PDF no App name, logo, and icon are subject to the trademark policy.",
+  "imageInvalid": "The image is corrupt or uses an unsupported format.",
+  "imageTooLarge": "The images are too large. Use smaller or fewer images.",
+  "imagePdfCreateFailed": "Could not create the PDF. Check the image formats, sizes, and number of images.",
+  "orientation": "Orientation",
+  "portrait": "Portrait",
+  "landscape": "Landscape",
+  "create": "Create",
+  "selectImages": "Select images",
+  "scan": "Scan",
+  "scanCancelled": "Scan canceled.",
+  "scanPermission": "Allow camera access in Settings to scan documents.",
+  "scanFailed": "Could not scan the document.",
+  "openSettings": "Open settings",
+  "openSettingsFailed": "Could not open settings.",
+  "loadImagesFailed": "Could not load the images.",
+  "imagePdfMarginRange": "Enter a margin between 0 and 200 pt.",
+  "rotateRight90": "Rotate 90° right",
+  "paperSize": "Paper size",
+  "fitToImage": "Fit to image",
+  "automatic": "Automatic",
+  "imagePlacement": "Image placement",
+  "containImage": "Fit entire image",
+  "coverPage": "Fill the page",
+  "marginPt": "Margin (pt)",
+  "canceling": "Canceling…",
+  "paper": "Paper",
+  "widthMm": "Width (mm)",
+  "heightMm": "Height (mm)",
+  "pageCount": "Page count",
+  "imagePdfFileName": "Images.pdf",
+  "blankPdfFileName": "Blank.pdf",
+  "letterPaper": "Letter",
+  "customPaper": "Custom",
+  "blankPdfPageRange": "Enter a whole number between 1 and {max}.",
+  "blankPdfDimensionRange": "Enter a value between 1 and {max} mm.",
+  "imageProgress": "{completed} / {total, plural, one{1 image} other{{total} images}}",
+  "openPdf": "Open PDFs",
+  "library": "Library",
+  "homeSettingsSaveFailed": "Could not save home settings.",
+  "restoreWorkspaceOnLaunch": "Reopen the previous workspace on launch",
+  "availableHomeItems": "Available items",
+  "removeHomeItem": "Remove {item}",
+  "enterPdfPassword": "Enter the PDF password",
+  "password": "Password",
+  "incorrectPassword": "Incorrect password",
+  "showPassword": "Show password",
+  "hidePassword": "Hide password",
+  "open": "Open",
+  "purchaseStatusUnavailable": "Could not connect to the store. Check your internet connection.",
+  "purchaseStatusMissingProduct": "Could not load product details. Check your store settings.",
+  "purchaseStatusQueryFailed": "Could not load prices. Try again later.",
+  "purchaseStatusPurchaseFailed": "Could not complete the purchase. Try again later.",
+  "purchaseStatusRestoreFailed": "Could not check purchases. Check your internet connection and try again.",
+  "purchaseStatusSettingsLoadFailed": "Could not load your purchase status. Ads will stay hidden. Try restoring purchases.",
+  "purchaseStatusAdRemovalRevoked": "Your ad removal purchase was revoked. Ads will be shown again.",
+  "purchaseStatusRestoreRequired": "Could not verify your purchase status. Restore purchases to continue.",
+  "purchaseStatusLoadingPrices": "Loading prices…",
+  "purchaseStatusPurchaseUnavailable": "Purchase unavailable.",
+  "purchaseStatusConnectingToStore": "Connecting to the store…",
+  "purchaseStatusPurchaseLaunchFailed": "Could not start the purchase. Try again later.",
+  "purchaseStatusCheckingPurchases": "Checking purchases…",
+  "purchaseStatusRestoreCanceled": "Purchase restore canceled.",
+  "purchaseStatusAdRemovalActive": "Ad removal is active. Tips cannot be restored.",
+  "purchaseStatusNoAdRemovalToRestore": "No ad removal purchase to restore. Tips cannot be restored.",
+  "purchaseStatusSettingsSaveFailed": "Could not save your purchase status. Try again.",
+  "purchaseStatusPending": "Purchase pending. It will take effect once approved.",
+  "purchaseStatusCanceled": "Purchase canceled.",
+  "purchaseStatusTipsCannotBeRestored": "Tips cannot be restored.",
+  "purchaseStatusAdRemovalSaveFailed": "You purchased ad removal, but it could not be saved. Restore purchases to continue.",
+  "purchaseStatusPurchaseSaveFailed": "Your purchase went through, but its status could not be saved.",
+  "purchaseStatusAdRemovalRestored": "Ad removal restored.",
+  "purchaseStatusAdRemovalEnabled": "Ad removal is now active.",
+  "purchaseStatusThankYou": "Thank you for your support!",
+  "purchasePageTitle": "Ad removal and support",
+  "purchaseServiceUnavailable": "Purchases are unavailable.",
+  "adsRemoved": "Ads removed",
+  "removeAds": "Remove ads",
+  "removeAdsDetails": "Permanently hide ads with a one-time purchase.",
+  "restorePurchases": "Restore purchases",
+  "restorePurchasesDetails": "Check for a previous ad removal purchase. Tips cannot be restored.",
+  "supportWithTip": "Leave a tip",
+  "tipDetails": "Tips support development and do not unlock additional features.",
+  "smallTip": "Small tip",
+  "mediumTip": "Medium tip",
+  "largeTip": "Large tip",
+  "purchaseLabelPrice": "{label} ({price})",
+  "sharedPdfAccessLost": "The shared file is inaccessible. Share it again.",
+  "savePositionOrReleaseFailed": "Could not save your reading position or release the file.",
+  "openOrganizerFailed": "Could not open the page organizer.",
+  "compressPdfFailed": "Could not reduce the file size.",
+  "processPagesFailed": "Could not process the pages.",
+  "saveAnnotationsFailed": "Could not save annotations.",
+  "saveFormFailed": "Could not save the form.",
+  "pdfSavedReloadNeeded": "The PDF was saved. Reopen it to refresh the view.",
+  "exportImagesFailed": "Could not export images.",
+  "openOcrFailed": "Could not open OCR.",
+  "exportPdfFailed": "Could not export the PDF.",
+  "saveReadingPositionFailed": "Could not save your reading position.",
+  "workspace": "Workspace",
+  "fullScreen": "Full screen",
+  "workspaceActions": "Workspace display and actions",
+  "exportAsImages": "Export as images",
+  "splitSideBySide": "Split side by side",
+  "splitTopAndBottom": "Split top and bottom",
+  "openFloatingWindow": "Open in floating window",
+  "emptyWindow": "Empty window",
+  "displaySettings": "Display settings",
+  "exitFullScreen": "Exit full screen",
+  "saveBindingDirectionFailed": "Could not save the document’s binding direction.",
+  "saveDisplaySettingsFailed": "Could not save display settings.",
+  "theme": "Theme",
+  "systemTheme": "System",
+  "lightTheme": "Light",
+  "darkTheme": "Dark",
+  "invertPageColors": "Invert page colors",
+  "documentActions": "Document actions",
+  "organizePages": "Organize pages",
+  "exportPdf": "Export PDF",
+  "noTabs": "No tabs",
+  "minimizeWindow": "Minimize window",
+  "closeTab": "Close tab",
+  "copy": "Copy",
+  "selectAll": "Select all",
+  "externalLink": "External link",
+  "close": "Close",
+  "copyLink": "Copy link",
+  "loadPdfFailed": "Could not load the PDF.",
+  "tryAgain": "Try again",
+  "reviewBackup": "Review backup",
+  "restoreFloatingWindow": "Restore floating window: {title}",
+  "organizerSelection": "{pages, plural, one{1 page} other{{pages} pages}} · {selected} selected",
+  "libraryErrorInvalidName": "This name is invalid.",
+  "libraryErrorNameTooLong": "Use a name of 255 UTF-8 bytes or fewer.",
+  "libraryErrorRootUnavailable": "Could not open the library.",
+  "libraryErrorFolderUnavailable": "Could not open the folder.",
+  "libraryErrorOutsideLibrary": "Choose a path inside the library.",
+  "libraryErrorEntryUnavailable": "Could not open the folder or PDF.",
+  "libraryErrorDuplicateName": "An item with this name already exists.",
+  "libraryErrorMovingFolderAndChild": "A folder and its contents cannot be moved separately in the same operation.",
+  "libraryErrorMovingIntoSelection": "Choose a destination outside the selected folders.",
+  "libraryErrorPartialMove": "Could not finish moving items. Some items may remain in the destination.",
+  "libraryErrorCannotDelete": "Some selected items cannot be deleted.",
+  "libraryErrorDeletionContentsChanged": "The contents changed. Try deleting again.",
+  "libraryErrorPartialDelete": "Could not finish deleting items. Some items may have been deleted.",
+  "libraryErrorPdfRequired": "Select a PDF.",
+  "libraryErrorUnsavedEdits": "There are unsaved edits. Restore them before renaming or moving the PDF.",
+  "libraryActionFailed": "Could not complete the library action.",
+  "createFolder": "Create folder",
+  "rename": "Rename",
+  "deleteLibrarySelectionConfirm": "Delete the selected items?",
+  "clearSelection": "Clear selection",
+  "moveSelectedItems": "Move selected items",
+  "deleteSelectedItems": "Delete selected items",
+  "copyToLibrary": "Save a copy to the library",
+  "sort": "Sort",
+  "name": "Name",
+  "modifiedDate": "Date modified",
+  "reloadList": "Reload list",
+  "emptyFolder": "This folder is empty",
+  "select": "Select",
+  "duplicate": "Duplicate",
+  "move": "Move",
+  "saveNameFailed": "Could not save the name.",
+  "selectDestination": "Choose a destination",
+  "openDestinationFailed": "Could not open the destination.",
+  "moveHere": "Move here",
+  "libraryDeleteCount": "Permanently delete {count, plural, one{1 item} other{{count} items}}, including all folder contents.",
+  "librarySelectionCount": "{count, plural, one{1 item} other{{count} items}} selected",
+  "libraryEntryActions": "Actions for {name}",
+  "imageCountInvalid": "Select between 1 and 50 images.",
+  "imageRotationInvalid": "Rotate images in 90° increments.",
+  "imagePdfPageCountInvalid": "Could not verify the PDF page count.",
+  "pdfDownloadMessage": "Download the PDF from the cloud and try again.",
+  "pdfReselectMessage": "Could not access the PDF. Choose the file again.",
+  "pdfExportDestinationMessage": "Choose a destination on your device or in the cloud.",
+  "pdfNotSeekable": "Save the PDF to your device and choose it again.",
+  "signedPdfMessage": "Digitally signed PDFs cannot be edited.",
+  "protectedPdfMessage": "Password-protected PDFs can only be viewed.",
+  "pdfWriteConflict": "The original PDF changed. Save a copy under a different name.",
+  "pdfWritePermissionLost": "Could not write to the original PDF. Save a copy under a different name.",
+  "impositionContentLimit": "The page content exceeds the layout limit. Try a PDF with fewer or simpler pages.",
+  "protectedPdfTitle": "Password-protected PDF",
+  "signedPdfTitle": "Digitally signed PDF",
+  "printEmptyPdf": "The PDF is empty and cannot be printed.",
+  "printUnreadablePdf": "The PDF is unreadable and cannot be printed.",
+  "printPdfAccessDenied": "Could not access the PDF to print it. Choose the file again.",
+  "printPdfNotFound": "Could not find the PDF to print it.",
+  "printPdfReadFailed": "Could not read the PDF to print it.",
+  "printPdfTooLarge": "The PDF is too large to print.",
+  "printUnavailable": "Printing is unavailable on this device.",
+  "printPdfFailed": "Could not print the PDF.",
+  "shareEmptyPdf": "The PDF is empty and cannot be shared.",
+  "shareUnreadablePdf": "The PDF is unreadable and cannot be shared.",
+  "sharePdfAccessDenied": "Could not access the PDF to share it. Choose the file again.",
+  "sharePdfNotFound": "Could not find the PDF to share it.",
+  "sharePdfReadFailed": "Could not read the PDF to share it.",
+  "sharePdfTooLarge": "The PDF is too large to share. Split it into smaller PDFs and try again.",
+  "shareUnavailable": "Sharing is unavailable on this device.",
+  "sharePdfFailed": "Could not share the PDF.",
+  "pdfPasswordTooShort": "Enter a password with at least 6 characters.",
+  "pdfPasswordTooLong": "Use a password of 127 UTF-8 bytes or fewer.",
+  "pdfPasswordsMismatch": "The passwords do not match.",
+  "passwordStrengthHigh": "Strong",
+  "passwordStrengthMedium": "Medium",
+  "passwordStrengthLow": "Weak",
+  "fileName": "File name",
+  "saveDestinationApp": "Save to app",
+  "saveDestinationLibrary": "Save to library",
+  "saveInAppDetails": "Saves inside the app.",
+  "pdfAesAvailable": "AES-256 password protection is available.",
+  "pdfAesUnavailable": "AES-256 password protection is unavailable for this operation.",
+  "passwordProtect": "Protect with password",
+  "confirmPassword": "Confirm password",
+  "passwordCannotBeRecovered": "Keep this password somewhere safe. It cannot be recovered.",
+  "allowPrinting": "Allow printing",
+  "allowCopying": "Allow copying",
+  "allowEditing": "Allow editing",
+  "passwordStrength": "Password strength: {strength}",
+  "confirmOverwritePdf": "Overwrite the original PDF?",
+  "overwriteSave": "Overwrite",
+  "formFieldsAndValues": "Form fields and values",
+  "inkAndSignatures": "Ink annotations and handwritten signatures",
+  "freeTextAnnotation": "Text annotation",
+  "stickyNote": "Sticky note",
+  "highlight": "Highlight",
+  "stamp": "Stamp",
+  "shapeAnnotation": "Shape annotation",
+  "popupAnnotation": "Pop-up annotation",
+  "otherAnnotations": "Other annotations",
+  "omittedItemsTitle": "Some items will be omitted from the output",
+  "continueAction": "Continue",
+  "invalidSavedPdf": "Saving stopped because the output PDF could not be verified.",
+  "processingFailed": "Processing failed.",
+  "processingFailedReopen": "Processing failed. Reopen the PDF and try again.",
+  "confirmResetSelectedCrops": "Reset cropping on all selected pages?",
+  "confirmApplyCropToSelection": "Apply the same crop to all selected pages?",
+  "apply": "Apply",
+  "saveAs": "Save as",
+  "undo": "Undo",
+  "redo": "Redo",
+  "rotateLeft": "Rotate left",
+  "rotateRight": "Rotate right",
+  "insertBlankPage": "Insert blank page",
+  "extractSelectedPages": "Extract selected pages",
+  "pageActions": "Page actions",
+  "splitPagesAction": "Split…",
+  "cropPagesAction": "Crop…",
+  "pageSizeAction": "Page size…",
+  "pageNumbersAction": "Page numbers…",
+  "watermarkAction": "Watermark…",
+  "blankPage": "Blank",
+  "reorder": "Reorder",
+  "omittedAnnotationCount": "{type}: {count}",
+  "editedPdfName": "Edited_{name}",
+  "extractedPdfName": "Extracted_{name}",
+  "confirmDeletePages": "Delete {count, plural, one{1 page} other{{count} pages}}?",
+  "originalPageNumber": "Original page {page}",
+  "selectPageNumber": "Select page {page}",
+  "organizerPageLabel": "Page {page}\n{label}",
+  "interruptedSaveTitle": "The last save was interrupted",
+  "interruptedSaveDetails": "Review the backup and export it as a separate file.",
+  "exportBackup": "Export backup",
+  "backupExported": "Backup exported.",
+  "noBackupToExport": "Could not find a backup to export.",
+  "exportBackupFailed": "Could not export the backup.",
+  "formFieldsNotDuplicated": "Form fields will be omitted from the copy",
+  "signedPdfCannotBeEncrypted": "Digitally signed PDFs cannot be encrypted.",
+  "mergeRequiresTwoPdfs": "Select at least two PDFs to merge.",
+  "mergeOrder": "PDF merge order",
+  "changeMergeOrder": "Change merge order",
+  "next": "Next",
+  "mergedPdfName": "Merged.pdf",
+  "splitExportProgress": "Exported {saved} of {total} files. {remaining} remaining.",
+  "searchablePdfSaveUnavailable": "Saving as a searchable PDF is unavailable.",
+  "searchablePdfSaveRestricted": "{reason} Saving as a searchable PDF is unavailable.",
+  "ocrPdfName": "{base} (OCR).pdf",
+  "addBookmarkFailed": "Could not add the bookmark.",
+  "bookmarkAdded": "Bookmark added",
+  "openBookmarkPageFailed": "Could not open the bookmarked page.",
+  "confirmProtectedPdfShare": "Share this password-protected PDF?",
+  "shareAction": "Share",
+  "outlineLoadFailed": "Could not load the outline",
+  "noOutline": "No outline",
+  "loadToolbarSettingsFailed": "Could not load toolbar settings.",
+  "goToPage": "Go to page",
+  "textSearch": "Text search",
+  "outline": "Outline",
+  "thumbnails": "Thumbnails",
+  "addBookmark": "Add bookmark",
+  "bookmarks": "Bookmarks",
+  "annotations": "Annotations",
+  "formFilling": "Fill form",
+  "print": "Print",
+  "share": "Share",
+  "recognizeText": "Recognize text (OCR)",
+  "customizeToolbar": "Customize toolbar",
+  "displayMode": "Display mode",
+  "bindingDirection": "Binding direction",
+  "readerMenu": "Reader menu",
+  "searchPdf": "Search PDF",
+  "previousMatch": "Previous match",
+  "nextMatch": "Next match",
+  "pageNumberOutOfRange": "Page number is out of range",
+  "go": "Go",
+  "singlePageLayout": "Single page",
+  "spreadPageLayout": "Two-page spread",
+  "spreadCoverPageLayout": "Two-page spread (separate cover)",
+  "leftToRightBinding": "Left binding",
+  "rightToLeftBinding": "Right binding",
+  "protectedPdfShareDetails": "This PDF is password-protected. The shared file stays encrypted, so the recipient will need the password to open it.",
+  "readerPageNumber": "Page {page}",
+  "readerPageOfTotal": "Page {page} of {total}",
+  "pageNumberRange": "Page number (1–{max})",
+  "pageLayoutSetting": "View: {mode}",
+  "bindingDirectionSetting": "Binding: {direction}",
+  "bindingDirectionSpreadHint": "Binding: {direction} (change in two-page view)",
+  "searchInProgress": "Searching ({count, plural, one{1 match} other{{count} matches}})",
+  "matchCount": "{count, plural, one{1 match} other{{count} matches}}",
+  "matchOfTotal": "{index} / {count} matches",
+  "ocrStatusFailed": "Could not check OCR status.",
+  "ocrDownloadFailed": "Could not download the model.",
+  "ocrRecognitionCanceled": "Text recognition canceled.",
+  "savingSearchablePdf": "Saving searchable PDF",
+  "ocrSaveCanceled": "Save canceled.",
+  "searchablePdfSaveFailed": "Could not save the searchable PDF.",
+  "copiedText": "Text copied.",
+  "copyTextFailed": "Could not copy the text.",
+  "ocrNeedsPlayServices": "OCR requires Google Play services.",
+  "ocrDownloadNeedsConnection": "Connect to the internet to download the OCR model.",
+  "ocrModelRetry": "Could not download the model. Try again.",
+  "ocrUnavailable": "OCR is unavailable on this device.",
+  "ocrDownloadNeeded": "Download the OCR model before using OCR for the first time.",
+  "downloadingOcrModel": "Downloading OCR model",
+  "ocrCanceling": "Canceling",
+  "ocrLargePdfHint": "For PDFs with many pages, start with the current page.",
+  "downloadOcrModel": "Download OCR model",
+  "checkAgain": "Check again",
+  "recognizeCurrentPage": "Recognize current page",
+  "recognizeAllPages": "Recognize all pages",
+  "copyAllText": "Copy all text",
+  "saveSearchablePdf": "Save as searchable PDF",
+  "copyPageText": "Copy page text",
+  "ocrNoText": "No text found.",
+  "ocrPageFailed": "Could not recognize text on page {page}.",
+  "ocrCheckingPage": "Checking page {page} of {total}",
+  "ocrRecognizingPage": "Recognizing text on page {page} of {total}",
+  "ocrPageHeading": "Page {page}",
+  "skippedOcrPages": "Skipped {count, plural, one{1 page} other{{count} pages}} with existing text.",
+  "noOcrTextToAdd": "No OCR text to add. {summary}",
+  "chooseNumberFormat": "Choose a number format.",
+  "chooseNumberPosition": "Choose a position.",
+  "fontSizeOutOfRange": "Enter a font size greater than 0 and at most 1000.",
+  "marginOutOfRange": "Enter a margin between 0 and 10000.",
+  "startNumberOutOfRange": "Enter a whole number of 1 or greater.",
+  "enterWatermarkText": "Enter the watermark text.",
+  "invalidColor": "The color value is invalid.",
+  "opacityOutOfRange": "Enter an opacity between 0 and 100.",
+  "angleOutOfRange": "Enter an angle between -360 and 360.",
+  "chooseWatermarkPosition": "Choose a placement.",
+  "splitPdf": "Split PDF",
+  "pageRange": "Page range",
+  "splitEveryNPages": "Every N pages",
+  "splitSelectedPages": "By selected page",
+  "pagesPerFile": "Pages per file",
+  "pageSize": "Page size",
+  "landscapeOrientation": "Landscape",
+  "portraitOrientation": "Portrait",
+  "fitPageContent": "Fit content",
+  "keepPageContent": "Keep original size",
+  "invalidPageDimensions": "Enter positive values for width and height.",
+  "crop": "Crop",
+  "reset": "Reset",
+  "topLeft": "Top left",
+  "topCenter": "Top center",
+  "topRight": "Top right",
+  "bottomLeft": "Bottom left",
+  "bottomCenter": "Bottom center",
+  "bottomRight": "Bottom right",
+  "pageNumber": "Page number",
+  "numberFormat": "Format",
+  "position": "Position",
+  "fontSizePt": "Font size (pt)",
+  "marginPoints": "Margin (pt)",
+  "startNumber": "Start number",
+  "gray": "Gray",
+  "black": "Black",
+  "red": "Red",
+  "blue": "Blue",
+  "green": "Green",
+  "centerPosition": "Center",
+  "tilePosition": "Tile",
+  "watermark": "Watermark",
+  "watermarkText": "Watermark text",
+  "watermarkExample": "CONFIDENTIAL",
+  "color": "Color",
+  "opacityPercent": "Opacity (%)",
+  "angleDegrees": "Angle (°)",
+  "placement": "Placement",
+  "impositionTitle": "Multiple pages, booklet, and margins",
+  "compressionTitle": "Reduce file size",
+  "topEdge": "Top",
+  "bottomEdge": "Bottom",
+  "leftEdge": "Left",
+  "rightEdge": "Right",
+  "impositionMethod": "Page processing method",
+  "nUpMode": "Multiple pages per side (N-up)",
+  "bookletMode": "Booklet (saddle stitch)",
+  "adjustMargins": "Adjust margins",
+  "pagesPerSheetSide": "Pages per side",
+  "matchFirstSourcePage": "Match the first source page",
+  "paperOrientation": "Paper orientation",
+  "pageOrder": "Page order",
+  "leftToRightThenDown": "Left to right, then down",
+  "rightToLeftThenDown": "Right to left, then down",
+  "topToBottomThenRight": "Top to bottom, then right",
+  "marginAdjustmentHint": "Use positive values to widen margins and negative values to narrow them.",
+  "enterNumber": "Enter a number.",
+  "adjustmentOutOfRange": "This adjustment is out of range.",
+  "impositionPageLimit": "The output is limited to 10,000 pages.",
+  "runAction": "Run",
+  "compressionRequirements": "Compression needs memory to load the entire PDF and free storage for temporary files. Split large PDFs before compressing them.",
+  "compressionMethod": "Compression method",
+  "losslessCompression": "Keep image quality (lossless)",
+  "lossyCompression": "Compress images (lossy)",
+  "imageQuality": "Image quality",
+  "highQuality": "High",
+  "standardQuality": "Standard",
+  "smallQuality": "Smaller file",
+  "compressionResult": "File size results",
+  "compressionNoReduction": "The compressed file is no smaller, so the original file will be kept.",
+  "impositionResult": "Page processing results",
+  "saveUnderNewName": "Save as",
+  "originalFileSize": "Original size: {size}",
+  "resultFileSize": "Result size: {size}",
+  "compressionReduction": "Reduction: {percentage}%",
+  "processedPageCount": "Output: {count, plural, one{1 page} other{{count} pages}}",
+  "excludedAnnotations": "{count, plural, one{1 annotation was omitted} other{{count} annotations were omitted}}.",
+  "fileSizeBytes": "{bytes} B",
+  "fileSizeKilobytes": "{amount} KB ({bytes} B)",
+  "fileSizeMegabytes": "{amount} MB ({bytes} B)",
+  "compressedPdfName": "{base} (Compressed).pdf",
+  "processedPdfName": "{base} (Processed).pdf",
+  "pdfOverwriteFailed": "Could not save to the original PDF. Save it under a different name.",
+  "pdfSaveCheckStorage": "Could not save the PDF. Check available storage and try again.",
+  "pdfPreviewUpdateFailed": "Could not refresh the PDF preview.",
+  "formAutosaveFailed": "Could not autosave the form.",
+  "finishTextComposition": "Finish composing the text before continuing.",
+  "readOnlyField": "This field is read-only",
+  "unsupportedFieldType": "This field type is unsupported",
+  "applyFormInputFailed": "Could not apply the input.",
+  "missingRequiredFields": "Required fields left blank",
+  "saveIncompleteForm": "Save with blank fields",
+  "textFieldType": "Text",
+  "checkboxFieldType": "Checkbox",
+  "radioFieldType": "Radio button",
+  "comboFieldType": "Combo box",
+  "listFieldType": "List",
+  "signatureFieldType": "Signature",
+  "buttonFieldType": "Button",
+  "unknownFieldType": "Unknown type",
+  "fieldFilled": "Filled in",
+  "fieldEmpty": "Blank",
+  "fieldChecked": "Checked",
+  "fieldUnchecked": "Unchecked",
+  "fieldSelected": "Selected",
+  "fieldUnselected": "Unselected",
+  "fieldRequired": "Required",
+  "fieldReadOnly": "Read-only",
+  "previous": "Previous",
+  "done": "Done",
+  "freeTextInput": "Custom input",
+  "input": "Input",
+  "uncheck": "Uncheck",
+  "check": "Check",
+  "applyFormSelectionFailed": "Could not apply the selection.",
+  "previousPage": "Previous page",
+  "nextPage": "Next page",
+  "formCharacterLimit": "Enter {max, plural, one{1 character} other{{max} characters}} or fewer.",
+  "requiredFieldName": "{name} (required)",
+  "noPdfFormFields": "This PDF has no form fields",
+  "pdfFormScriptsUnavailable": "Scripts for calculations, autofill, and similar actions are unavailable",
+  "openFormFailed": "Could not open the form.",
+  "xfaFormsUnsupported": "XFA forms are unsupported.",
+  "pdfFormMaxLengthExceeded": "The input exceeds the PDF field limit. Shorten text containing combining characters or emoji.",
+  "penPresetLoadFailed": "Could not load pen presets.",
+  "penPresetSaveFailed": "Could not save pen presets.",
+  "discardAnnotationChanges": "Discard annotation changes?",
+  "annotationColor": "Annotation color",
+  "stickyNoteContent": "Note content",
+  "add": "Add",
+  "addText": "Add text",
+  "textBody": "Text",
+  "fontSize": "Font size",
+  "textColor": "Text color",
+  "annotationList": "Annotations",
+  "noAnnotations": "No annotations",
+  "noAnnotationContent": "No content",
+  "unknownAuthor": "Unknown",
+  "annotationTypeNotEditable": "This annotation type cannot be edited",
+  "changeColor": "Change color",
+  "savedSignatureLoadFailed": "Could not load the saved signature",
+  "aboutHandwrittenSignatures": "About handwritten signatures",
+  "handwrittenSignatureDetails": "This signature is visual only. It uses no digital certificate or tamper detection.",
+  "confirm": "Confirm",
+  "fitWholePage": "Fit entire page",
+  "addStickyNote": "Add sticky note",
+  "inkAnnotation": "Freehand",
+  "underline": "Underline",
+  "strikethrough": "Strikethrough",
+  "shape": "Shape",
+  "dragAnnotationToMove": "Drag the annotation to move it",
+  "signaturePlacementHint": "Tap to place, drag to move, and drag a corner to resize",
+  "cancelSignaturePlacement": "Cancel placement",
+  "confirmSignature": "Confirm signature",
+  "noSelectableText": "This page has no selectable text",
+  "loadPageTextFailed": "Could not load text on this page",
+  "rectangleShape": "Rectangle",
+  "ovalShape": "Oval",
+  "lineShape": "Line",
+  "arrowShape": "Arrow",
+  "unsupported": "Unsupported",
+  "annotationAuthor": "Author: {author}",
+  "confirmedStamp": "Confirmed",
+  "approvedStamp": "Approved",
+  "doneStamp": "Done",
+  "importantStamp": "Important",
+  "draftStamp": "Draft",
+  "saveBookmarkFailed": "Could not save the bookmark.",
+  "enterBookmarkName": "Enter a name.",
+  "bookmarkNameLimit": "Use {max} characters or fewer.",
+  "renameBookmark": "Rename bookmark",
+  "deleteBookmarkConfirm": "Delete bookmark?",
+  "updateBookmarkFailed": "Could not update the bookmark.",
+  "bookmarkPageTitle": "Bookmarks",
+  "reloadBookmarks": "Reload bookmarks",
+  "noBookmarks": "No bookmarks",
+  "untitledFile": "Untitled file",
+  "bookmarkActions": "Bookmark actions",
+  "discard": "Discard",
+  "discardChangesConfirm": "Discard changes?",
+  "unsavedChanges": "Your changes are unsaved.",
+  "discardResultConfirm": "Discard results?",
+  "discardResultDetails": "The results are unsaved and will be lost when you close this screen.",
+  "pageRangeOutOfBounds": "Enter a range between 1 and {max}.",
+  "pageCountMustBePositive": "Enter a page count of at least 1.",
+  "toolbarGoToPage": "Go to page",
+  "toolbarSettingsSaveFailed": "Could not save toolbar settings.",
+  "resetToDefaults": "Reset to defaults",
+  "toolbarOverflowHint": "Open More to access hidden actions and actions that do not fit.",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "reorderToolbarItem": "Reorder {item}",
+  "showToolbarItem": "Show {item} on the toolbar",
+  "restoreChangedOriginal": "{title}\nThe original PDF changed after editing started. Save the restored edits as a copy.",
+  "restoreUnknownOriginal": "{title}\nCould not verify the original PDF. Save the restored edits as a copy.",
+  "restoreOriginalUnchanged": "{title}\nYou can save the restored edits as a copy.",
+  "discardWorkingCopyDetails": "{title}\nThe working copy will be deleted from the app.",
+  "restorePreviousEdits": "Restore previous edits",
+  "discardWorkingCopyConfirm": "Discard the working copy?",
+  "restore": "Restore",
+  "discardAction": "Discard",
+  "restoreEditsFailed": "Could not restore edits.",
+  "discardWorkingCopyFailed": "Could not discard the working copy.",
+  "retryWorkingCopies": "Could not check working copies. Try again",
+  "autosaveFailed": "Could not autosave your edits. Save a copy if needed.",
+  "autosavePdfTooLarge": "This PDF is too large to autosave. Save your edits manually.",
+  "autosaveDraftLimit": "Autosave supports {max} drafts at a time. Save or close another draft to resume autosaving.",
+  "processingPdf": "Processing PDF…",
+  "discardWhenProcessingEnds": "The results will be discarded when processing finishes.",
+  "iosJapaneseOcrUnavailable": "Japanese OCR requires iOS 16 or later.",
+  "ocrUnavailableShort": "OCR is unavailable.",
+  "outputFormat": "Format",
+  "resolutionDpi": "Resolution (DPI)",
+  "exportAction": "Export",
+  "exportImageTooLarge": "The image is too large. Lower the DPI or export fewer pages at a time.",
+  "exportPageRenderFailed": "Could not render the page.",
+  "pngEncodeFailed": "Could not convert the page to PNG.",
+  "exportedPageImage": "Page-{page}.png",
+  "exportedImagesFolder": "Image export-{suffix}",
+  "exportCleanupFailed": "Could not delete the export destination after canceling.\n{path}",
+  "exportDestination": "Saved to\n{path}",
+  "exportedPageProgress": "{completed} / {total, plural, one{1 page} other{{total} pages}}",
+  "exportPageHeading": "Page {page}",
+  "defaultPdfFileName": "Document.pdf",
+  "yellow": "Yellow",
+  "pink": "Pink",
+  "penWidth": "Width",
+  "highlightExtraWidth": "Width (extra padding)",
+  "lineWidth": "Line width",
+  "penPresetDescription": "{color}, {widthLabel} {width} pt, opacity {opacity}%",
+  "managePresets": "Manage presets",
+  "addPreset": "Add preset",
+  "opacity": "Opacity",
+  "penPresetsTitle": "{tool} presets",
+  "movePresetUp": "Move preset {index} up",
+  "movePresetDown": "Move preset {index} down",
+  "deletePreset": "Delete preset {index}",
+  "navy": "Navy",
+  "modifySavedSignatureFailed": "Could not save or delete the signature",
+  "chooseSignature": "Choose a signature",
+  "deleteSignature": "Delete signature",
+  "createNewSignature": "Create a new signature",
+  "signatureLimitReached": "You have 10 saved signatures. Delete one to add another.",
+  "discardSignatureConfirm": "Discard the signature?",
+  "signaturePreview": "Signature preview",
+  "signatureWidthHint": "The signature is saved at a uniform stroke width in the PDF",
+  "redrawSignature": "Draw again",
+  "saveSignature": "Save signature",
+  "createSignature": "Create signature",
+  "signatureDrawHint": "Sign inside the box with your finger or stylus",
+  "undoStroke": "Undo stroke",
+  "redoStroke": "Redo stroke",
+  "clearSignature": "Clear signature",
+  "preview": "Preview",
+  "savedSignatureLabel": "Signature {index} · {color}",
+  "signatureSaveLimit": "You can save up to 10 signatures",
+  "signatureStorageLimit": "Signature storage limit reached",
+  "handwrittenSignatureContents": "Handwritten signature",
+  "scanBusy": "Another file operation is in progress.",
+  "scanUnavailable": "Document scanning is unavailable on this device.",
+  "scanStartFailed": "Could not prepare the scanner. Check your connection and try again.",
+  "imageSelectionLimit": "Select up to 50 images and keep them within the size limit.",
+  "formRadioValue": "{name}, {status}",
+  "listSeparator": ", ",
+  "counter": "{current} / {total}",
+  "bookmarkPageNumber": "p. {page}",
+  "bookmarkDocumentPage": "{document} · {page}",
+  "invalidPageRange": "Check the page range.",
+  "@daysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@resumeTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@returnToWorkspaceTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@sharedFilesFailed": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      },
+      "failures": {
+        "type": "int",
+        "description": "Value for failures in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@historyForDate": {
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "description": "Value for date in this message."
+      }
+    }
+  },
+  "@historyCountForDate": {
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "description": "Value for date in this message."
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@historyRetentionDays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@blankPdfPageRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@blankPdfDimensionRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@imageProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int",
+        "description": "Value for completed in this message.",
+        "format": "decimalPattern"
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@removeHomeItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    }
+  },
+  "@purchaseLabelPrice": {
+    "placeholders": {
+      "label": {
+        "type": "String",
+        "description": "Value for label in this message."
+      },
+      "price": {
+        "type": "String",
+        "description": "Value for price in this message."
+      }
+    }
+  },
+  "@restoreFloatingWindow": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    }
+  },
+  "@organizerSelection": {
+    "placeholders": {
+      "pages": {
+        "type": "int",
+        "description": "Value for pages in this message.",
+        "format": "decimalPattern"
+      },
+      "selected": {
+        "type": "int",
+        "description": "Value for selected in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@libraryDeleteCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@librarySelectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@libraryEntryActions": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    }
+  },
+  "@passwordStrength": {
+    "placeholders": {
+      "strength": {
+        "type": "String",
+        "description": "Value for strength in this message."
+      }
+    }
+  },
+  "@omittedAnnotationCount": {
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "description": "Value for type in this message."
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@editedPdfName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    }
+  },
+  "@extractedPdfName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    }
+  },
+  "@confirmDeletePages": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@originalPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@selectPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@organizerPageLabel": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      },
+      "label": {
+        "type": "String",
+        "description": "Value for label in this message."
+      }
+    }
+  },
+  "@splitExportProgress": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      },
+      "saved": {
+        "type": "int",
+        "description": "Value for saved in this message.",
+        "format": "decimalPattern"
+      },
+      "remaining": {
+        "type": "int",
+        "description": "Value for remaining in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@searchablePdfSaveRestricted": {
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "description": "Value for reason in this message."
+      }
+    }
+  },
+  "@ocrPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    }
+  },
+  "@readerPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@readerPageOfTotal": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      },
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pageNumberRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pageLayoutSetting": {
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "description": "Value for mode in this message."
+      }
+    }
+  },
+  "@bindingDirectionSetting": {
+    "placeholders": {
+      "direction": {
+        "type": "String",
+        "description": "Value for direction in this message."
+      }
+    }
+  },
+  "@bindingDirectionSpreadHint": {
+    "placeholders": {
+      "direction": {
+        "type": "String",
+        "description": "Value for direction in this message."
+      }
+    }
+  },
+  "@searchInProgress": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@matchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@matchOfTotal": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message.",
+        "format": "decimalPattern"
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@ocrPageFailed": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@ocrCheckingPage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@ocrRecognizingPage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@ocrPageHeading": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@skippedOcrPages": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@noOcrTextToAdd": {
+    "placeholders": {
+      "summary": {
+        "type": "String",
+        "description": "Value for summary in this message."
+      }
+    }
+  },
+  "@originalFileSize": {
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "description": "Value for size in this message."
+      }
+    }
+  },
+  "@resultFileSize": {
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "description": "Value for size in this message."
+      }
+    }
+  },
+  "@compressionReduction": {
+    "placeholders": {
+      "percentage": {
+        "type": "String",
+        "description": "Value for percentage in this message."
+      }
+    }
+  },
+  "@processedPageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@excludedAnnotations": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@fileSizeBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@fileSizeKilobytes": {
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "description": "Value for amount in this message."
+      },
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@fileSizeMegabytes": {
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "description": "Value for amount in this message."
+      },
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@compressedPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    }
+  },
+  "@processedPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    }
+  },
+  "@formCharacterLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@requiredFieldName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    }
+  },
+  "@annotationAuthor": {
+    "placeholders": {
+      "author": {
+        "type": "String",
+        "description": "Value for author in this message."
+      }
+    }
+  },
+  "@bookmarkNameLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pageRangeOutOfBounds": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@reorderToolbarItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    }
+  },
+  "@showToolbarItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    }
+  },
+  "@restoreChangedOriginal": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    }
+  },
+  "@restoreUnknownOriginal": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    }
+  },
+  "@restoreOriginalUnchanged": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    }
+  },
+  "@discardWorkingCopyDetails": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    }
+  },
+  "@autosaveDraftLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@exportedPageImage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "One-based page number in the generated PNG filename, using ungrouped digits."
+      }
+    }
+  },
+  "@exportedImagesFolder": {
+    "placeholders": {
+      "suffix": {
+        "type": "String",
+        "description": "Value for suffix in this message."
+      }
+    }
+  },
+  "@exportCleanupFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "description": "Value for path in this message."
+      }
+    }
+  },
+  "@exportDestination": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "description": "Value for path in this message."
+      }
+    }
+  },
+  "@exportedPageProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int",
+        "description": "Value for completed in this message.",
+        "format": "decimalPattern"
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@exportPageHeading": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@penPresetDescription": {
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "description": "Value for color in this message."
+      },
+      "widthLabel": {
+        "type": "String",
+        "description": "Value for width label in this message."
+      },
+      "width": {
+        "type": "int",
+        "description": "Value for width in this message.",
+        "format": "decimalPattern"
+      },
+      "opacity": {
+        "type": "int",
+        "description": "Value for opacity in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@penPresetsTitle": {
+    "placeholders": {
+      "tool": {
+        "type": "String",
+        "description": "Value for tool in this message."
+      }
+    }
+  },
+  "@movePresetUp": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@movePresetDown": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@deletePreset": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@savedSignatureLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message.",
+        "format": "decimalPattern"
+      },
+      "color": {
+        "type": "String",
+        "description": "Value for color in this message."
+      }
+    }
+  },
+  "@formRadioValue": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      },
+      "status": {
+        "type": "String",
+        "description": "Value for status in this message."
+      }
+    }
+  },
+  "@counter": {
+    "placeholders": {
+      "current": {
+        "type": "int",
+        "format": "decimalPattern",
+        "description": "Current position or number of items used."
+      },
+      "total": {
+        "type": "int",
+        "format": "decimalPattern",
+        "description": "Total number of items or maximum allowed."
+      }
+    }
+  },
+  "@bookmarkPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "format": "decimalPattern",
+        "description": "One-based PDF page number."
+      }
+    }
+  },
+  "@bookmarkDocumentPage": {
+    "placeholders": {
+      "document": {
+        "type": "String",
+        "description": "PDF filename."
+      },
+      "page": {
+        "type": "String",
+        "description": "Localized compact page reference."
+      }
+    }
+  },
+  "marginMillimeters": "{edge} (mm)",
+  "@marginMillimeters": {
+    "placeholders": {
+      "edge": {
+        "type": "String",
+        "description": "Localized name of the paper edge."
+      }
+    }
+  },
+  "pointsValue": "{value} pt",
+  "@pointsValue": {
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Size in points.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "percentValue": "{value}%",
+  "@percentValue": {
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Percentage as an integer between zero and 100.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "rotationDegrees": "{angle}°",
+  "@rotationDegrees": {
+    "placeholders": {
+      "angle": {
+        "type": "int",
+        "description": "Clockwise angle in degrees.",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "plainCount": "{value}",
+  "@plainCount": {
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Number displayed by itself.",
+        "format": "decimalPattern"
+      }
+    }
+  }
+}

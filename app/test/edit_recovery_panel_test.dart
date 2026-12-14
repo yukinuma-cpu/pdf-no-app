@@ -1,3 +1,4 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/editor/edit_autosave.dart';
@@ -42,6 +43,9 @@ void main() {
       EditDraft? restored;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: EditRecoveryPanel(
               recovery: recovery,
@@ -70,6 +74,9 @@ void main() {
     final recovery = _Recovery();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EditRecoveryPanel(
             recovery: recovery,

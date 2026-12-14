@@ -1,9 +1,11 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pdf_no_app/editor/pdf_action_messages.dart';
+import 'package:pdf_no_app/l10n/app_localizations_ja.dart';
 import 'package:pdf_no_app/ocr/ocr_adapter.dart';
 import 'package:pdf_no_app/ocr/ocr_page.dart';
 
@@ -18,6 +20,9 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) {
             return Scaffold(
@@ -65,10 +70,14 @@ void main() {
       addTearDown(() => messenger.setMockMethodCallHandler(ocr, null));
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: OcrPage(
             pageCount: 1,
             currentPage: 1,
-            saveRestriction: '$signedPdfMessage 検索可能な PDF として保存できません。',
+            saveRestriction:
+                '${AppLocalizationsJa().signedPdfMessage} 検索可能な PDF として保存できません。',
             recognizePage: (_, _) async => OcrResult(
               imageSize: const Size(100, 100),
               blocks: [
@@ -89,7 +98,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining(signedPdfMessage), findsOneWidget);
+      expect(
+        find.textContaining(AppLocalizationsJa().signedPdfMessage),
+        findsOneWidget,
+      );
       await tester.tap(find.text('表示中のページを認識'));
       await tester.pumpAndSettle();
       expect(find.text('全文をコピー'), findsOneWidget);
@@ -108,6 +120,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: OcrPage(
           pageCount: 1,
           currentPage: 1,
@@ -200,6 +215,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: OcrPage(
           pageCount: 2,
           currentPage: 2,
@@ -251,6 +269,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: OcrPage(
           pageCount: 1,
           currentPage: 1,
@@ -290,6 +311,9 @@ void main() {
     final received = <Map<int, OcrResult>>[];
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: OcrPage(
           pageCount: 2,
           currentPage: 2,

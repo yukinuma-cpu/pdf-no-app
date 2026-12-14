@@ -159,7 +159,7 @@ void main() {
       );
       await _drain();
       expect(controller.isAdRemovalPurchased, isFalse);
-      expect(controller.message, contains('保留中'));
+      expect(controller.message, PurchaseMessages.pending);
 
       gateway.emit(
         PurchaseProductIds.removeAds,
@@ -177,7 +177,7 @@ void main() {
         (await settings.loadPurchaseSettings()).adRemovalPurchased,
         isTrue,
       );
-      expect(controller.message, '広告削除が有効になりました。');
+      expect(controller.message, PurchaseMessages.adRemovalEnabled);
       expect(gateway.completions, ['key:ad-1']);
     },
   );
@@ -198,7 +198,7 @@ void main() {
         'cancel-1',
       );
       await _drain();
-      expect(controller.message, '購入をキャンセルしました。');
+      expect(controller.message, PurchaseMessages.canceled);
       expect(controller.isAdRemovalPurchased, isFalse);
 
       await controller.purchase(PurchaseProductIds.removeAds);
@@ -220,7 +220,7 @@ void main() {
       );
       await _drain();
       expect(controller.isAdRemovalPurchased, isFalse);
-      expect(controller.message, '購入をキャンセルしました。');
+      expect(controller.message, PurchaseMessages.canceled);
 
       gateway.emit(
         PurchaseProductIds.removeAds,
@@ -263,7 +263,7 @@ void main() {
         'tip-1',
       );
       await _drain();
-      expect(controller.message, '応援ありがとうございます。');
+      expect(controller.message, PurchaseMessages.thankYou);
       expect(gateway.completions, ['key:tip-1']);
       expect(controller.isAdRemovalPurchased, isFalse);
 
@@ -304,7 +304,7 @@ void main() {
       gateway.restoreResult = const StoreRestoreResult.success();
       await controller.restorePurchases();
       expect(controller.isAdRemovalPurchased, isFalse);
-      expect(controller.message, contains('応援（チップ）は復元できません'));
+      expect(controller.message, PurchaseMessages.tipsCannotBeRestored);
     },
   );
 
@@ -330,7 +330,7 @@ void main() {
       await controller.restorePurchases();
       expect(restoreCalls, 1);
       expect(controller.isAdRemovalPurchased, isTrue);
-      expect(controller.message, contains('広告削除は有効です'));
+      expect(controller.message, PurchaseMessages.adRemovalActive);
     },
   );
 
@@ -365,7 +365,7 @@ void main() {
         (await settings.loadPurchaseSettings()).adRemovalPurchased,
         isFalse,
       );
-      expect(controller.message, contains('取り消された'));
+      expect(controller.message, PurchaseMessages.adRemovalRevoked);
     });
 
     test(
@@ -400,7 +400,7 @@ void main() {
         );
         gateway.restoreResult = const StoreRestoreResult.canceled();
         await controller.restorePurchases();
-        expect(controller.message, contains('キャンセル'));
+        expect(controller.message, PurchaseMessages.restoreCanceled);
 
         gateway.restoreResult = const StoreRestoreResult.failure();
         await controller.restorePurchases();
@@ -409,7 +409,7 @@ void main() {
 
         gateway.restoreResult = const StoreRestoreResult.success();
         await controller.restorePurchases();
-        expect(controller.message, contains('復元できる広告削除の購入はありません'));
+        expect(controller.message, PurchaseMessages.noAdRemovalToRestore);
         expect(gateway.entitlementChecks, 2);
 
         gateway.entitlement = AdRemovalEntitlement.unknown;
@@ -611,7 +611,7 @@ void main() {
 
       await controller.restorePurchases();
       expect(controller.isAdRemovalPurchased, isTrue);
-      expect(controller.message, '広告削除を復元しました。');
+      expect(controller.message, PurchaseMessages.adRemovalRestored);
       // Google Play only reports a tip on restore when it was paid but never
       // consumed; it is consumed (not just acknowledged) so it can be bought
       // again. StoreKit tips are covered by 'StoreKit restored tips are never
@@ -710,7 +710,7 @@ void main() {
         'late-tip',
       );
       await _drain();
-      expect(controller.message, '応援ありがとうございます。');
+      expect(controller.message, PurchaseMessages.thankYou);
       expect(gateway.consumptions, ['key:late-tip']);
       expect(gateway.completions, isEmpty);
       expect(controller.isAdRemovalPurchased, isFalse);
@@ -741,7 +741,7 @@ void main() {
         );
         await _drain();
         expect(gateway.consumptions, ['key:old-tip']);
-        expect(controller.message, isNot('応援ありがとうございます。'));
+        expect(controller.message, isNot(PurchaseMessages.thankYou));
       },
     );
 
@@ -785,7 +785,7 @@ void main() {
       );
       await _drain();
       expect(gateway.consumptions, isEmpty);
-      expect(controller.message, isNot('応援ありがとうございます。'));
+      expect(controller.message, isNot(PurchaseMessages.thankYou));
     });
   });
 

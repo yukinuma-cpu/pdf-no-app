@@ -5,9 +5,14 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ja</string>
+	</array>
 	<key>CFBundleDisplayName</key>
-	<string>PDFのアプリ</string>
+	<string>PDF no App</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,7 +33,7 @@
 	<key>GADApplicationIdentifier</key>
 	<string>$(ADMOB_APP_ID)</string>
 	<key>NSUserTrackingUsageDescription</key>
-	<string>許可すると、あなたに合わせた広告の表示に使われます。許可しなくても、アプリのすべての機能を使えます。</string>
+	<string>If you allow tracking, it will be used to show you personalized ads. You can use all app features without granting permission.</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>
@@ -275,7 +280,7 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>書類を撮影し、PDFに変換するためにカメラを使用します。</string>
+	<string>The camera is used to photograph documents and convert them to PDFs.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

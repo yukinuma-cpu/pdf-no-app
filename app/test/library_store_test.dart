@@ -357,9 +357,9 @@ void main() {
         store.move(['a', 'b', 'c'], 'target'),
         throwsA(
           isA<LibraryException>().having(
-            (error) => error.message,
-            'message',
-            contains('移動先に残っている可能性'),
+            (error) => error.code,
+            'code',
+            LibraryError.partialMove,
           ),
         ),
       );
@@ -394,9 +394,9 @@ void main() {
       store.delete(['first', 'second'], confirmedCount: 2),
       throwsA(
         isA<LibraryException>().having(
-          (error) => error.message,
-          'message',
-          contains('一部の項目が削除'),
+          (error) => error.code,
+          'code',
+          LibraryError.partialDelete,
         ),
       ),
     );

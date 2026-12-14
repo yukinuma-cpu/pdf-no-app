@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../editor/page_organizer.dart';
 import '../editor/unsaved_edit_dialog.dart';
 import '../home/settings_store.dart';
+import '../l10n/app_localizations.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../signature/signature_pad.dart';
 import '../signature/signature_placement.dart';
@@ -62,13 +63,17 @@ enum _Tool {
 }
 
 enum _AnnotationColor {
-  red('赤', ColorDto(r: 1, g: 0, b: 0)),
-  blue('青', ColorDto(r: 0, g: 0, b: 1)),
-  black('黒', ColorDto(r: 0, g: 0, b: 0));
+  red(ColorDto(r: 1, g: 0, b: 0)),
+  blue(ColorDto(r: 0, g: 0, b: 1)),
+  black(ColorDto(r: 0, g: 0, b: 0));
 
-  const _AnnotationColor(this.label, this.pdf);
+  const _AnnotationColor(this.pdf);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    red => l10n.red,
+    blue => l10n.blue,
+    black => l10n.black,
+  };
   final ColorDto pdf;
 }
 
@@ -125,6 +130,8 @@ class AnnotationsPage<T extends Object> extends StatefulWidget {
 
 class _AnnotationsPageState<T extends Object>
     extends State<AnnotationsPage<T>> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late int _page = widget.initialPage.clamp(0, widget.pages.length - 1);
   _Tool? _tool;
   ShapeTool _shape = ShapeTool.square;
@@ -223,7 +230,7 @@ class _AnnotationsPageState<T extends Object>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('プリセットを読み込めませんでした。')));
+            .showSnackBar(SnackBar(content: Text(l10n.penPresetLoadFailed)));
       }
     } finally {
       if (mounted) {
@@ -251,7 +258,7 @@ class _AnnotationsPageState<T extends Object>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('プリセットを保存できませんでした。')));
+            .showSnackBar(SnackBar(content: Text(l10n.penPresetSaveFailed)));
       }
     } finally {
       if (mounted) {
@@ -303,9 +310,13 @@ class _AnnotationsPageState<T extends Object>
       await action();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              annotationErrorMessage(AppLocalizations.of(context), error),
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -321,7 +332,10 @@ class _AnnotationsPageState<T extends Object>
       return;
     }
     _confirmingDiscard = true;
-    final action = await askUnsavedEditAction(context, title: '注釈の変更を破棄しますか？');
+    final action = await askUnsavedEditAction(
+      context,
+      title: l10n.discardAnnotationChanges,
+    );
     _confirmingDiscard = false;
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     switch (action) {
@@ -442,9 +456,13 @@ class _AnnotationsPageState<T extends Object>
       }
     } catch (error) {
       if (mounted && request == _noteRequest) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              annotationErrorMessage(AppLocalizations.of(context), error),
+            ),
+          ),
+        );
       }
     }
   }
@@ -507,7 +525,7 @@ class _AnnotationsPageState<T extends Object>
     final color = await showDialog<PenColor>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('注釈の色'),
+        title: Text(l10n.annotationColor),
         children: [
           for (final option in PenColor.values)
             SimpleDialogOption(
@@ -516,7 +534,7 @@ class _AnnotationsPageState<T extends Object>
                 children: [
                   Icon(Icons.circle, color: Color(option.argb)),
                   const SizedBox(width: 12),
-                  Text(option.label),
+                  Text(option.label(l10n)),
                 ],
               ),
             ),
@@ -569,9 +587,13 @@ class _AnnotationsPageState<T extends Object>
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(annotationErrorMessage(error))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              annotationErrorMessage(AppLocalizations.of(context), error),
+            ),
+          ),
+        );
       }
     }
   }
@@ -581,7 +603,7 @@ class _AnnotationsPageState<T extends Object>
     final input = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('付箋の内容'),
+        title: Text(l10n.stickyNoteContent),
         scrollable: true,
         content: TextField(
           autofocus: true,
@@ -591,11 +613,11 @@ class _AnnotationsPageState<T extends Object>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, contents.trim()),
-            child: const Text('追加'),
+            child: Text(l10n.add),
           ),
         ],
       ),
@@ -636,7 +658,7 @@ class _AnnotationsPageState<T extends Object>
         >(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('テキストを追加'),
+            title: Text(l10n.addText),
             scrollable: true,
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -645,17 +667,17 @@ class _AnnotationsPageState<T extends Object>
                   autofocus: true,
                   minLines: 2,
                   maxLines: 5,
-                  decoration: const InputDecoration(labelText: '本文'),
+                  decoration: InputDecoration(labelText: l10n.textBody),
                   onChanged: (value) => contents = value,
                 ),
                 DropdownButtonFormField<double>(
                   initialValue: fontSize,
-                  decoration: const InputDecoration(labelText: '文字サイズ'),
+                  decoration: InputDecoration(labelText: l10n.fontSize),
                   items: [
                     for (final size in const [10.0, 12.0, 14.0, 18.0, 24.0])
                       DropdownMenuItem(
                         value: size,
-                        child: Text('${size.toInt()} pt'),
+                        child: Text(l10n.pointsValue(size.toInt())),
                       ),
                   ],
                   onChanged: (value) {
@@ -664,12 +686,12 @@ class _AnnotationsPageState<T extends Object>
                 ),
                 DropdownButtonFormField<_AnnotationColor>(
                   initialValue: color,
-                  decoration: const InputDecoration(labelText: '文字色'),
+                  decoration: InputDecoration(labelText: l10n.textColor),
                   items: [
                     for (final option in _AnnotationColor.values)
                       DropdownMenuItem(
                         value: option,
-                        child: Text(option.label),
+                        child: Text(option.label(l10n)),
                       ),
                   ],
                   onChanged: (value) {
@@ -681,7 +703,7 @@ class _AnnotationsPageState<T extends Object>
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context),
-                child: const Text('キャンセル'),
+                child: Text(l10n.cancel),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, (
@@ -689,7 +711,7 @@ class _AnnotationsPageState<T extends Object>
                   fontSize: fontSize,
                   color: color,
                 )),
-                child: const Text('追加'),
+                child: Text(l10n.add),
               ),
             ],
           ),
@@ -903,17 +925,26 @@ class _AnnotationsPageState<T extends Object>
         child: SafeArea(
           child: ListView(
             children: [
-              ListTile(title: Text(noteId == null ? '注釈一覧' : '付箋の内容')),
-              if (annotations.isEmpty) const ListTile(title: Text('注釈はありません')),
+              ListTile(
+                title: Text(
+                  noteId == null ? l10n.annotationList : l10n.stickyNoteContent,
+                ),
+              ),
+              if (annotations.isEmpty)
+                ListTile(title: Text(l10n.noAnnotations)),
               for (final annotation in annotations)
                 ListTile(
-                  title: Text(_subtypeLabel(annotation)),
+                  title: Text(_subtypeLabel(l10n, annotation)),
                   subtitle: Text(
                     [
-                      annotation.contents ?? annotation.text ?? '内容なし',
-                      '作成者: ${annotation.author ?? '不明'}',
+                      annotation.contents ??
+                          annotation.text ??
+                          l10n.noAnnotationContent,
+                      l10n.annotationAuthor(
+                        annotation.author ?? l10n.unknownAuthor,
+                      ),
                       if (annotation.subtype == AnnotationSubtype.unsupported)
-                        'この種類は編集できません',
+                        l10n.annotationTypeNotEditable,
                     ].join('\n'),
                   ),
                   trailing: annotation.subtype == AnnotationSubtype.unsupported
@@ -931,7 +962,7 @@ class _AnnotationsPageState<T extends Object>
                                 key: ValueKey(
                                   'annotation-color-${annotation.id}',
                                 ),
-                                tooltip: '色を変更',
+                                tooltip: l10n.changeColor,
                                 icon: const Icon(Icons.palette_outlined),
                                 onPressed: () =>
                                     _changeAnnotationColor(annotation),
@@ -941,7 +972,7 @@ class _AnnotationsPageState<T extends Object>
                                 key: ValueKey(
                                   'annotation-move-${annotation.id}',
                                 ),
-                                tooltip: '移動',
+                                tooltip: l10n.move,
                                 icon: const Icon(Icons.open_with),
                                 onPressed: () => Navigator.pop(context, (
                                   id: annotation.id,
@@ -952,7 +983,7 @@ class _AnnotationsPageState<T extends Object>
                               key: ValueKey(
                                 'annotation-delete-${annotation.id}',
                               ),
-                              tooltip: '削除',
+                              tooltip: l10n.delete,
                               icon: const Icon(Icons.delete_outline),
                               onPressed: () => Navigator.pop(context, (
                                 id: annotation.id,
@@ -1054,7 +1085,7 @@ class _AnnotationsPageState<T extends Object>
     }
     if (library.loadFailed) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('保存済みの署名を読み込めませんでした')));
+          .showSnackBar(SnackBar(content: Text(l10n.savedSignatureLoadFailed)));
     }
     final signature = await chooseSignature(context, store, library);
     if (signature == null || !mounted) {
@@ -1064,13 +1095,13 @@ class _AnnotationsPageState<T extends Object>
       final accepted = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('手書き署名について'),
+          title: Text(l10n.aboutHandwrittenSignatures),
           scrollable: true,
-          content: const Text('これは見た目の署名で、電子証明書による署名（改ざん検知）ではありません'),
+          content: Text(l10n.handwrittenSignatureDetails),
           actions: [
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('確認'),
+              child: Text(l10n.confirm),
             ),
           ],
         ),
@@ -1093,7 +1124,12 @@ class _AnnotationsPageState<T extends Object>
 
   Future<void> _confirmSignature() => _run(() async {
     await _add(
-      _signature!.toAnnotation(_signatureRect.value!, _geometry, _page),
+      _signature!.toAnnotation(
+        _signatureRect.value!,
+        _geometry,
+        _page,
+        contents: l10n.handwrittenSignatureContents,
+      ),
       simplifyInk: true,
     );
     if (mounted) {
@@ -1368,7 +1404,7 @@ class _AnnotationsPageState<T extends Object>
           page.contains(_transform.toScene(start))) {
         _addNote(point);
       } else if (_tool == _Tool.stamp) {
-        _run(() => _add(_stamp.annotation(_page, point, _geometry)));
+        _run(() => _add(_stamp.annotation(_page, point, _geometry, l10n)));
       } else if (_tool == _Tool.freeText) {
         _addFreeText(
           anchoredAnnotationRect(point, _geometry, const Size(160, 48)),
@@ -1450,6 +1486,7 @@ class _AnnotationsPageState<T extends Object>
                     key: const ValueKey('annotation-canvas'),
                     child: CustomPaint(
                       foregroundPainter: _AnnotationOverlay(
+                        l10n: l10n,
                         geometry: _geometry,
                         annotations: {
                           for (final entry in _added.entries)
@@ -1532,14 +1569,14 @@ class _AnnotationsPageState<T extends Object>
                 actions: [
                   if (widget.canOverwrite)
                     IconButton(
-                      tooltip: '上書き保存',
+                      tooltip: l10n.overwriteSave,
                       onPressed: idle && _dirty
                           ? () => _save(asCopy: false)
                           : null,
                       icon: const Icon(Icons.save_outlined),
                     ),
                   IconButton(
-                    tooltip: '別名で保存',
+                    tooltip: l10n.saveUnderNewName,
                     onPressed: idle && (_dirty || widget.restored)
                         ? () => _save(asCopy: true)
                         : null,
@@ -1556,42 +1593,42 @@ class _AnnotationsPageState<T extends Object>
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         IconButton(
-                          tooltip: '前のページ',
+                          tooltip: l10n.previousPage,
                           onPressed: idle && _page > 0
                               ? () => _move(_page - 1)
                               : null,
                           icon: const Icon(Icons.chevron_left),
                         ),
-                        Text('${_page + 1} / ${widget.pages.length}'),
+                        Text(l10n.counter(_page + 1, widget.pages.length)),
                         IconButton(
-                          tooltip: '次のページ',
+                          tooltip: l10n.nextPage,
                           onPressed: idle && _page + 1 < widget.pages.length
                               ? () => _move(_page + 1)
                               : null,
                           icon: const Icon(Icons.chevron_right),
                         ),
                         IconButton(
-                          tooltip: 'ページ全体を表示',
+                          tooltip: l10n.fitWholePage,
                           onPressed: idle ? _resetView : null,
                           icon: const Icon(Icons.fit_screen),
                         ),
                         IconButton(
-                          tooltip: '元に戻す',
+                          tooltip: l10n.undo,
                           onPressed: idle && _canUndo ? _undo : null,
                           icon: const Icon(Icons.undo),
                         ),
                         IconButton(
-                          tooltip: 'やり直す',
+                          tooltip: l10n.redo,
                           onPressed: idle && _canRedo ? _redo : null,
                           icon: const Icon(Icons.redo),
                         ),
                         IconButton(
-                          tooltip: '注釈一覧',
+                          tooltip: l10n.annotationList,
                           onPressed: idle ? _showAnnotations : null,
                           icon: const Icon(Icons.list),
                         ),
                         IconButton(
-                          tooltip: '付箋を追加',
+                          tooltip: l10n.addStickyNote,
                           isSelected: _tool == _Tool.note,
                           onPressed: idle
                               ? () => _selectTool(_Tool.note)
@@ -1600,7 +1637,7 @@ class _AnnotationsPageState<T extends Object>
                           selectedIcon: const Icon(Icons.sticky_note_2),
                         ),
                         IconButton(
-                          tooltip: '手書き',
+                          tooltip: l10n.inkAnnotation,
                           isSelected: _tool == _Tool.ink,
                           onPressed: idle && !_loadingPresets
                               ? () => _selectTool(_Tool.ink)
@@ -1609,7 +1646,7 @@ class _AnnotationsPageState<T extends Object>
                           selectedIcon: const Icon(Icons.draw),
                         ),
                         IconButton(
-                          tooltip: 'テキスト',
+                          tooltip: l10n.textFieldType,
                           isSelected: _tool == _Tool.freeText,
                           onPressed: idle
                               ? () => _selectTool(_Tool.freeText)
@@ -1617,7 +1654,7 @@ class _AnnotationsPageState<T extends Object>
                           icon: const Icon(Icons.text_fields),
                         ),
                         IconButton(
-                          tooltip: 'ハイライト',
+                          tooltip: l10n.highlight,
                           isSelected: _tool == _Tool.highlight,
                           onPressed:
                               idle &&
@@ -1628,7 +1665,7 @@ class _AnnotationsPageState<T extends Object>
                           icon: const Icon(Icons.highlight),
                         ),
                         IconButton(
-                          tooltip: '下線',
+                          tooltip: l10n.underline,
                           isSelected: _tool == _Tool.underline,
                           onPressed:
                               idle &&
@@ -1639,7 +1676,7 @@ class _AnnotationsPageState<T extends Object>
                           icon: const Icon(Icons.format_underlined),
                         ),
                         IconButton(
-                          tooltip: '取り消し線',
+                          tooltip: l10n.strikethrough,
                           isSelected: _tool == _Tool.strikeOut,
                           onPressed:
                               idle &&
@@ -1650,7 +1687,7 @@ class _AnnotationsPageState<T extends Object>
                           icon: const Icon(Icons.strikethrough_s),
                         ),
                         PopupMenuButton<ShapeTool>(
-                          tooltip: '図形',
+                          tooltip: l10n.shape,
                           enabled: idle && !_loadingPresets,
                           icon: Icon(
                             _tool == _Tool.shape
@@ -1668,12 +1705,12 @@ class _AnnotationsPageState<T extends Object>
                             for (final shape in ShapeTool.values)
                               PopupMenuItem(
                                 value: shape,
-                                child: Text(shape.label),
+                                child: Text(shape.label(l10n)),
                               ),
                           ],
                         ),
                         PopupMenuButton<StampTool>(
-                          tooltip: 'スタンプ',
+                          tooltip: l10n.stamp,
                           enabled: idle,
                           icon: Icon(
                             _tool == _Tool.stamp
@@ -1691,12 +1728,12 @@ class _AnnotationsPageState<T extends Object>
                             for (final stamp in StampTool.values)
                               PopupMenuItem(
                                 value: stamp,
-                                child: Text(stamp.label),
+                                child: Text(stamp.displayLabel(l10n)),
                               ),
                           ],
                         ),
                         IconButton(
-                          tooltip: '署名',
+                          tooltip: l10n.signatureFieldType,
                           isSelected: _tool == _Tool.signature,
                           onPressed: idle ? _selectSignature : null,
                           icon: const Icon(Icons.gesture),
@@ -1715,17 +1752,17 @@ class _AnnotationsPageState<T extends Object>
                         alignment: WrapAlignment.center,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Text('注釈をドラッグして移動'),
+                          Text(l10n.dragAnnotationToMove),
                           TextButton(
                             onPressed: idle ? _clearMoveSelection : null,
-                            child: const Text('キャンセル'),
+                            child: Text(l10n.cancel),
                           ),
                         ],
                       ),
                     if (_tool == _Tool.signature)
                       Column(
                         children: [
-                          const Text('タップで配置、ドラッグで移動、角で拡大・縮小'),
+                          Text(l10n.signaturePlacementHint),
                           Wrap(
                             alignment: WrapAlignment.center,
                             children: [
@@ -1733,21 +1770,21 @@ class _AnnotationsPageState<T extends Object>
                                 onPressed: idle
                                     ? () => _selectTool(_Tool.signature)
                                     : null,
-                                child: const Text('配置をキャンセル'),
+                                child: Text(l10n.cancelSignaturePlacement),
                               ),
                               FilledButton(
                                 onPressed: idle && _signatureRect.value != null
                                     ? _confirmSignature
                                     : null,
-                                child: const Text('署名を確定'),
+                                child: Text(l10n.confirmSignature),
                               ),
                             ],
                           ),
                         ],
                       ),
                     if (_characters?.isEmpty ?? false)
-                      const Text('このページには選択できる文字がありません'),
-                    if (_textLoadFailed) const Text('このページの文字を読み込めませんでした'),
+                      Text(l10n.noSelectableText),
+                    if (_textLoadFailed) Text(l10n.loadPageTextFailed),
                     Expanded(child: canvas),
                   ],
                 ),
@@ -1760,26 +1797,31 @@ class _AnnotationsPageState<T extends Object>
   }
 }
 
-String _subtypeLabel(AnnotationDto annotation) => switch (annotation.subtype) {
-  AnnotationSubtype.text => '付箋',
-  AnnotationSubtype.ink =>
-    annotation.contents == signatureContents ? '署名' : '手書き',
-  AnnotationSubtype.highlight => 'ハイライト',
-  AnnotationSubtype.underline => '下線',
-  AnnotationSubtype.strikeOut => '取り消し線',
-  AnnotationSubtype.freeText => 'テキスト',
-  AnnotationSubtype.square => '四角形',
-  AnnotationSubtype.circle => '楕円',
-  AnnotationSubtype.line =>
-    annotation.lineEndEnding == 'OpenArrow' ||
-            annotation.lineEndEnding == 'ClosedArrow' ||
-            annotation.lineStartEnding == 'OpenArrow' ||
-            annotation.lineStartEnding == 'ClosedArrow'
-        ? '矢印'
-        : '直線',
-  AnnotationSubtype.stamp => annotation.stampPreset ?? 'スタンプ',
-  AnnotationSubtype.unsupported => annotation.unsupportedSubtype ?? '未対応',
-};
+String _subtypeLabel(AppLocalizations l10n, AnnotationDto annotation) =>
+    switch (annotation.subtype) {
+      AnnotationSubtype.text => l10n.stickyNote,
+      AnnotationSubtype.ink =>
+        isSignatureContents(annotation.contents)
+            ? l10n.signatureFieldType
+            : l10n.inkAnnotation,
+      AnnotationSubtype.highlight => l10n.highlight,
+      AnnotationSubtype.underline => l10n.underline,
+      AnnotationSubtype.strikeOut => l10n.strikethrough,
+      AnnotationSubtype.freeText => l10n.textFieldType,
+      AnnotationSubtype.square => l10n.rectangleShape,
+      AnnotationSubtype.circle => l10n.ovalShape,
+      AnnotationSubtype.line =>
+        annotation.lineEndEnding == 'OpenArrow' ||
+                annotation.lineEndEnding == 'ClosedArrow' ||
+                annotation.lineStartEnding == 'OpenArrow' ||
+                annotation.lineStartEnding == 'ClosedArrow'
+            ? l10n.arrowShape
+            : l10n.lineShape,
+      AnnotationSubtype.stamp =>
+        StampTool.displayPreset(l10n, annotation.stampPreset) ?? l10n.stamp,
+      AnnotationSubtype.unsupported =>
+        annotation.unsupportedSubtype ?? l10n.unsupported,
+    };
 
 class _AnnotationDraft {
   const _AnnotationDraft({
@@ -1813,6 +1855,7 @@ Rect _noteBounds(
 
 class _AnnotationOverlay extends CustomPainter {
   _AnnotationOverlay({
+    required this.l10n,
     required this.geometry,
     required this.annotations,
     required this.zoom,
@@ -1825,6 +1868,8 @@ class _AnnotationOverlay extends CustomPainter {
     required this.signature,
     required this.signatureRect,
   }) : super(repaint: Listenable.merge([draft, signatureRect]));
+
+  final AppLocalizations l10n;
 
   final PageGeometry geometry;
   final Map<String, AnnotationDto> annotations;
@@ -1936,7 +1981,7 @@ class _AnnotationOverlay extends CustomPainter {
       final annotation = entry.value;
       if (annotation.isShapeOrStamp) {
         if (current.shape == null || entry.key != selectedShape?.id) {
-          annotation.paintShape(canvas, geometry, display);
+          annotation.paintShape(canvas, geometry, display, l10n);
         }
       } else if (annotation.subtype == AnnotationSubtype.text) {
         final rect = _noteBounds(annotation.rect, geometry, display, zoom);
@@ -2014,7 +2059,7 @@ class _AnnotationOverlay extends CustomPainter {
         }
       }
     }
-    current.shape?.paintShape(canvas, geometry, display);
+    current.shape?.paintShape(canvas, geometry, display, l10n);
     if (selectedShape case final selection?) {
       canvas.drawRect(
         toLocalRect(current.shape?.rect ?? selection.rect),

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/bookmarks/bookmark_repository.dart';
 import 'package:pdf_no_app/bookmarks/in_memory_bookmark_repository.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
 const _docKey = 'content://documents/current.pdf';
@@ -24,7 +25,7 @@ class _Reader extends ChangeNotifier implements ReaderActions {
   bool get hasMatches => false;
 
   @override
-  String get matchCount => '0件';
+  String matchCount(AppLocalizations l10n) => '0件';
 
   @override
   void search(String query) {}
@@ -61,6 +62,9 @@ void main() {
     BookmarkRepository repository,
   ) => tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: ReaderToolbar(
           reader: reader,

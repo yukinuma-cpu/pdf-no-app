@@ -13,6 +13,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
@@ -219,6 +220,9 @@ Future<_Fixture> _fixture({
 
 Widget _home(_Fixture fixture, ValueNotifier<DisplaySettings> display) =>
     MaterialApp(
+      locale: const Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: HomePage(
         services: AppServices(
           history: InMemoryHistoryRepository(),
@@ -663,6 +667,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: const TextScaler.linear(1.3)),
@@ -703,6 +710,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: WorkspacePage(
           initial: Workspace.empty(counterIdGen()),
           ids: counterIdGen(),

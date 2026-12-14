@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import 'bookmark_repository.dart';
 
 /// Prompts for a bookmark name and saves it for the given one-based [page].
@@ -16,7 +17,7 @@ Future<int?> showAddBookmarkDialog({
   return showDialog<int>(
     context: context,
     builder: (_) => _BookmarkNameDialog<int>(
-      title: 'しおりを追加',
+      title: AppLocalizations.of(context).addBookmark,
       initialName: 'p.$page',
       onSaveError: onSaveError,
       save: (name) => repository.add(
@@ -36,7 +37,7 @@ Future<bool?> showRenameBookmarkDialog({
 }) => showDialog<bool>(
   context: context,
   builder: (_) => _BookmarkNameDialog<bool>(
-    title: 'しおりの名前を変更',
+    title: AppLocalizations.of(context).renameBookmark,
     initialName: bookmark.name,
     save: (name) async {
       await repository.rename(id: bookmark.id, name: name);
@@ -63,6 +64,8 @@ class _BookmarkNameDialog<T> extends StatefulWidget {
 }
 
 class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.initialName);
   bool _saving = false;
@@ -118,10 +121,16 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
           autofocus: true,
           enabled: !_saving,
           decoration: InputDecoration(
-            labelText: '名前',
-            errorText: _saveError ? 'しおりを保存できませんでした。' : null,
+            labelText: l10n.name,
+            errorText: _saveError ? l10n.saveBookmarkFailed : null,
           ),
-          validator: bookmarkNameError,
+          validator: (value) => switch (bookmarkNameError(value)) {
+            BookmarkNameError.empty => l10n.enterBookmarkName,
+            BookmarkNameError.tooLong => l10n.bookmarkNameLimit(
+              bookmarkNameMaxLength,
+            ),
+            null => null,
+          },
           onChanged: (_) {
             if (_saveError) {
               setState(() {
@@ -135,11 +144,11 @@ class _BookmarkNameDialogState<T> extends State<_BookmarkNameDialog<T>> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('キャンセル'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _saving ? null : _submit,
-          child: const Text('保存'),
+          child: Text(l10n.save),
         ),
       ],
     ),

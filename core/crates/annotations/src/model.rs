@@ -392,6 +392,23 @@ impl StampPreset {
         }
     }
 
+    /// The existing /Contents field carries the English caption for app-created stamps.
+    /// Other contents are annotation notes and do not change the stamp appearance.
+    pub(crate) fn appearance_label(self, contents: Option<&str>) -> &'static str {
+        let english = match self {
+            Self::Confirmed => "Confirmed",
+            Self::Approved => "Approved",
+            Self::Done => "Done",
+            Self::Important => "Important",
+            Self::Draft => "Draft",
+        };
+        if contents == Some(english) {
+            english
+        } else {
+            self.label()
+        }
+    }
+
     /// Only presets with a matching standard PDF stamp name emit /Name.
     pub const fn pdf_name(self) -> Option<&'static str> {
         match self {

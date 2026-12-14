@@ -8,6 +8,7 @@ import 'package:pdf_no_app/editor/page_edit_files.dart';
 import 'package:pdf_no_app/editor/page_edit_flow.dart';
 import 'package:pdf_no_app/editor/page_history.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 
@@ -67,6 +68,9 @@ void main() {
       late BuildContext context;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (value) {
               context = value;
@@ -104,6 +108,9 @@ void main() {
     late BuildContext context;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         navigatorObservers: [observer],
         home: Builder(
           builder: (value) {
@@ -161,6 +168,9 @@ void main() {
     var validationCalls = 0;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: PageOrganizer(
           title: 'original.pdf',
           history: history,

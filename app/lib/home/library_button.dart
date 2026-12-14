@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import '../library/library_page.dart';
 import '../library/library_store.dart';
 import '../platform/file_access.dart';
@@ -46,6 +47,6 @@ class HomeLibraryButton extends StatelessWidget {
   Widget build(BuildContext context) => OutlinedButton.icon(
     onPressed: enabled ? () => _browse(context) : null,
     icon: const Icon(Icons.folder_outlined),
-    label: const Text('ライブラリ'),
+    label: Text(AppLocalizations.of(context).library),
   );
 }

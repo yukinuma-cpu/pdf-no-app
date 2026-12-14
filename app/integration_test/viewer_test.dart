@@ -102,6 +102,7 @@ void main() {
     JsonWorkspaceStore store() =>
         JsonWorkspaceStore(File('${directory.path}/workspace.json'));
     PdfNoApp app() => PdfNoApp(
+      locale: const Locale('ja'),
       services: AppServices(
         history: InMemoryHistoryRepository(),
         fileAccess: access,
@@ -204,6 +205,7 @@ void main() {
     await bounded(
       tester.pumpWidget(
         PdfNoApp(
+          locale: const Locale('ja'),
           services: AppServices(
             history: history,
             fileAccess: access,
@@ -474,6 +476,7 @@ void main() {
       await bounded(
         tester.pumpWidget(
           PdfNoApp(
+            locale: const Locale('ja'),
             services: AppServices(
               history: InMemoryHistoryRepository(),
               fileAccess: access,
@@ -640,6 +643,7 @@ void main() {
       await bounded(
         tester.pumpWidget(
           PdfNoApp(
+            locale: const Locale('ja'),
             services: AppServices(
               history: InMemoryHistoryRepository(),
               settings: InMemorySettingsStore(),

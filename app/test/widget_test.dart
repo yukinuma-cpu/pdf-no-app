@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
@@ -11,6 +12,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: FakeFileAccess(),
@@ -33,6 +35,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: FakeFileAccess(),

@@ -7,6 +7,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/history/history_page.dart';
 import 'package:pdf_no_app/history/history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 
 import 'acceptance_support.dart';
@@ -52,6 +53,9 @@ void main() {
     await bounded(
       tester.pumpWidget(
         MaterialApp(
+          locale: const Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: HistoryPage(
             services: AppServices(
               history: history,

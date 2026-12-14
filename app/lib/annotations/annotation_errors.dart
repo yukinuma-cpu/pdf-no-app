@@ -1,10 +1,11 @@
 import '../editor/pdf_action_messages.dart';
+import '../l10n/app_localizations.dart';
 
-String annotationErrorMessage(Object error) {
+String annotationErrorMessage(AppLocalizations l10n, Object error) {
   final code = pdfErrorCode(error);
-  return pdfEditRestriction(error) ??
-      pdfWriteBackMessage(code) ??
+  return pdfEditRestriction(l10n, error) ??
+      pdfWriteBackMessage(l10n, code) ??
       switch (code) {
-        _ => '注釈を保存できませんでした。',
+        _ => l10n.saveAnnotationsFailed,
       };
 }

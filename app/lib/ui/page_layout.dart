@@ -2,16 +2,21 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../home/settings_store.dart';
+import '../l10n/app_localizations.dart';
 
-String pageLayoutLabel(PageLayoutMode mode) => switch (mode) {
-  PageLayoutMode.single => '1ページ',
-  PageLayoutMode.spread => '見開き',
-  PageLayoutMode.spreadCover => '見開き（表紙単独）',
-};
+String pageLayoutLabel(AppLocalizations l10n, PageLayoutMode mode) =>
+    switch (mode) {
+      PageLayoutMode.single => l10n.singlePageLayout,
+      PageLayoutMode.spread => l10n.spreadPageLayout,
+      PageLayoutMode.spreadCover => l10n.spreadCoverPageLayout,
+    };
 
-String bindingDirectionLabel(BindingDirection direction) => switch (direction) {
-  BindingDirection.leftToRight => '左綴じ',
-  BindingDirection.rightToLeft => '右綴じ',
+String bindingDirectionLabel(
+  AppLocalizations l10n,
+  BindingDirection direction,
+) => switch (direction) {
+  BindingDirection.leftToRight => l10n.leftToRightBinding,
+  BindingDirection.rightToLeft => l10n.rightToLeftBinding,
 };
 
 /// Centers each row in the document. Paired pages share the taller page's
