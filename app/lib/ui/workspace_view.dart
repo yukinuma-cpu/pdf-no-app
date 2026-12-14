@@ -201,14 +201,6 @@ class WorkspacePageState extends State<WorkspacePage>
     widget.onChanged(w);
   }
 
-  void _addViews(Workspace next) {
-    final existing = _w.allViews.map((view) => view.id).toSet();
-    for (final view in next.allViews) {
-      if (!existing.contains(view.id)) widget.documents.addShared(view);
-    }
-    _set(next);
-  }
-
   Future<bool> openIncoming(
     PickedDocument document, {
     bool showNotice = true,
@@ -626,19 +618,19 @@ class WorkspacePageState extends State<WorkspacePage>
                           child: const Text('画像として書き出し'),
                         ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.splitFocused(SplitAxis.horizontal, widget.ids),
                         ),
                         child: const Text('左右に分割'),
                       ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.splitFocused(SplitAxis.vertical, widget.ids),
                         ),
                         child: const Text('上下に分割'),
                       ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.addFloating(focused?.documentKey, widget.ids),
                         ),
                         child: const Text('フローティングで開く'),
@@ -1099,6 +1091,12 @@ class WorkspacePageState extends State<WorkspacePage>
                       revision: revision,
                       view: active,
                       path: widget.documents.path(active),
+                      onRetry: () async {
+                        await widget.documents.retry(active);
+                        if (mounted) {
+                          setState(() => _bindings.remove(active.documentKey));
+                        }
+                      },
                       password: _passwords.putIfAbsent(
                         active.documentKey,
                         ViewerPassword.new,
@@ -1242,6 +1240,7 @@ class _DocumentView extends StatefulWidget {
     super.key,
     required this.view,
     required this.path,
+    required this.onRetry,
     required this.password,
     required this.openPdf,
     required this.requestPassword,
@@ -1255,6 +1254,7 @@ class _DocumentView extends StatefulWidget {
 
   final ViewState view;
   final Future<String> path;
+  final Future<void> Function() onRetry;
   final ViewerPassword password;
   final OpenViewerPdf openPdf;
   final Future<String?> Function(bool) requestPassword;
@@ -1595,7 +1595,15 @@ class _DocumentViewState extends State<_DocumentView> {
       future: widget.path,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return const Center(child: Text('PDFを読み込めませんでした。'));
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('PDFを読み込めませんでした。'),
+                TextButton(onPressed: widget.onRetry, child: const Text('再試行')),
+              ],
+            ),
+          );
         }
         final localPath = snapshot.data;
         if (localPath == null) {

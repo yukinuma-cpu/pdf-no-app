@@ -252,6 +252,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private static let io = DispatchQueue(label: "pdfnoapp.file_access")
+  private static let reads = DispatchQueue(label: "pdfnoapp.file_reads", attributes: .concurrent)
+  private static let readSlots = DispatchSemaphore(value: 2)
+  private let handlesLock = NSLock()
   private static let maxIncomingDocuments = 20
   private static let sharedCacheMaxAge: TimeInterval = 7 * 24 * 60 * 60
   private let channel: FlutterMethodChannel
@@ -518,7 +521,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
     case "close":
       runIO(result) {
-        self.handles.removeValue(forKey: try self.string("handleId", in: arguments))?.close()
+        let handle = try self.string("handleId", in: arguments)
+        self.handlesLock.lock()
+        let access = self.handles.removeValue(forKey: handle)
+        self.handlesLock.unlock()
+        access?.close()
         return nil
       }
     case "excludeFromBackup":
@@ -540,12 +547,27 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           return self.prefix + key.dropFirst(3)
         }.sorted()
       }
-    case "openForRead", "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
+    case "openForRead":
+      do {
+        let key = try string("documentKey", in: arguments)
+        if key.hasPrefix(prefix) {
+          guard Self.readSlots.wait(timeout: .now()) == .success else {
+            throw AccessError("provider_busy", "File provider workers are busy")
+          }
+          runIO(result, queue: Self.reads) {
+            defer { Self.readSlots.signal() }
+            return try self.open(key)
+          }
+        } else {
+          runIO(result) { try self.open(key) }
+        }
+      } catch {
+        result(Self.flutterError(error))
+      }
+    case "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
       runIO(result) {
         let key = try self.string("documentKey", in: arguments)
         switch call.method {
-        case "openForRead":
-          return try self.open(key)
         case "isAccessible":
           guard let access = try? self.checkedRead(key) else { return false }
           access.close()
@@ -597,8 +619,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return value
   }
 
-  private func runIO(_ result: @escaping FlutterResult, _ operation: @escaping () throws -> Any?) {
-    Self.io.async {
+  private func runIO(
+    _ result: @escaping FlutterResult, queue: DispatchQueue = FileAccessChannel.io,
+    _ operation: @escaping () throws -> Any?
+  ) {
+    queue.async {
       let response: Any?
       do {
         response = try operation()
@@ -1022,7 +1047,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       throw AccessError("shared_copy_missing", "Shared PDF copy does not exist")
     }
     let handle = UUID().uuidString
+    handlesLock.lock()
     handles[handle] = access
+    handlesLock.unlock()
     return ["path": access.url.path, "handleId": handle]
   }
 

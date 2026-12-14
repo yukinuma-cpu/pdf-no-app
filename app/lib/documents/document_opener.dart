@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../platform/file_access.dart';
 
 class _SharedRead {
@@ -9,15 +11,39 @@ class _SharedRead {
 
 /// Each successful acquire must be paired with a release, including for hidden tabs.
 class DocumentOpener {
-  DocumentOpener(this.fileAccess);
+  DocumentOpener(
+    this.fileAccess, {
+    this.readTimeout = const Duration(seconds: 60),
+  });
 
   final FileAccessApi fileAccess;
+  final Duration readTimeout;
+
+  Future<OpenedDocument> _open(String key) {
+    final pending = Future.sync(() => fileAccess.openForRead(key));
+    return pending.timeout(
+      readTimeout,
+      onTimeout: () {
+        unawaited(
+          pending.then<void>((opened) async {
+            try {
+              await fileAccess.close(opened.handleId);
+            } on Exception {
+              // The caller has already received the timeout.
+            }
+          }, onError: (Object _) {}),
+        );
+        throw TimeoutException('PDF open timed out', readTimeout);
+      },
+    );
+  }
+
   final _reads = <String, _SharedRead>{};
 
   Future<String> acquire(String documentKey) async {
     final read = _reads.putIfAbsent(
       documentKey,
-      () => _SharedRead(Future.sync(() => fileAccess.openForRead(documentKey))),
+      () => _SharedRead(_open(documentKey)),
     );
     read.references++;
     try {
@@ -34,7 +60,7 @@ class DocumentOpener {
   refresh(String documentKey) async {
     final read = _reads[documentKey]!;
     final previous = await read.opened;
-    final opened = await fileAccess.openForRead(documentKey);
+    final opened = await _open(documentKey);
     if (!identical(_reads[documentKey], read)) {
       await fileAccess.close(opened.handleId);
       throw StateError('The document closed during reload.');
