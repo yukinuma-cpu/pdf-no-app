@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'pdf_action_messages.dart';
+import '../l10n/app_localizations.dart';
 
 typedef PdfProtection = ({String password, bool print, bool copy, bool modify});
 
@@ -14,15 +14,19 @@ typedef PdfSaveOptions = ({
   PdfSaveDestination destination,
 });
 
-String? pdfPasswordError(String password, String confirmation) {
+String? _pdfPasswordError(
+  AppLocalizations l10n,
+  String password,
+  String confirmation,
+) {
   if (password.runes.length < 6) {
-    return 'パスワードは6文字以上で入力してください。';
+    return l10n.pdfPasswordTooShort;
   }
   if (utf8.encode(password).length > 127) {
-    return 'パスワードはUTF-8で127バイト以下にしてください。';
+    return l10n.pdfPasswordTooLong;
   }
   if (password != confirmation) {
-    return 'パスワードが一致しません。';
+    return l10n.pdfPasswordsMismatch;
   }
   return null;
 }
@@ -51,9 +55,10 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) {
+        final l10n = AppLocalizations.of(context);
         void submit() {
           final message = protect
-              ? pdfPasswordError(password, confirmation)
+              ? _pdfPasswordError(l10n, password, confirmation)
               : null;
           if (message != null) {
             setState(() => error = message);
@@ -70,12 +75,12 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
 
         final length = password.runes.length;
         final strength = length >= 16 && password.runes.toSet().length >= 8
-            ? '高'
+            ? l10n.passwordStrengthHigh
             : length >= 10 && password.runes.toSet().length >= 5
-            ? '中'
-            : '低';
+            ? l10n.passwordStrengthMedium
+            : l10n.passwordStrengthLow;
         return AlertDialog(
-          title: const Text('ファイル名'),
+          title: Text(l10n.fileName),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -97,28 +102,28 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
                   onChanged: (value) {
                     if (value != null) setState(() => destination = value);
                   },
-                  items: const [
+                  items: [
                     DropdownMenuItem(
                       value: PdfSaveDestination.app,
-                      child: Text('保存先 アプリ内'),
+                      child: Text(l10n.saveDestinationApp),
                     ),
                     DropdownMenuItem(
                       value: PdfSaveDestination.library,
-                      child: Text('保存先 ライブラリ'),
+                      child: Text(l10n.saveDestinationLibrary),
                     ),
                   ],
                 )
               else
-                Text(external ? pdfExportDestinationMessage : 'アプリ内に保存します。'),
-              Text(
-                canProtect
-                    ? 'AES-256 でパスワード保護できます。'
-                    : 'この操作では AES-256 でパスワード保護できません。',
-              ),
+                Text(
+                  external
+                      ? l10n.pdfExportDestinationMessage
+                      : l10n.saveInAppDetails,
+                ),
+              Text(canProtect ? l10n.pdfAesAvailable : l10n.pdfAesUnavailable),
               if (canProtect)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('パスワードで保護'),
+                  title: Text(l10n.passwordProtect),
                   value: protect,
                   onChanged: (value) => setState(() {
                     protect = value ?? false;
@@ -137,9 +142,9 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: InputDecoration(
-                    labelText: 'パスワード',
+                    labelText: l10n.password,
                     suffixIcon: IconButton(
-                      tooltip: visible ? 'パスワードを隠す' : 'パスワードを表示',
+                      tooltip: visible ? l10n.hidePassword : l10n.showPassword,
                       onPressed: () => setState(() => visible = !visible),
                       icon: Icon(
                         visible ? Icons.visibility_off : Icons.visibility,
@@ -156,28 +161,28 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
                   obscureText: !visible,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: const InputDecoration(labelText: 'パスワード（確認）'),
+                  decoration: InputDecoration(labelText: l10n.confirmPassword),
                   onChanged: (value) => setState(() {
                     confirmation = value;
                     error = null;
                   }),
                   onFieldSubmitted: (_) => submit(),
                 ),
-                if (password.isNotEmpty) Text('強度の目安 $strength'),
+                if (password.isNotEmpty) Text(l10n.passwordStrength(strength)),
                 if (error != null) Text(error!),
-                const Text('パスワードを忘れると開けません（復元手段はありません）'),
+                Text(l10n.passwordCannotBeRecovered),
                 CheckboxListTile(
-                  title: const Text('印刷を許可'),
+                  title: Text(l10n.allowPrinting),
                   value: print,
                   onChanged: (value) => setState(() => print = value ?? false),
                 ),
                 CheckboxListTile(
-                  title: const Text('コピーを許可'),
+                  title: Text(l10n.allowCopying),
                   value: copy,
                   onChanged: (value) => setState(() => copy = value ?? false),
                 ),
                 CheckboxListTile(
-                  title: const Text('編集を許可'),
+                  title: Text(l10n.allowEditing),
                   value: modify,
                   onChanged: (value) => setState(() => modify = value ?? false),
                 ),
@@ -187,9 +192,9 @@ Future<PdfSaveOptions?> askPdfSaveOptions(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('キャンセル'),
+              child: Text(l10n.cancel),
             ),
-            FilledButton(onPressed: submit, child: const Text('保存')),
+            FilledButton(onPressed: submit, child: Text(l10n.save)),
           ],
         );
       },

@@ -35,12 +35,14 @@ abstract interface class BookmarkRepository {
 
 const bookmarkNameMaxLength = 256;
 
-String? bookmarkNameError(String? value) {
+enum BookmarkNameError { empty, tooLong }
+
+BookmarkNameError? bookmarkNameError(String? value) {
   final name = value?.trim() ?? '';
-  if (name.isEmpty) return '名前を入力してください。';
+  if (name.isEmpty) return BookmarkNameError.empty;
   if (name.runes.take(bookmarkNameMaxLength + 1).length >
       bookmarkNameMaxLength) {
-    return '名前は$bookmarkNameMaxLength文字以内で入力してください。';
+    return BookmarkNameError.tooLong;
   }
   return null;
 }
@@ -51,11 +53,11 @@ void validateBookmarkPage(int page) {
 
 void validateBookmarkDocKey(String docKey) {
   if (docKey.trim().isEmpty) {
-    throw ArgumentError('しおりの文書キーを入力してください。');
+    throw ArgumentError('A bookmark document key is required.');
   }
 }
 
 void validateBookmarkName(String name) {
   final error = bookmarkNameError(name);
-  if (error != null) throw ArgumentError(error);
+  if (error != null) throw ArgumentError(error.name);
 }

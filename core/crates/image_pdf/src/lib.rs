@@ -15,8 +15,8 @@ const MAX_INPUT: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_WORKING_BYTES: u64 = 192 * 1024 * 1024;
 const MAX_TOTAL_WORKING_BYTES: u64 = 384 * 1024 * 1024;
 const MAX_PDF_IMAGE_BYTES: usize = 96 * 1024 * 1024;
-const INVALID: &str = "画像が破損しているか、対応していない形式です。";
-const TOO_LARGE: &str = "画像が大きすぎます。画像のサイズまたは枚数を減らしてください。";
+const INVALID: &str = "image_invalid";
+const TOO_LARGE: &str = "image_too_large";
 
 pub struct ImageInput {
     pub bytes: Vec<u8>,
@@ -540,7 +540,7 @@ impl ImagePdfBuilder {
         fit: Fit,
     ) -> Result<Self, String> {
         if !(0. ..=200.).contains(&margin) {
-            return Err("余白は0〜200 ptで指定してください。".into());
+            return Err("image_margin_invalid".into());
         }
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
@@ -560,10 +560,10 @@ impl ImagePdfBuilder {
 
     pub fn add_image(&mut self, input: ImageInput) -> Result<(), String> {
         if self.kids.len() >= MAX_IMAGES {
-            return Err("画像は1〜50枚選択してください。".into());
+            return Err("image_count_invalid".into());
         }
         if input.quarter_turns > 3 {
-            return Err("回転は90°単位で指定してください。".into());
+            return Err("image_rotation_invalid".into());
         }
         let input_bytes = self
             .input_bytes
@@ -692,7 +692,7 @@ impl ImagePdfBuilder {
             ..
         } = self;
         if kids.is_empty() {
-            return Err("画像は1〜50枚選択してください。".into());
+            return Err("image_count_invalid".into());
         }
         let count = kids.len();
         document.objects.insert(
@@ -705,7 +705,7 @@ impl ImagePdfBuilder {
         document.save_to(&mut bytes).map_err(|e| e.to_string())?;
         drop(document);
         if engine_lopdf::validate_bytes(&bytes).map_err(|e| e.to_string())? != count {
-            return Err("PDFのページ数を確認できませんでした。".into());
+            return Err("image_pdf_page_count_invalid".into());
         }
         Ok(bytes)
     }
@@ -1045,7 +1045,7 @@ mod tests {
     fn png_budget_uses_estimated_peak() {
         let bytes = sample_png(png::ColorType::Rgba, png::BitDepth::Sixteen, &[0; 16]);
         let estimated = png_peak(bytes.len(), 16, 1, 0);
-        assert!(matches!(png(&bytes, estimated - 1), Err(error) if error == TOO_LARGE));
+        assert!(matches!(png(&bytes, estimated - 1), Err(error) if error == "image_too_large"));
         assert!(png(&bytes, estimated).is_ok());
         assert!(png_peak(64, 4096 * 8, 4096, 0) > MAX_IMAGE_WORKING_BYTES);
     }
@@ -1187,17 +1187,22 @@ mod tests {
                 bytes,
                 quarter_turns: 0,
             };
-            assert!(images_to_pdf(
-                vec![input],
-                PageSize::Fit,
-                Orientation::Auto,
-                0.,
-                Fit::Contain
-            )
-            .is_err());
+            assert_eq!(
+                images_to_pdf(
+                    vec![input],
+                    PageSize::Fit,
+                    Orientation::Auto,
+                    0.,
+                    Fit::Contain
+                ),
+                Err("image_invalid".into())
+            );
         }
         let mut budget = MAX_IMAGE_WORKING_BYTES;
-        assert!(charge(20_000, 20_000, &mut budget).is_err());
+        assert_eq!(
+            charge(20_000, 20_000, &mut budget),
+            Err("image_too_large".into())
+        );
         assert!(charge(3000, 3000, &mut budget).is_ok());
         assert!(charge(3000, 3000, &mut budget).is_err());
     }

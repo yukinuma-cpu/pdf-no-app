@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/home/home_customize_page.dart';
 import 'package:pdf_no_app/home/home_layout.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('reordering and adding or removing items persist', (
@@ -11,6 +12,9 @@ void main() {
     final settings = InMemorySettingsStore();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: HomeCustomizePage(
           initial: HomeLayout.defaults,
           settings: settings,

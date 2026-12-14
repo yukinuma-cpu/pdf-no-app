@@ -3,38 +3,47 @@ import 'package:material_ui/material_ui.dart';
 import 'purchase_controller.dart';
 import 'purchase_gateway.dart';
 
+import '../l10n/app_localizations.dart';
+
 class PurchasePage extends StatelessWidget {
   const PurchasePage({super.key, required this.controller});
 
   final PurchaseController? controller;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
-          ? 96
-          : null,
-      titleTextStyle: Theme.of(context).textTheme.titleMedium,
-      title: const Text('広告削除と応援'),
-    ),
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: controller == null
-              ? const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('購入機能を利用できません。'),
-                )
-              : AnimatedBuilder(
-                  animation: controller!,
-                  builder: (context, _) =>
-                      _PurchaseContents(controller: controller!),
-                ),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+            ? 96
+            : null,
+        titleTextStyle: Theme.of(context).textTheme.titleMedium,
+        title: Text(
+          l10n.purchasePageTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ),
-    ),
-  );
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: controller == null
+                ? Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(l10n.purchaseServiceUnavailable),
+                  )
+                : AnimatedBuilder(
+                    animation: controller!,
+                    builder: (context, _) =>
+                        _PurchaseContents(controller: controller!),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PurchaseContents extends StatelessWidget {
@@ -47,16 +56,17 @@ class _PurchaseContents extends StatelessWidget {
     required String productId,
     required String label,
   }) {
+    final l10n = AppLocalizations.of(context);
     final product = controller.product(productId);
     final purchased =
         productId == PurchaseProductIds.removeAds &&
         controller.isAdRemovalPurchased;
     final enabled = !purchased && controller.canPurchase(productId);
     final text = purchased
-        ? '広告削除済み'
+        ? l10n.adsRemoved
         : product == null
         ? label
-        : '$label（${product.price}）';
+        : l10n.purchaseLabelPrice(label, product.price);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -71,7 +81,7 @@ class _PurchaseContents extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: Text(
-              controller.unavailableReason(productId),
+              _purchaseMessage(l10n, controller.unavailableReason(productId)),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -80,52 +90,101 @@ class _PurchaseContents extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      Text('広告を削除', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('一度の購入で広告を永久に非表示にします。'),
-      const SizedBox(height: 12),
-      _purchaseButton(
-        context,
-        productId: PurchaseProductIds.removeAds,
-        label: '広告を削除',
-      ),
-      const SizedBox(height: 24),
-      Text('購入を復元', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('以前購入した広告削除を確認します。応援（チップ）は復元対象外です。'),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(
-        onPressed: controller.restorePurchases,
-        icon: const Icon(Icons.restore),
-        label: const Text('購入を復元'),
-      ),
-      const SizedBox(height: 24),
-      Text('応援する（チップ）', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('機能は増えません。開発の応援としてのお支払いです。'),
-      const SizedBox(height: 12),
-      _purchaseButton(
-        context,
-        productId: PurchaseProductIds.supportSmall,
-        label: '応援（小）',
-      ),
-      _purchaseButton(
-        context,
-        productId: PurchaseProductIds.supportMedium,
-        label: '応援（中）',
-      ),
-      _purchaseButton(
-        context,
-        productId: PurchaseProductIds.supportLarge,
-        label: '応援（大）',
-      ),
-      if (controller.message case final message?) ...[
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(l10n.removeAds, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(l10n.removeAdsDetails),
         const SizedBox(height: 12),
-        Semantics(liveRegion: true, child: Text(message)),
+        _purchaseButton(
+          context,
+          productId: PurchaseProductIds.removeAds,
+          label: l10n.removeAds,
+        ),
+        const SizedBox(height: 24),
+        Text(
+          l10n.restorePurchases,
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(l10n.restorePurchasesDetails),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: controller.restorePurchases,
+          icon: const Icon(Icons.restore),
+          label: Text(l10n.restorePurchases),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          l10n.supportWithTip,
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(l10n.tipDetails),
+        const SizedBox(height: 12),
+        _purchaseButton(
+          context,
+          productId: PurchaseProductIds.supportSmall,
+          label: l10n.smallTip,
+        ),
+        _purchaseButton(
+          context,
+          productId: PurchaseProductIds.supportMedium,
+          label: l10n.mediumTip,
+        ),
+        _purchaseButton(
+          context,
+          productId: PurchaseProductIds.supportLarge,
+          label: l10n.largeTip,
+        ),
+        if (controller.message case final message?) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: Text(_purchaseMessage(l10n, message)),
+          ),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }
+
+String _purchaseMessage(
+  AppLocalizations l10n,
+  PurchaseMessages message,
+) => switch (message) {
+  PurchaseMessages.unavailable => l10n.purchaseStatusUnavailable,
+  PurchaseMessages.missingProduct => l10n.purchaseStatusMissingProduct,
+  PurchaseMessages.queryFailed => l10n.purchaseStatusQueryFailed,
+  PurchaseMessages.purchaseFailed => l10n.purchaseStatusPurchaseFailed,
+  PurchaseMessages.restoreFailed => l10n.purchaseStatusRestoreFailed,
+  PurchaseMessages.settingsLoadFailed => l10n.purchaseStatusSettingsLoadFailed,
+  PurchaseMessages.adRemovalRevoked => l10n.purchaseStatusAdRemovalRevoked,
+  PurchaseMessages.restoreRequired => l10n.purchaseStatusRestoreRequired,
+  PurchaseMessages.loadingPrices => l10n.purchaseStatusLoadingPrices,
+  PurchaseMessages.purchaseUnavailable =>
+    l10n.purchaseStatusPurchaseUnavailable,
+  PurchaseMessages.connectingToStore => l10n.purchaseStatusConnectingToStore,
+  PurchaseMessages.purchaseLaunchFailed =>
+    l10n.purchaseStatusPurchaseLaunchFailed,
+  PurchaseMessages.checkingPurchases => l10n.purchaseStatusCheckingPurchases,
+  PurchaseMessages.restoreCanceled => l10n.purchaseStatusRestoreCanceled,
+  PurchaseMessages.adRemovalActive => l10n.purchaseStatusAdRemovalActive,
+  PurchaseMessages.noAdRemovalToRestore ||
+  PurchaseMessages.tipsCannotBeRestored =>
+    l10n.purchaseStatusNoAdRemovalToRestore,
+  PurchaseMessages.settingsSaveFailed => l10n.purchaseStatusSettingsSaveFailed,
+  PurchaseMessages.pending => l10n.purchaseStatusPending,
+  PurchaseMessages.canceled => l10n.purchaseStatusCanceled,
+  PurchaseMessages.tipRestoreUnsupported =>
+    l10n.purchaseStatusTipsCannotBeRestored,
+  PurchaseMessages.adRemovalSaveFailed =>
+    l10n.purchaseStatusAdRemovalSaveFailed,
+  PurchaseMessages.purchaseSaveFailed => l10n.purchaseStatusPurchaseSaveFailed,
+  PurchaseMessages.adRemovalRestored => l10n.purchaseStatusAdRemovalRestored,
+  PurchaseMessages.adRemovalEnabled => l10n.purchaseStatusAdRemovalEnabled,
+  PurchaseMessages.thankYou => l10n.purchaseStatusThankYou,
+};

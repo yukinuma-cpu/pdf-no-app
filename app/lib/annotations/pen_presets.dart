@@ -1,20 +1,28 @@
+import '../l10n/app_localizations.dart';
+
 enum PenColor {
-  black('黒', 0xFF000000),
-  red('赤', 0xFFFF0000),
-  blue('青', 0xFF0000FF),
-  yellow('黄', 0xFFFFFF00),
-  green('緑', 0xFF00C060),
-  pink('ピンク', 0xFFFF69B4);
+  black(0xFF000000),
+  red(0xFFFF0000),
+  blue(0xFF0000FF),
+  yellow(0xFFFFFF00),
+  green(0xFF00C060),
+  pink(0xFFFF69B4);
 
-  const PenColor(this.label, this.argb);
+  const PenColor(this.argb);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    black => l10n.black,
+    red => l10n.red,
+    blue => l10n.blue,
+    yellow => l10n.yellow,
+    green => l10n.green,
+    pink => l10n.pink,
+  };
   final int argb;
 }
 
 enum PresetTool {
   ink(
-    '手書き',
     [1, 2, 4, 6, 8, 12],
     [
       PenPreset(PenColor.black, 2, 100),
@@ -23,7 +31,6 @@ enum PresetTool {
     ],
   ),
   highlight(
-    'ハイライト',
     [0, 2, 4, 6, 8, 12],
     [
       PenPreset(PenColor.yellow, 0, 50),
@@ -32,7 +39,6 @@ enum PresetTool {
     ],
   ),
   underline(
-    '下線',
     [1, 2, 3, 4],
     [
       PenPreset(PenColor.blue, 2, 100),
@@ -41,7 +47,6 @@ enum PresetTool {
     ],
   ),
   strikeOut(
-    '取り消し線',
     [1, 2, 3, 4],
     [
       PenPreset(PenColor.red, 2, 100),
@@ -50,16 +55,21 @@ enum PresetTool {
     ],
   );
 
-  const PresetTool(this.label, this.widths, this.defaults);
+  const PresetTool(this.widths, this.defaults);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    ink => l10n.inkAnnotation,
+    highlight => l10n.highlight,
+    underline => l10n.underline,
+    strikeOut => l10n.strikethrough,
+  };
   final List<int> widths;
   final List<PenPreset> defaults;
 
-  String get widthLabel => switch (this) {
-    ink => '太さ',
-    highlight => '太さ（追加幅）',
-    underline || strikeOut => '線幅',
+  String widthLabel(AppLocalizations l10n) => switch (this) {
+    ink => l10n.penWidth,
+    highlight => l10n.highlightExtraWidth,
+    underline || strikeOut => l10n.lineWidth,
   };
 }
 
@@ -72,8 +82,13 @@ class PenPreset {
 
   double get opacity => opacityPercent / 100;
 
-  String label(PresetTool tool) =>
-      '${color.label}、${tool.widthLabel} $width pt、不透明度 $opacityPercent%';
+  String label(AppLocalizations l10n, PresetTool tool) =>
+      l10n.penPresetDescription(
+        color.label(l10n),
+        tool.widthLabel(l10n),
+        width,
+        opacityPercent,
+      );
 
   Map<String, Object> toJson() => {
     'color': color.name,

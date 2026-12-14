@@ -1,41 +1,46 @@
+import '../l10n/app_localizations.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 enum UnsavedEditAction { save, discard }
 
 Future<UnsavedEditAction?> askUnsavedEditAction(
   BuildContext context, {
-  String title = '変更を破棄しますか？',
-  String message = '変更は保存されていません。',
+  String? title,
+  String? message,
   bool canSave = true,
 }) => showDialog<UnsavedEditAction>(
   context: context,
-  builder: (context) => AlertDialog(
-    title: Text(title),
-    content: Text(message),
-    scrollable: true,
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('キャンセル'),
-      ),
-      TextButton(
-        onPressed: () => Navigator.pop(context, UnsavedEditAction.discard),
-        child: const Text('破棄'),
-      ),
-      if (canSave)
-        FilledButton(
-          onPressed: () => Navigator.pop(context, UnsavedEditAction.save),
-          child: const Text('保存'),
+  builder: (context) {
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(title ?? l10n.discardChangesConfirm),
+      content: Text(message ?? l10n.unsavedChanges),
+      scrollable: true,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.cancel),
         ),
-    ],
-  ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, UnsavedEditAction.discard),
+          child: Text(l10n.discard),
+        ),
+        if (canSave)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, UnsavedEditAction.save),
+            child: Text(l10n.save),
+          ),
+      ],
+    );
+  },
 );
 
 Future<bool> confirmDiscardPdfResult(BuildContext context) async =>
     await askUnsavedEditAction(
       context,
-      title: '結果を破棄しますか？',
-      message: '結果は保存されていません。画面を閉じると結果が消えます。',
+      title: AppLocalizations.of(context).discardResultConfirm,
+      message: AppLocalizations.of(context).discardResultDetails,
       canSave: false,
     ) ==
     UnsavedEditAction.discard;

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/home/reader_toolbar_layout.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
 class _Reader extends ChangeNotifier implements ReaderActions {
@@ -15,7 +16,7 @@ class _Reader extends ChangeNotifier implements ReaderActions {
   @override
   bool get hasMatches => false;
   @override
-  String get matchCount => '0件';
+  String matchCount(AppLocalizations l10n) => '0件';
   @override
   Future<void> goToPage(int page) async {
     this.page = page;
@@ -85,6 +86,9 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ReaderToolbar(
             reader: _Reader(),
@@ -111,6 +115,9 @@ void main() {
     var layout = ReaderToolbarLayout.defaults;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: StatefulBuilder(
             builder: (context, setState) => ReaderToolbar(
@@ -171,6 +178,9 @@ void main() {
     final settings = InMemorySettingsStore();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(1.3)),

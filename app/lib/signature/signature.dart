@@ -1,15 +1,21 @@
+import '../l10n/app_localizations.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 enum SignatureColor {
-  black('黒', Color(0xff000000)),
-  navy('紺', Color(0xff182951)),
-  red('赤', Color(0xffb42328));
+  black(Color(0xff000000)),
+  navy(Color(0xff182951)),
+  red(Color(0xffb42328));
 
-  const SignatureColor(this.label, this.color);
+  const SignatureColor(this.color);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    black => l10n.black,
+    navy => l10n.navy,
+    red => l10n.red,
+  };
   final Color color;
 }
 

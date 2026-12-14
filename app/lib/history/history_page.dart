@@ -1,6 +1,9 @@
+import 'package:intl/intl.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import 'history_repository.dart';
 
@@ -25,6 +28,8 @@ class HistoryPage extends StatefulWidget {
 }
 
 class _HistoryPageState extends State<HistoryPage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   static const _pageSize = 40;
   final _scroll = ScrollController();
   final _searchController = TextEditingController();
@@ -160,7 +165,7 @@ class _HistoryPageState extends State<HistoryPage> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('履歴を更新できませんでした。')));
+            .showSnackBar(SnackBar(content: Text(l10n.historyUpdateFailed)));
       }
     }
   }
@@ -182,13 +187,13 @@ class _HistoryPageState extends State<HistoryPage> {
             children: [
               ListTile(
                 leading: const Icon(Icons.delete_outline),
-                title: const Text('この履歴を削除'),
+                title: Text(l10n.deleteHistoryEntry),
                 onTap: () => Navigator.pop(context, false),
               ),
               ListTile(
                 leading: const Icon(Icons.delete_sweep_outlined),
-                title: const Text('このファイルの履歴をすべて削除'),
-                subtitle: const Text('このファイルのしおりも削除されます。'),
+                title: Text(l10n.deleteFileHistory),
+                subtitle: Text(l10n.deleteFileBookmarksAlso),
                 onTap: () => Navigator.pop(context, true),
               ),
             ],
@@ -226,13 +231,17 @@ class _HistoryPageState extends State<HistoryPage> {
         context: context,
         builder: (context) => SimpleDialog(
           insetPadding: _dialogInsetPadding(context),
-          title: const Text('保存期間'),
+          title: Text(l10n.historyRetention),
           children: [
             for (final value in [0, 30, 90, 365])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, value),
                 child: ListTile(
-                  title: Text(value == 0 ? '無期限' : '$value日'),
+                  title: Text(
+                    value == 0
+                        ? l10n.keepHistoryIndefinitely
+                        : l10n.historyRetentionDays(value),
+                  ),
                   trailing: (current ?? 0) == value
                       ? const Icon(Icons.check)
                       : null,
@@ -255,16 +264,16 @@ class _HistoryPageState extends State<HistoryPage> {
       builder: (context) => AlertDialog(
         insetPadding: _dialogInsetPadding(context),
         scrollable: true,
-        title: const Text('履歴をすべて削除しますか？'),
-        content: const Text('お気に入り、しおり、前回の閲覧位置も削除されます。'),
+        title: Text(l10n.clearHistoryConfirm),
+        content: Text(l10n.clearHistoryDetails),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('削除'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -286,8 +295,8 @@ class _HistoryPageState extends State<HistoryPage> {
               ? TextField(
                   controller: _searchController,
                   autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'ファイル名を検索',
+                  decoration: InputDecoration(
+                    labelText: l10n.searchFileNames,
                     isDense: true,
                   ),
                   onChanged: (value) {
@@ -295,10 +304,14 @@ class _HistoryPageState extends State<HistoryPage> {
                     _refresh();
                   },
                 )
-              : const Text('閲覧履歴'),
+              : Text(
+                  l10n.readingHistory,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
           actions: [
             IconButton(
-              tooltip: _searchVisible ? '検索を閉じる' : '検索',
+              tooltip: _searchVisible ? l10n.closeSearch : l10n.search,
               icon: Icon(_searchVisible ? Icons.close : Icons.search),
               onPressed: () {
                 setState(() => _searchVisible = !_searchVisible);
@@ -310,12 +323,18 @@ class _HistoryPageState extends State<HistoryPage> {
               },
             ),
             PopupMenuButton<Future<void> Function()>(
-              tooltip: '履歴の設定',
+              tooltip: l10n.historySettings,
               onSelected: (action) => action(),
               itemBuilder: (_) => [
-                PopupMenuItem(value: _recording, child: const Text('履歴の記録')),
-                PopupMenuItem(value: _retention, child: const Text('保存期間')),
-                PopupMenuItem(value: _clear, child: const Text('すべて削除')),
+                PopupMenuItem(
+                  value: _recording,
+                  child: Text(l10n.historyRecording),
+                ),
+                PopupMenuItem(
+                  value: _retention,
+                  child: Text(l10n.historyRetention),
+                ),
+                PopupMenuItem(value: _clear, child: Text(l10n.deleteAll)),
               ],
             ),
           ],
@@ -323,11 +342,11 @@ class _HistoryPageState extends State<HistoryPage> {
             tabs: [
               Tab(
                 height: largeText ? 88 : 56,
-                child: const Text('タイムライン', textAlign: TextAlign.center),
+                child: Text(l10n.timeline, textAlign: TextAlign.center),
               ),
               Tab(
                 height: largeText ? 88 : 56,
-                child: const Text('カレンダー', textAlign: TextAlign.center),
+                child: Text(l10n.calendar, textAlign: TextAlign.center),
               ),
             ],
           ),
@@ -346,7 +365,7 @@ class _HistoryPageState extends State<HistoryPage> {
                         vertical: 4,
                       ),
                       child: FilterChip(
-                        label: const Text('お気に入りのみ'),
+                        label: Text(l10n.favoritesOnly),
                         selected: _favorites,
                         onSelected: (selected) {
                           _favorites = selected;
@@ -394,7 +413,7 @@ class _HistoryPageState extends State<HistoryPage> {
         onTap: () => _open(entry),
         onLongPress: () => _delete(entry),
         trailing: IconButton(
-          tooltip: entry.favorite ? 'お気に入りを解除' : 'お気に入りに追加',
+          tooltip: entry.favorite ? l10n.removeFavorite : l10n.addFavorite,
           onPressed: () => _change(
             () => _history.setFavorite(
               docKey: entry.docKey,
@@ -427,12 +446,12 @@ class _HistoryPageState extends State<HistoryPage> {
           if (_timelineError) {
             return TextButton(
               onPressed: () => _loadTimeline(reset: rows.isEmpty),
-              child: const Text('履歴を再読み込み'),
+              child: Text(l10n.reloadHistory),
             );
           }
           if (_loading) return const Center(child: CircularProgressIndicator());
           return rows.isEmpty
-              ? const Center(child: Text('履歴がありません'))
+              ? Center(child: Text(l10n.noHistory))
               : const SizedBox.shrink();
         }
         return switch (rows[index]) {
@@ -440,7 +459,7 @@ class _HistoryPageState extends State<HistoryPage> {
           final DateTime day => Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Text(
-              '${day.year}年${day.month}月${day.day}日',
+              DateFormat.yMMMd(l10n.localeName).format(day),
               style: Theme.of(context).textTheme.titleSmall,
             ),
           ),
@@ -471,19 +490,19 @@ class _HistoryPageState extends State<HistoryPage> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             IconButton(
-              tooltip: '前の月',
+              tooltip: l10n.previousMonth,
               onPressed: () => _changeMonth(-1),
               icon: const Icon(Icons.chevron_left),
             ),
             Expanded(
               child: Text(
-                '${_month.year}年${_month.month}月',
+                DateFormat.yMMMM(l10n.localeName).format(_month),
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
             IconButton(
-              tooltip: '次の月',
+              tooltip: l10n.nextMonth,
               onPressed: () => _changeMonth(1),
               icon: const Icon(Icons.chevron_right),
             ),
@@ -503,8 +522,15 @@ class _HistoryPageState extends State<HistoryPage> {
                   children: [
                     Row(
                       children: [
-                        for (final label in ['月', '火', '水', '木', '金', '土', '日'])
-                          Expanded(child: Center(child: Text(label))),
+                        for (var day = 5; day <= 11; day++)
+                          Expanded(
+                            child: Center(
+                              child: Text(
+                                DateFormat.E(l10n.localeName)
+                                    .format(DateTime(1970, 1, day)),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                     for (var start = 1 - offset; start <= lastDay; start += 7)
@@ -527,17 +553,25 @@ class _HistoryPageState extends State<HistoryPage> {
         if (_calendarError)
           TextButton(
             onPressed: _loadCalendar,
-            child: const Text('カレンダーを再読み込み'),
+            child: Text(l10n.reloadCalendar),
           ),
         if (_day != null) ...[
           const Divider(),
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Text('${_month.month}月$_day日の履歴'),
+            child: Text(
+              l10n.historyForDate(
+                DateFormat.MMMd(l10n.localeName)
+                    .format(DateTime(_month.year, _month.month, _day!)),
+              ),
+            ),
           ),
           for (final entry in _dayEntries) _row(entry),
           if (_dayEntries.isEmpty)
-            const Padding(padding: EdgeInsets.all(8), child: Text('履歴がありません')),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(l10n.noHistory),
+            ),
         ],
       ],
     );
@@ -547,12 +581,14 @@ class _HistoryPageState extends State<HistoryPage> {
     final count = _counts[day];
     final scheme = Theme.of(context).colorScheme;
     final selected = _day == day;
-    final date = '${_month.month}月$day日';
+    final date = DateFormat.MMMd(l10n.localeName)
+        .format(DateTime(_month.year, _month.month, day));
+    final number = NumberFormat.decimalPattern(l10n.localeName);
     final badgeHeight = MediaQuery.textScalerOf(context).scale(18) + 2;
     return Semantics(
       selected: selected,
       button: true,
-      label: count == null ? date : '$date、$count件',
+      label: count == null ? date : l10n.historyCountForDate(date, count),
       child: InkWell(
         key: ValueKey('calendar-day-$day'),
         onTap: () {
@@ -576,7 +612,7 @@ class _HistoryPageState extends State<HistoryPage> {
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
-                        '$day',
+                        number.format(day),
                         maxLines: 1,
                         style: TextStyle(
                           color: selected
@@ -592,7 +628,7 @@ class _HistoryPageState extends State<HistoryPage> {
                           ? null
                           : FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Badge(label: Text('$count')),
+                              child: Badge(label: Text(number.format(count))),
                             ),
                     ),
                   ],
@@ -615,6 +651,8 @@ class _RecordingDialog extends StatefulWidget {
 }
 
 class _RecordingDialogState extends State<_RecordingDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late bool _enabled = widget.enabled;
 
   @override
@@ -622,21 +660,21 @@ class _RecordingDialogState extends State<_RecordingDialog> {
     return AlertDialog(
       insetPadding: _dialogInsetPadding(context),
       scrollable: true,
-      title: const Text('履歴の記録'),
+      title: Text(l10n.historyRecording),
       content: SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('閲覧履歴を記録する'),
+        title: Text(l10n.recordReadingHistory),
         value: _enabled,
         onChanged: (value) => setState(() => _enabled = value),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('キャンセル'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _enabled),
-          child: const Text('保存'),
+          child: Text(l10n.save),
         ),
       ],
     );

@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -85,6 +87,8 @@ class OcrPage extends StatefulWidget {
 }
 
 class _OcrPageState extends State<OcrPage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   OcrAvailability? _availability;
   StreamSubscription<OcrAvailability>? _download;
   bool _busy = false;
@@ -117,7 +121,7 @@ class _OcrPageState extends State<OcrPage> {
       final availability = await widget.adapter.availability();
       if (mounted) setState(() => _availability = availability);
     } catch (_) {
-      if (mounted) setState(() => _error = 'OCR の状態を確認できませんでした。');
+      if (mounted) setState(() => _error = l10n.ocrStatusFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -133,7 +137,7 @@ class _OcrPageState extends State<OcrPage> {
         if (mounted) setState(() => _availability = availability);
       },
       onError: (Object _) {
-        if (mounted) setState(() => _error = 'モデルをダウンロードできませんでした。');
+        if (mounted) setState(() => _error = l10n.ocrDownloadFailed);
       },
       onDone: () {
         if (!mounted) return;
@@ -164,17 +168,17 @@ class _OcrPageState extends State<OcrPage> {
         if (mounted) setState(() => _results[page] = result);
       }
     } on OcrCancelled {
-      if (mounted) setState(() => _error = '認識をキャンセルしました。');
+      if (mounted) setState(() => _error = l10n.ocrRecognitionCanceled);
     } on PlatformException catch (error) {
       if (!mounted) return;
       if (error.code == ocrModelDownloadRequired ||
           error.code == 'unavailable') {
         await _checkAvailability();
       } else {
-        setState(() => _error = '$_recognizing ページを認識できませんでした。');
+        setState(() => _error = l10n.ocrPageFailed(_recognizing!));
       }
     } catch (_) {
-      if (mounted) setState(() => _error = '$_recognizing ページを認識できませんでした。');
+      if (mounted) setState(() => _error = l10n.ocrPageFailed(_recognizing!));
     } finally {
       if (mounted) {
         setState(() {
@@ -191,7 +195,7 @@ class _OcrPageState extends State<OcrPage> {
     setState(() {
       _busy = true;
       _job = job;
-      _saveProgress = '検索可能な PDF を保存中';
+      _saveProgress = l10n.savingSearchablePdf;
       _error = null;
     });
     try {
@@ -201,15 +205,15 @@ class _OcrPageState extends State<OcrPage> {
         job,
         (page, total) {
           if (mounted) {
-            setState(() => _saveProgress = '$page / $total ページを確認中');
+            setState(() => _saveProgress = l10n.ocrCheckingPage(page, total));
           }
         },
       );
       if (mounted) setState(() => _error = message);
     } on OcrCancelled {
-      if (mounted) setState(() => _error = '保存をキャンセルしました。');
+      if (mounted) setState(() => _error = l10n.ocrSaveCanceled);
     } catch (_) {
-      if (mounted) setState(() => _error = '検索可能な PDF を保存できませんでした。');
+      if (mounted) setState(() => _error = l10n.searchablePdfSaveFailed);
     } finally {
       if (mounted) {
         setState(() {
@@ -225,9 +229,9 @@ class _OcrPageState extends State<OcrPage> {
     String message;
     try {
       await Clipboard.setData(ClipboardData(text: text));
-      message = 'テキストをコピーしました。';
+      message = l10n.copiedText;
     } catch (_) {
-      message = 'テキストをコピーできませんでした。';
+      message = l10n.copyTextFailed;
     }
     if (mounted) {
       ScaffoldMessenger.of(context)
@@ -255,14 +259,13 @@ class _OcrPageState extends State<OcrPage> {
     final hasText = texts.values.any((text) => text.isNotEmpty);
     final canSave = widget.saveSearchable != null && _results.isNotEmpty;
     final message = switch (availability?.reason) {
-      OcrUnavailableReason.noPlayServices =>
-        'OCR には利用可能な Google Play 開発者サービスが必要です。',
-      OcrUnavailableReason.unsupportedOs => iosJapaneseOcrUnavailable,
-      OcrUnavailableReason.offline => '接続してから OCR モデルをダウンロードしてください。',
-      OcrUnavailableReason.downloadFailed => 'モデルをダウンロードできませんでした。もう一度お試しください。',
-      OcrUnavailableReason.disabled => 'この端末では OCR を利用できません。',
+      OcrUnavailableReason.noPlayServices => l10n.ocrNeedsPlayServices,
+      OcrUnavailableReason.unsupportedOs => l10n.iosJapaneseOcrUnavailable,
+      OcrUnavailableReason.offline => l10n.ocrDownloadNeedsConnection,
+      OcrUnavailableReason.downloadFailed => l10n.ocrModelRetry,
+      OcrUnavailableReason.disabled => l10n.ocrUnavailable,
       null when availability?.state == OcrState.notDownloaded =>
-        '初回は OCR モデルをダウンロードしてください。',
+        l10n.ocrDownloadNeeded,
       _ => null,
     };
     final canDownload =
@@ -274,7 +277,7 @@ class _OcrPageState extends State<OcrPage> {
         if (!didPop) unawaited(_confirmExit());
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('文字を認識（OCR）')),
+        appBar: AppBar(title: Text(l10n.recognizeText)),
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -284,45 +287,47 @@ class _OcrPageState extends State<OcrPage> {
               if (_busy) ...[
                 LinearProgressIndicator(value: availability?.progress),
                 if (_recognizing case final page?)
-                  Text('$page / ${widget.pageCount} ページを認識中'),
-                if (_download != null) const Text('OCR モデルをダウンロード中'),
+                  Text(l10n.ocrRecognizingPage(page, widget.pageCount)),
+                if (_download != null) Text(l10n.downloadingOcrModel),
                 if (_saveProgress case final progress?) Text(progress),
                 if (_job case final job?)
                   TextButton(
                     onPressed: job.cancelled
                         ? null
                         : () => setState(() => job._cancelled = true),
-                    child: Text(job.cancelled ? 'キャンセル中' : 'キャンセル'),
+                    child: Text(
+                      job.cancelled ? l10n.ocrCanceling : l10n.cancel,
+                    ),
                   ),
               ],
               if (availability?.state == OcrState.ready && widget.pageCount > 1)
-                const Text('ページ数が多いPDFでは、表示中のページから認識してください。'),
+                Text(l10n.ocrLargePdfHint),
               Wrap(
                 spacing: 8,
                 children: [
                   if (canDownload)
                     FilledButton(
                       onPressed: _busy ? null : _downloadModel,
-                      child: const Text('OCR モデルをダウンロード'),
+                      child: Text(l10n.downloadOcrModel),
                     ),
                   if (availability == null && !_busy)
                     TextButton(
                       onPressed: _checkAvailability,
-                      child: const Text('再確認'),
+                      child: Text(l10n.checkAgain),
                     ),
                   if (availability?.state == OcrState.ready) ...[
                     FilledButton(
                       onPressed: _busy
                           ? null
                           : () => _recognize(allPages: false),
-                      child: const Text('表示中のページを認識'),
+                      child: Text(l10n.recognizeCurrentPage),
                     ),
                     if (widget.pageCount > 1)
                       OutlinedButton(
                         onPressed: _busy
                             ? null
                             : () => _recognize(allPages: true),
-                        child: const Text('全ページを認識'),
+                        child: Text(l10n.recognizeAllPages),
                       ),
                   ],
                   if (hasText)
@@ -335,12 +340,12 @@ class _OcrPageState extends State<OcrPage> {
                                   .where((text) => text.isNotEmpty)
                                   .join('\n\n'),
                             ),
-                      child: const Text('全文をコピー'),
+                      child: Text(l10n.copyAllText),
                     ),
                   if (canSave)
                     OutlinedButton(
                       onPressed: _busy ? null : _saveSearchable,
-                      child: const Text('検索可能な PDF として保存'),
+                      child: Text(l10n.saveSearchablePdf),
                     ),
                 ],
               ),
@@ -352,19 +357,19 @@ class _OcrPageState extends State<OcrPage> {
                   spacing: 8,
                   children: [
                     Text(
-                      '$page ページ',
+                      l10n.ocrPageHeading(page),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     TextButton(
                       onPressed: texts[page]!.isEmpty
                           ? null
                           : () => _copy(texts[page]!),
-                      child: const Text('ページをコピー'),
+                      child: Text(l10n.copyPageText),
                     ),
                   ],
                 ),
                 SelectableText(
-                  texts[page]!.isEmpty ? '文字が見つかりませんでした。' : texts[page]!,
+                  texts[page]!.isEmpty ? l10n.ocrNoText : texts[page]!,
                 ),
               ],
             ],

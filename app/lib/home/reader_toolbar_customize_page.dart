@@ -1,24 +1,27 @@
+import '../l10n/app_localizations.dart';
+
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import 'reader_toolbar_layout.dart';
 import 'settings_store.dart';
 
-const readerToolbarItemLabels = {
-  ReaderToolbarItem.page: 'ページ移動',
-  ReaderToolbarItem.search: 'テキスト検索',
-  ReaderToolbarItem.outline: '目次',
-  ReaderToolbarItem.thumbnails: 'サムネイル',
-  ReaderToolbarItem.bookmarkAdd: 'しおりを追加',
-  ReaderToolbarItem.bookmarks: 'しおり一覧',
-  ReaderToolbarItem.annotations: '注釈',
-  ReaderToolbarItem.forms: 'フォーム入力',
-  ReaderToolbarItem.organize: 'ページを整理',
-  ReaderToolbarItem.print: '印刷',
-  ReaderToolbarItem.share: '共有',
-  ReaderToolbarItem.pageLayout: '表示モード',
-  ReaderToolbarItem.bindingDirection: '綴じ方向',
-};
+Map<ReaderToolbarItem, String> readerToolbarItemLabels(AppLocalizations l10n) =>
+    {
+      ReaderToolbarItem.page: l10n.toolbarGoToPage,
+      ReaderToolbarItem.search: l10n.textSearch,
+      ReaderToolbarItem.outline: l10n.outline,
+      ReaderToolbarItem.thumbnails: l10n.thumbnails,
+      ReaderToolbarItem.bookmarkAdd: l10n.addBookmark,
+      ReaderToolbarItem.bookmarks: l10n.bookmarks,
+      ReaderToolbarItem.annotations: l10n.annotations,
+      ReaderToolbarItem.forms: l10n.formFilling,
+      ReaderToolbarItem.organize: l10n.organizePages,
+      ReaderToolbarItem.print: l10n.print,
+      ReaderToolbarItem.share: l10n.share,
+      ReaderToolbarItem.pageLayout: l10n.displayMode,
+      ReaderToolbarItem.bindingDirection: l10n.bindingDirection,
+    };
 
 class ReaderToolbarCustomizePage extends StatefulWidget {
   const ReaderToolbarCustomizePage({
@@ -39,6 +42,8 @@ class ReaderToolbarCustomizePage extends StatefulWidget {
 
 class _ReaderToolbarCustomizePageState
     extends State<ReaderToolbarCustomizePage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late ReaderToolbarLayout _layout = widget.initial;
   bool _saving = false;
 
@@ -55,7 +60,7 @@ class _ReaderToolbarCustomizePageState
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('ツールバーの設定を保存できませんでした。')));
+        ).showSnackBar(SnackBar(content: Text(l10n.toolbarSettingsSaveFailed)));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -64,6 +69,7 @@ class _ReaderToolbarCustomizePageState
 
   @override
   Widget build(BuildContext context) {
+    final labels = readerToolbarItemLabels(l10n);
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
@@ -72,10 +78,14 @@ class _ReaderToolbarCustomizePageState
               ? 128
               : null,
           titleTextStyle: Theme.of(context).textTheme.titleMedium,
-          title: const Text('ツールバーをカスタマイズ'),
+          title: Text(
+            l10n.customizeToolbar,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           actions: [
             IconButton(
-              tooltip: '初期状態に戻す',
+              tooltip: l10n.resetToDefaults,
               onPressed: _saving
                   ? null
                   : () => _update(ReaderToolbarLayout.defaults),
@@ -89,9 +99,9 @@ class _ReaderToolbarCustomizePageState
               constraints: const BoxConstraints(maxWidth: 720),
               child: ReorderableListView(
                 buildDefaultDragHandles: false,
-                header: const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('表示できない操作や非表示の操作は「その他」から使えます。'),
+                header: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(l10n.toolbarOverflowHint),
                 ),
                 onReorderItem: (oldIndex, newIndex) {
                   if (oldIndex != newIndex) {
@@ -102,14 +112,14 @@ class _ReaderToolbarCustomizePageState
                   for (final (index, item) in _layout.items.indexed)
                     ListTile(
                       key: ValueKey(item),
-                      title: Text(readerToolbarItemLabels[item]!),
+                      title: Text(labels[item]!),
                       leading: ReorderableDragStartListener(
                         key: ValueKey('toolbar-drag-${item.name}'),
                         index: index,
                         enabled: !_saving,
                         child: Semantics(
                           container: true,
-                          label: '${readerToolbarItemLabels[item]}を並べ替え',
+                          label: l10n.reorderToolbarItem(labels[item]!),
                           button: true,
                           // Dragging is not available to screen readers and
                           // keyboards, so offer one-step moves as actions.
@@ -117,13 +127,13 @@ class _ReaderToolbarCustomizePageState
                               ? const {}
                               : {
                                   if (index > 0)
-                                    const CustomSemanticsAction(
-                                      label: '上へ移動',
+                                    CustomSemanticsAction(
+                                      label: l10n.moveUp,
                                     ): () =>
                                         _update(_layout.move(index, index - 1)),
                                   if (index < _layout.items.length - 1)
-                                    const CustomSemanticsAction(
-                                      label: '下へ移動',
+                                    CustomSemanticsAction(
+                                      label: l10n.moveDown,
                                     ): () =>
                                         _update(_layout.move(index, index + 2)),
                                 },
@@ -134,7 +144,7 @@ class _ReaderToolbarCustomizePageState
                         ),
                       ),
                       trailing: Semantics(
-                        label: '${readerToolbarItemLabels[item]}をツールバーに表示',
+                        label: l10n.showToolbarItem(labels[item]!),
                         child: Switch(
                           value: _layout.visibleItems.contains(item),
                           onChanged: _saving

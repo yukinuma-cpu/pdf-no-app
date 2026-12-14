@@ -54,7 +54,10 @@ pub(crate) fn generate_normal_appearance(
             let bytes = bytes.ok_or_else(|| {
                 AnnotationError::InvalidProperty("Stamp requires a CFF OpenType text font".into())
             })?;
-            Some((bytes, preset.label()))
+            Some((
+                bytes,
+                preset.appearance_label(annotation.contents.as_deref()),
+            ))
         }
         _ => None,
     };
@@ -202,7 +205,7 @@ pub(crate) fn generate_normal_appearance(
             build_stamp_stream(
                 width,
                 height,
-                preset.label(),
+                preset.appearance_label(annotation.contents.as_deref()),
                 annotation.color.unwrap_or(RgbColor::RED),
                 font,
             )

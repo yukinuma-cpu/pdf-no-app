@@ -1,3 +1,4 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/bookmarks/bookmark_dialog.dart';
@@ -102,7 +103,14 @@ void main() {
   testWidgets('invalid dialog pages are rejected through the future', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(),
+      ),
+    );
     final context = tester.element(find.byType(Scaffold));
     for (final page in [0, 0x100000000]) {
       await expectLater(
@@ -140,6 +148,9 @@ void main() {
         repository.failNextSave = true;
         await tester.pumpWidget(
           MaterialApp(
+            locale: Locale('ja'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
             home: Scaffold(
               body: Builder(
                 builder: (context) => TextButton(
@@ -213,6 +224,9 @@ void main() {
     int? savedId;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(

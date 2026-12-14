@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/ui/reader_toolbar.dart';
 
 class _Reader extends ChangeNotifier implements ReaderActions {
@@ -23,7 +24,7 @@ class _Reader extends ChangeNotifier implements ReaderActions {
   bool get hasMatches => query.isNotEmpty;
 
   @override
-  String get matchCount => hasMatches ? '1 / 2 件' : '0件';
+  String matchCount(AppLocalizations l10n) => hasMatches ? '1 / 2 件' : '0件';
 
   @override
   void search(String query) {
@@ -47,11 +48,39 @@ class _Reader extends ChangeNotifier implements ReaderActions {
 }
 
 void main() {
+  for (final locale in const [Locale('en'), Locale('ja')]) {
+    testWidgets('localized reader toolbar fits at 360dp ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final reader = _Reader();
+      addTearDown(reader.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ReaderToolbar(reader: reader)),
+        ),
+      );
+      final ja = locale.languageCode == 'ja';
+      expect(find.text('1 / 300'), findsOneWidget);
+      expect(find.byTooltip(ja ? 'ページに移動' : 'Go to page'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   late _Reader reader;
   setUp(() => reader = _Reader());
 
   Future<void> showToolbar(WidgetTester tester) => tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(body: ReaderToolbar(reader: reader)),
     ),
   );
@@ -62,6 +91,9 @@ void main() {
       PageLayoutMode? selected;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: ReaderToolbar(
               reader: reader,
@@ -99,6 +131,9 @@ void main() {
       var direction = BindingDirection.leftToRight;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setState) => ReaderToolbar(
@@ -156,6 +191,9 @@ void main() {
     reader.pageCount = 3;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ReaderToolbar(reader: reader, onPageLayoutChanged: (_) {}),
         ),

@@ -9,6 +9,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/library_button.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/library/library_page.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
@@ -148,6 +149,7 @@ void main() {
       final initialized = purchases.initialize();
       await tester.pumpWidget(
         PdfNoApp(
+          locale: const Locale('ja'),
           services: AppServices(
             history: InMemoryHistoryRepository(),
             fileAccess: _LocalSelection(file),
@@ -171,8 +173,19 @@ void main() {
       expect(find.byType(ErrorWidget), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
-      expect(find.text(PurchaseMessages.unavailable), findsNothing);
-      expect(find.text(PurchaseMessages.restoreFailed), findsNothing);
+      expect(
+        find.text(
+          lookupAppLocalizations(const Locale('ja')).purchaseStatusUnavailable,
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          lookupAppLocalizations(const Locale('ja'))
+              .purchaseStatusRestoreFailed,
+        ),
+        findsNothing,
+      );
     }
 
     Future<void> waitForPdf(int pageCount) async {
@@ -210,7 +223,7 @@ void main() {
     await waitFor(tester, find.text('このフォルダは空です'));
     await settle(tester);
     expectNoBlockingError();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await waitFor(tester, open);
     await settle(tester);
     expectNoBlockingError();

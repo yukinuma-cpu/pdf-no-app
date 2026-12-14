@@ -8,6 +8,7 @@ import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/home_layout.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/ui/workspace_view.dart';
@@ -181,6 +182,7 @@ void main() {
     );
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: FakeFileAccess(),
@@ -218,6 +220,9 @@ void main() {
     final ids = counterIdGen();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(

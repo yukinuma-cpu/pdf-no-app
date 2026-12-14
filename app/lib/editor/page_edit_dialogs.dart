@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ Future<List<PageRange>?> askSplitRanges(
   int count,
   List<int> selected,
 ) {
+  final l10n = AppLocalizations.of(context);
   var mode = _SplitMode.ranges;
   var ranges = '';
   var size = '1';
@@ -20,25 +23,25 @@ Future<List<PageRange>?> askSplitRanges(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('PDFを分割'),
+        title: Text(l10n.splitPdf),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             DropdownButton<_SplitMode>(
               value: mode,
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: _SplitMode.ranges,
-                  child: Text('ページ範囲'),
+                  child: Text(l10n.pageRange),
                 ),
                 DropdownMenuItem(
                   value: _SplitMode.count,
-                  child: Text('N ページごと'),
+                  child: Text(l10n.splitEveryNPages),
                 ),
                 DropdownMenuItem(
                   value: _SplitMode.selection,
-                  child: Text('選択ページごと'),
+                  child: Text(l10n.splitSelectedPages),
                 ),
               ],
               onChanged: (value) {
@@ -52,8 +55,8 @@ Future<List<PageRange>?> askSplitRanges(
               TextFormField(
                 key: const ValueKey(_SplitMode.ranges),
                 initialValue: ranges,
-                decoration: const InputDecoration(
-                  labelText: 'ページ範囲',
+                decoration: InputDecoration(
+                  labelText: l10n.pageRange,
                   hintText: '1-3, 4-10',
                 ),
                 onChanged: (value) => ranges = value,
@@ -62,7 +65,7 @@ Future<List<PageRange>?> askSplitRanges(
               TextFormField(
                 key: const ValueKey(_SplitMode.count),
                 initialValue: size,
-                decoration: const InputDecoration(labelText: '1ファイルのページ数'),
+                decoration: InputDecoration(labelText: l10n.pagesPerFile),
                 keyboardType: TextInputType.number,
                 onChanged: (value) => size = value,
               ),
@@ -72,7 +75,7 @@ Future<List<PageRange>?> askSplitRanges(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: mode == _SplitMode.selection && selected.isEmpty
@@ -90,11 +93,11 @@ Future<List<PageRange>?> askSplitRanges(
                       Navigator.pop(context, result);
                     } on FormatException catch (exception) {
                       setState(() {
-                        error = exception.message;
+                        error = _pageEditError(l10n, exception);
                       });
                     }
                   },
-            child: const Text('次へ'),
+            child: Text(l10n.next),
           ),
         ],
       ),
@@ -106,10 +109,11 @@ const _paperSizes = <String, Size>{
   'A4': Size(210, 297),
   'A5': Size(148, 210),
   'B5': Size(182, 257),
-  'レター': Size(215.9, 279.4),
+  'letter': Size(215.9, 279.4),
 };
 
 Future<PageSizeChange?> askPageSize(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
   var paper = 'A4';
   var landscape = false;
   var contain = true;
@@ -120,7 +124,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('ページサイズ'),
+        title: Text(l10n.pageSize),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -128,8 +132,15 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
             DropdownButton<String>(
               value: paper,
               items: [
-                for (final name in [..._paperSizes.keys, 'カスタム'])
-                  DropdownMenuItem(value: name, child: Text(name)),
+                for (final name in [..._paperSizes.keys, 'custom'])
+                  DropdownMenuItem(
+                    value: name,
+                    child: Text(switch (name) {
+                      'letter' => l10n.letterPaper,
+                      'custom' => l10n.customPaper,
+                      _ => name,
+                    }),
+                  ),
               ],
               onChanged: (value) {
                 setState(() {
@@ -138,10 +149,10 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
                 });
               },
             ),
-            if (paper == 'カスタム') ...[
+            if (paper == 'custom') ...[
               TextFormField(
                 initialValue: widthText,
-                decoration: const InputDecoration(labelText: '幅 (mm)'),
+                decoration: InputDecoration(labelText: l10n.widthMm),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -149,7 +160,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
               ),
               TextFormField(
                 initialValue: heightText,
-                decoration: const InputDecoration(labelText: '高さ (mm)'),
+                decoration: InputDecoration(labelText: l10n.heightMm),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -157,7 +168,11 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
               ),
             ],
             SwitchListTile(
-              title: Text(landscape ? '横向き' : '縦向き'),
+              title: Text(
+                landscape
+                    ? l10n.landscapeOrientation
+                    : l10n.portraitOrientation,
+              ),
               value: landscape,
               onChanged: (value) {
                 setState(() {
@@ -166,7 +181,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
               },
             ),
             SwitchListTile(
-              title: Text(contain ? '内容を合わせる' : 'そのまま'),
+              title: Text(contain ? l10n.fitPageContent : l10n.keepPageContent),
               value: contain,
               onChanged: (value) {
                 setState(() {
@@ -180,7 +195,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () {
@@ -197,7 +212,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
                   width <= 0 ||
                   height <= 0) {
                 setState(() {
-                  error = '幅と高さに正の数値を入力してください。';
+                  error = l10n.invalidPageDimensions;
                 });
                 return;
               }
@@ -208,7 +223,7 @@ Future<PageSizeChange?> askPageSize(BuildContext context) {
                 contain: contain,
               ));
             },
-            child: const Text('適用'),
+            child: Text(l10n.apply),
           ),
         ],
       ),
@@ -223,6 +238,7 @@ Future<CropChoice?> askPageCrop(
   Size size,
   Widget preview,
 ) async {
+  final l10n = AppLocalizations.of(context);
   var crop = const Rect.fromLTRB(0.05, 0.05, 0.95, 0.95);
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = DialogRoute<CropChoice>(
@@ -230,7 +246,7 @@ Future<CropChoice?> askPageCrop(
     themes: InheritedTheme.capture(from: context, to: navigator.context),
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('トリミング'),
+        title: Text(l10n.crop),
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         scrollable: true,
         content: SizedBox(
@@ -331,11 +347,11 @@ Future<CropChoice?> askPageCrop(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, (rect: null)),
-            child: const Text('リセット'),
+            child: Text(l10n.reset),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, (
@@ -346,7 +362,7 @@ Future<CropChoice?> askPageCrop(
                 crop.bottom * size.height,
               ),
             )),
-            child: const Text('適用'),
+            child: Text(l10n.apply),
           ),
         ],
       ),
@@ -363,13 +379,13 @@ const _pageNumberFormats = <String, String>{
   '- {n} -': '- 1 - (- {n} -)',
 };
 
-const _pageNumberPositions = <String, String>{
-  'top_left': '左上',
-  'top_center': '上中央',
-  'top_right': '右上',
-  'bottom_left': '左下',
-  'bottom_center': '下中央',
-  'bottom_right': '右下',
+Map<String, String> _pageNumberPositions(AppLocalizations l10n) => {
+  'top_left': l10n.topLeft,
+  'top_center': l10n.topCenter,
+  'top_right': l10n.topRight,
+  'bottom_left': l10n.bottomLeft,
+  'bottom_center': l10n.bottomCenter,
+  'bottom_right': l10n.bottomRight,
 };
 
 PageNumberSettings parsePageNumberInput({
@@ -380,25 +396,32 @@ PageNumberSettings parsePageNumberInput({
   required String startNumberText,
 }) {
   if (!_pageNumberFormats.containsKey(format)) {
-    throw const FormatException('書式を選択してください。');
+    throw const FormatException('chooseNumberFormat');
   }
-  if (!_pageNumberPositions.containsKey(position)) {
-    throw const FormatException('位置を選択してください。');
+  if (!const {
+    'top_left',
+    'top_center',
+    'top_right',
+    'bottom_left',
+    'bottom_center',
+    'bottom_right',
+  }.contains(position)) {
+    throw const FormatException('chooseNumberPosition');
   }
   final fontSize = double.tryParse(fontSizeText.trim());
   if (fontSize == null ||
       !fontSize.isFinite ||
       fontSize <= 0 ||
       fontSize > 1000) {
-    throw const FormatException('文字サイズは 0 より大きく 1000 以下の数値で入力してください。');
+    throw const FormatException('fontSizeOutOfRange');
   }
   final margin = double.tryParse(marginText.trim());
   if (margin == null || !margin.isFinite || margin < 0 || margin > 10000) {
-    throw const FormatException('余白は 0 以上 10000 以下の数値で入力してください。');
+    throw const FormatException('marginOutOfRange');
   }
   final startNumber = int.tryParse(startNumberText.trim());
   if (startNumber == null || startNumber < 1) {
-    throw const FormatException('開始番号は 1 以上の整数を入力してください。');
+    throw const FormatException('startNumberOutOfRange');
   }
   return (
     format: format,
@@ -410,6 +433,7 @@ PageNumberSettings parsePageNumberInput({
 }
 
 Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
   var format = '{n}';
   var position = 'bottom_center';
   var fontSizeText = '12';
@@ -420,7 +444,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('ページ番号'),
+        title: Text(l10n.pageNumber),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -429,7 +453,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
               isExpanded: true,
               key: const ValueKey('page-number-format'),
               initialValue: format,
-              decoration: const InputDecoration(labelText: '書式'),
+              decoration: InputDecoration(labelText: l10n.numberFormat),
               items: [
                 for (final entry in _pageNumberFormats.entries)
                   DropdownMenuItem(
@@ -448,9 +472,9 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
               isExpanded: true,
               key: const ValueKey('page-number-position'),
               initialValue: position,
-              decoration: const InputDecoration(labelText: '位置'),
+              decoration: InputDecoration(labelText: l10n.position),
               items: [
-                for (final entry in _pageNumberPositions.entries)
+                for (final entry in _pageNumberPositions(l10n).entries)
                   DropdownMenuItem(
                     value: entry.key,
                     child: Text(entry.value, overflow: TextOverflow.ellipsis),
@@ -466,7 +490,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
             TextFormField(
               key: const ValueKey('page-number-font-size'),
               initialValue: fontSizeText,
-              decoration: const InputDecoration(labelText: '文字サイズ (pt)'),
+              decoration: InputDecoration(labelText: l10n.fontSizePt),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -475,7 +499,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
             TextFormField(
               key: const ValueKey('page-number-margin'),
               initialValue: marginText,
-              decoration: const InputDecoration(labelText: '余白 (pt)'),
+              decoration: InputDecoration(labelText: l10n.marginPoints),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -484,7 +508,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
             TextFormField(
               key: const ValueKey('page-number-start'),
               initialValue: startNumberText,
-              decoration: const InputDecoration(labelText: '開始番号'),
+              decoration: InputDecoration(labelText: l10n.startNumber),
               keyboardType: TextInputType.number,
               onChanged: (value) => startNumberText = value,
             ),
@@ -494,7 +518,7 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () {
@@ -509,11 +533,11 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
                 Navigator.pop(context, settings);
               } on FormatException catch (exception) {
                 setState(() {
-                  error = exception.message;
+                  error = _pageEditError(l10n, exception);
                 });
               }
             },
-            child: const Text('適用'),
+            child: Text(l10n.apply),
           ),
         ],
       ),
@@ -522,21 +546,28 @@ Future<PageNumberSettings?> askPageNumbers(BuildContext context) {
 }
 
 enum _WatermarkColor {
-  gray('グレー', 0.5, 0.5, 0.5),
-  black('黒', 0.0, 0.0, 0.0),
-  red('赤', 0.85, 0.15, 0.15),
-  blue('青', 0.15, 0.35, 0.85),
-  green('緑', 0.15, 0.55, 0.25);
+  gray(0.5, 0.5, 0.5),
+  black(0.0, 0.0, 0.0),
+  red(0.85, 0.15, 0.15),
+  blue(0.15, 0.35, 0.85),
+  green(0.15, 0.55, 0.25);
 
-  const _WatermarkColor(this.label, this.r, this.g, this.b);
+  const _WatermarkColor(this.r, this.g, this.b);
 
-  final String label;
+  String label(AppLocalizations l10n) => switch (this) {
+    gray => l10n.gray,
+    black => l10n.black,
+    red => l10n.red,
+    blue => l10n.blue,
+    green => l10n.green,
+  };
   final double r;
   final double g;
   final double b;
 }
 
-const _watermarkPositions = <String, String>{'center': '中央', 'tiled': 'タイル'};
+Map<String, String> _watermarkPositions(AppLocalizations l10n) =>
+    <String, String>{'center': l10n.centerPosition, 'tiled': l10n.tilePosition};
 
 WatermarkSettings parseWatermarkInput({
   required String text,
@@ -549,18 +580,18 @@ WatermarkSettings parseWatermarkInput({
   required String position,
 }) {
   if (text.trim().isEmpty) {
-    throw const FormatException('透かしの文字を入力してください。');
+    throw const FormatException('enterWatermarkText');
   }
   final fontSize = double.tryParse(fontSizeText.trim());
   if (fontSize == null ||
       !fontSize.isFinite ||
       fontSize <= 0 ||
       fontSize > 1000) {
-    throw const FormatException('文字サイズは 0 より大きく 1000 以下の数値で入力してください。');
+    throw const FormatException('fontSizeOutOfRange');
   }
   for (final channel in [colorR, colorG, colorB]) {
     if (!channel.isFinite || channel < 0 || channel > 1) {
-      throw const FormatException('色の値が不正です。');
+      throw const FormatException('invalidColor');
     }
   }
   final opacityPercent = double.tryParse(opacityPercentText.trim());
@@ -568,14 +599,14 @@ WatermarkSettings parseWatermarkInput({
       !opacityPercent.isFinite ||
       opacityPercent < 0 ||
       opacityPercent > 100) {
-    throw const FormatException('不透明度は 0〜100 の数値で入力してください。');
+    throw const FormatException('opacityOutOfRange');
   }
   final angle = double.tryParse(angleText.trim());
   if (angle == null || !angle.isFinite || angle < -360 || angle > 360) {
-    throw const FormatException('角度は -360〜360 の数値で入力してください。');
+    throw const FormatException('angleOutOfRange');
   }
-  if (!_watermarkPositions.containsKey(position)) {
-    throw const FormatException('配置を選択してください。');
+  if (!const {'center', 'tiled'}.contains(position)) {
+    throw const FormatException('chooseWatermarkPosition');
   }
   return (
     text: text,
@@ -590,6 +621,7 @@ WatermarkSettings parseWatermarkInput({
 }
 
 Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
+  final l10n = AppLocalizations.of(context);
   var text = '';
   var fontSizeText = '48';
   var color = _WatermarkColor.gray;
@@ -601,7 +633,7 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('透かし'),
+        title: Text(l10n.watermark),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -609,16 +641,16 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
             TextFormField(
               key: const ValueKey('watermark-text'),
               initialValue: text,
-              decoration: const InputDecoration(
-                labelText: '透かし文字',
-                hintText: '社外秘 / CONFIDENTIAL',
+              decoration: InputDecoration(
+                labelText: l10n.watermarkText,
+                hintText: l10n.watermarkExample,
               ),
               onChanged: (value) => text = value,
             ),
             TextFormField(
               key: const ValueKey('watermark-font-size'),
               initialValue: fontSizeText,
-              decoration: const InputDecoration(labelText: '文字サイズ (pt)'),
+              decoration: InputDecoration(labelText: l10n.fontSizePt),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -628,10 +660,13 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
               isExpanded: true,
               key: const ValueKey('watermark-color'),
               initialValue: color,
-              decoration: const InputDecoration(labelText: '色'),
+              decoration: InputDecoration(labelText: l10n.color),
               items: [
                 for (final option in _WatermarkColor.values)
-                  DropdownMenuItem(value: option, child: Text(option.label)),
+                  DropdownMenuItem(
+                    value: option,
+                    child: Text(option.label(l10n)),
+                  ),
               ],
               onChanged: (value) {
                 setState(() {
@@ -643,7 +678,7 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
             TextFormField(
               key: const ValueKey('watermark-opacity'),
               initialValue: opacityPercentText,
-              decoration: const InputDecoration(labelText: '不透明度 (%)'),
+              decoration: InputDecoration(labelText: l10n.opacityPercent),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -652,7 +687,7 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
             TextFormField(
               key: const ValueKey('watermark-angle'),
               initialValue: angleText,
-              decoration: const InputDecoration(labelText: '角度 (°)'),
+              decoration: InputDecoration(labelText: l10n.angleDegrees),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
                 signed: true,
@@ -663,9 +698,9 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
               isExpanded: true,
               key: const ValueKey('watermark-position'),
               initialValue: position,
-              decoration: const InputDecoration(labelText: '配置'),
+              decoration: InputDecoration(labelText: l10n.placement),
               items: [
-                for (final entry in _watermarkPositions.entries)
+                for (final entry in _watermarkPositions(l10n).entries)
                   DropdownMenuItem(
                     value: entry.key,
                     child: Text(entry.value, overflow: TextOverflow.ellipsis),
@@ -684,7 +719,7 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () {
@@ -702,14 +737,33 @@ Future<WatermarkSettings?> askTextWatermark(BuildContext context) {
                 Navigator.pop(context, settings);
               } on FormatException catch (exception) {
                 setState(() {
-                  error = exception.message;
+                  error = _pageEditError(l10n, exception);
                 });
               }
             },
-            child: const Text('適用'),
+            child: Text(l10n.apply),
           ),
         ],
       ),
     ),
   );
 }
+
+String _pageEditError(AppLocalizations l10n, FormatException error) =>
+    switch (error.message) {
+      'page_range_out_of_bounds' => l10n.pageRangeOutOfBounds(
+        error.source as int,
+      ),
+      'page_count_must_be_positive' => l10n.pageCountMustBePositive,
+      'chooseNumberFormat' => l10n.chooseNumberFormat,
+      'chooseNumberPosition' => l10n.chooseNumberPosition,
+      'fontSizeOutOfRange' => l10n.fontSizeOutOfRange,
+      'marginOutOfRange' => l10n.marginOutOfRange,
+      'startNumberOutOfRange' => l10n.startNumberOutOfRange,
+      'enterWatermarkText' => l10n.enterWatermarkText,
+      'invalidColor' => l10n.invalidColor,
+      'opacityOutOfRange' => l10n.opacityOutOfRange,
+      'angleOutOfRange' => l10n.angleOutOfRange,
+      'chooseWatermarkPosition' => l10n.chooseWatermarkPosition,
+      _ => l10n.invalidPageRange,
+    };

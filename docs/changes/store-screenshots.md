@@ -6,7 +6,7 @@
 
 GitHub Actions の **flutter-app** で **Run workflow** を開き、対象ブランチを選択して **store_screenshots** を有効にする。GitHub CLI では `gh workflow run flutter.yml --ref <branch> -f store_screenshots=true`。入力付きの定義が対象ブランチから参照できる状態で実行する。
 
-既存の iOS・Android 統合ジョブで `integration_test/store_screenshots_test.dart` だけを実行する。画像は既存と同じアプリキャッシュの `m1-screenshots/` に保存する。4 構成それぞれに `store-android-screenshots-phone`、`store-android-screenshots-tablet`、`store-ios-screenshots-iPhone`、`store-ios-screenshots-iPad` の artifact が出る。撮影テストでサイズを照合し、CI で 6 枚のファイル名を確認して RGB PNG に変換する。Android の失敗時に残る画像は診断用。通常の PR・push と入力なしの手動実行では既存の統合テストを実行する。
+iOS・Android の各端末で `integration_test/store_screenshots_test.dart` を `--dart-define=SCREENSHOT_LOCALE=ja` と `en` で順に実行する。起動済みの端末とビルド中間物を再利用し、言語指定を変えて差分ビルドする。アプリキャッシュの `m1-screenshots/ja/` と `m1-screenshots/en/` に保存し、CI で言語ごとに 6 枚のファイル名とサイズを照合して RGB PNG に変換する。成果物名には端末名と言語を付ける（例 `store-ios-screenshots-iPhone-ja`、`store-android-screenshots-tablet-en`）。通常の PR・push と入力なしの手動実行では既存の統合テストを実行する。
 
 ## 撮影サイズ
 
@@ -29,13 +29,13 @@ Play は 2 構成とも縦 9:16 で、スマートフォンの各辺 320〜3840 
 | `02-split` | 複数タブと左右分割で同じ資料の別ページを表示 |
 | `03-floating` | PDF の上に 2 枚のアプリ内フローティングウィンドウ |
 | `04-history` | 日付を選択したカレンダーと日別履歴、検索・お気に入り・タイムラインへの切り替え |
-| `05-organizer` | サムネイル 2 ページを選択したページ整理画面 |
+| `05-organizer` | 8 ページのサムネイルから 2 ページを選択したページ整理画面 |
 | `06-annotations` | ダークテーマの見開きと、保存した付箋・ハイライト・手書き・テキスト注釈 |
 
-テストで描画した日本語の見出し・本文・棒グラフを PDF 化し、付箋などはアプリと同じ注釈 API で追加する。選択元はこの合成 PDF のみに固定する。課金ゲートウェイの fake とテスト用の購入状態で広告削除済みにし、広告リクエストが発生しないことを確認する。成果物はアプリ画面の PNG で、掲載用のキャッチコピーは画像に焼き込まない。
+日英それぞれの見出し・本文・棒グラフを PDF 化し、付箋なども同じ言語で追加する。ホームと履歴に合成文書の閲覧履歴とお気に入りを表示し、履歴では 6 月 15 日を選んで月見出しを表示する。選択元はこの合成 PDF のみに固定する。課金ゲートウェイの fake とテスト用の購入状態で広告削除済みにし、広告リクエストが発生しないことを確認する。成果物はアプリ画面の PNG で、掲載用のキャッチコピーは画像に焼き込まない。
 
 ## 残る作業
 
-- 手動 CI を実行して 4 構成の 24 枚を取得し、文字、注釈、表示範囲、デバッグ表示の有無を確認する。App Store と Play Console の掲載欄への適合は画像取得後に確認する。
+- 手動 CI を実行して 4 構成・2 言語の 48 枚を取得し、文字、注釈、表示範囲、デバッグ表示の有無を確認する。App Store と Play Console の掲載欄への適合は画像取得後に確認する。
 - 配布候補を実機で確認し、広告・課金の本番設定と候補ビルドの挙動を掲載文に反映する（#104、#108、#134、#141）。
 - オーナーが掲載文・画像を承認し、ストアへのアップロードと審査提出を行う（#142）。

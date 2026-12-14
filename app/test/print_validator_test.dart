@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf_no_app/l10n/app_localizations_ja.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/print/pdf_print_validator.dart';
 import 'package:pdf_no_app/print/pdf_printer.dart';
@@ -372,7 +373,7 @@ void main() {
                   PdfPrintFailureReason.fileTooLarge,
                 )
                 .having(
-                  (e) => e.userMessage,
+                  (e) => e.userMessage(AppLocalizationsJa()),
                   'userMessage',
                   'PDFのサイズが大きすぎるため印刷できません。',
                 ),

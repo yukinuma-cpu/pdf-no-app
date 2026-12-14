@@ -8,6 +8,7 @@ import 'package:pdf_no_app/documents/document_opener.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/fake_incoming_documents.dart';
@@ -48,6 +49,7 @@ void main() {
       ];
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: fileAccess,
@@ -74,6 +76,7 @@ void main() {
     final incoming = FakeIncomingDocuments();
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: fileAccess,
@@ -128,6 +131,9 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: WorkspacePage(
           key: key,
           initial: Workspace.empty(ids),
@@ -174,6 +180,7 @@ void main() {
       ];
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: fileAccess,
@@ -206,6 +213,7 @@ void main() {
       ];
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: InMemoryHistoryRepository(),
           fileAccess: fileAccess,

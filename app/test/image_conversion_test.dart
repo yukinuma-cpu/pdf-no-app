@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/conversion/image_export_dialog.dart';
 import 'package:pdf_no_app/conversion/image_pdf_page.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 
 class _ImagePicker implements ImagePickerApi {
@@ -25,6 +26,9 @@ void main() {
     double? margin;
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async {
@@ -83,6 +87,9 @@ void main() {
     var disposals = 0;
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: ImagePdfPage(
           images: images,
           create: (images, turns, options, cancelled, progress) async {
@@ -158,6 +165,9 @@ void main() {
     final renamed = Completer<void>();
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ImageExportDialog(
             pageCount: 1,
@@ -191,6 +201,9 @@ void main() {
     int? dpi;
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ImageExportDialog(
             pageCount: 3,

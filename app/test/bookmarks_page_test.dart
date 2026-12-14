@@ -1,3 +1,5 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
+
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +37,9 @@ void main() {
     final repository = _ControlledRepository()..nextList = firstLoad.future;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: BookmarksPage(repository: repository, onOpen: (_) async {}),
       ),
     );
@@ -70,6 +75,9 @@ void main() {
     await repository.add(docKey: 'b', page: 1, name: 'Other', createdMs: 0);
     Future<void> show(String key) => tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: BookmarksPage(
           repository: repository,
           docKey: key,
@@ -111,6 +119,9 @@ void main() {
       await repository.add(docKey: 'a', page: 1, name: 'A', createdMs: 0);
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: BookmarksPage(
             repository: repository,
             onOpen: (_) async => throw StateError('open failed'),
@@ -151,6 +162,9 @@ void main() {
     Bookmark? opened;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: BookmarksPage(
           repository: repository,
           onOpen: (bookmark) async => opened = bookmark,
@@ -177,6 +191,9 @@ void main() {
     await repository.add(docKey: 'b', page: 8, name: 'しおり B', createdMs: 2);
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: BookmarksPage(
           repository: repository,
           docKey: 'a',

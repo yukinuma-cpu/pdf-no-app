@@ -1,25 +1,21 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-const pdfDownloadMessage = 'クラウドからPDFをダウンロードしてから、もう一度お試しください。';
-const pdfReselectMessage = 'PDFにアクセスできません。ファイルを選び直してください。';
-const pdfExportDestinationMessage = '端末やクラウドの保存先を選びます。';
+import '../l10n/app_localizations.dart';
 
-String? pdfReadMessage(String? code) => switch (code) {
-  'download_required' || 'provider_timeout' => pdfDownloadMessage,
-  'permission_lost' || 'not_found' => pdfReselectMessage,
-  'not_seekable' => 'PDFを端末に保存してから、ファイルを選び直してください。',
+String? pdfReadMessage(AppLocalizations l10n, String? code) => switch (code) {
+  'download_required' || 'provider_timeout' => l10n.pdfDownloadMessage,
+  'permission_lost' || 'not_found' => l10n.pdfReselectMessage,
+  'not_seekable' => l10n.pdfNotSeekable,
   _ => null,
 };
 
-const signedPdfMessage = '電子署名付きの PDF は編集できません。';
-const protectedPdfMessage = 'パスワードで保護された PDF は編集できません（閲覧のみ対応）';
-
-String? pdfWriteBackMessage(String? code) => switch (code) {
-  'conflict' || 'original_changed' => '元の PDF が変更されました。別名で保存してください。',
-  'read_only' || 'permission_lost' => '元の PDF に書き込めません。別名で保存してください。',
-  _ => null,
-};
+String? pdfWriteBackMessage(AppLocalizations l10n, String? code) =>
+    switch (code) {
+      'conflict' || 'original_changed' => l10n.pdfWriteConflict,
+      'read_only' || 'permission_lost' => l10n.pdfWritePermissionLost,
+      _ => null,
+    };
 
 String? pdfErrorCode(Object error) => error is PlatformException
     ? error.code
@@ -27,14 +23,13 @@ String? pdfErrorCode(Object error) => error is PlatformException
           .firstMatch(error.toString())
           ?.group(1);
 
-String? pdfEditRestriction(Object error) {
+String? pdfEditRestriction(AppLocalizations l10n, Object error) {
   return switch (pdfErrorCode(error)) {
-    'signed' || 'digitally_signed' => signedPdfMessage,
-    'encrypted' => protectedPdfMessage,
-    'imposition_content_limit' =>
-      '面付けできるページ内容の容量を超えました。ページ数やページ内容を減らした PDF でお試しください。',
+    'signed' || 'digitally_signed' => l10n.signedPdfMessage,
+    'encrypted' => l10n.protectedPdfMessage,
+    'imposition_content_limit' => l10n.impositionContentLimit,
     _ when error.toString().contains('encrypted PDFs cannot be edited') =>
-      protectedPdfMessage,
+      l10n.protectedPdfMessage,
     _ => null,
   };
 }
@@ -45,20 +40,23 @@ Future<void> showPdfEditRestriction(
   String? fileName,
 }) => showDialog<void>(
   context: context,
-  builder: (context) => AlertDialog(
-    title: Text(
-      fileName ??
-          (message == protectedPdfMessage
-              ? 'パスワードで保護された PDF です'
-              : '電子署名付きの PDF です'),
-    ),
-    scrollable: true,
-    content: Text(message),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('閉じる'),
+  builder: (context) {
+    final l10n = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(
+        fileName ??
+            (message == l10n.protectedPdfMessage
+                ? l10n.protectedPdfTitle
+                : l10n.signedPdfTitle),
       ),
-    ],
-  ),
+      scrollable: true,
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n.close),
+        ),
+      ],
+    );
+  },
 );

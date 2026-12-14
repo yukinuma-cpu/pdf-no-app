@@ -1,8 +1,10 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/editor/pdf_action_messages.dart';
 import 'package:pdf_no_app/editor/pdf_processing_dialogs.dart';
+import 'package:pdf_no_app/l10n/app_localizations_ja.dart';
 import 'package:pdf_no_app/src/rust/api/compress_api.dart';
 
 Future<void> _open(
@@ -14,6 +16,9 @@ Future<void> _open(
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
@@ -40,7 +45,10 @@ Future<void> _choose(WidgetTester tester, String from, String to) async {
 void main() {
   test('imposition content limit has a user-facing message', () {
     expect(
-      pdfEditRestriction(AnyhowException('imposition_content_limit: limit')),
+      pdfEditRestriction(
+        AppLocalizationsJa(),
+        AnyhowException('imposition_content_limit: limit'),
+      ),
       contains('面付けできるページ内容の容量を超えました'),
     );
   });
@@ -87,7 +95,7 @@ void main() {
           pages: 2,
           excludedAnnotations: 0,
           writable: true,
-          writeBackMessage: pdfWriteBackMessage(code),
+          writeBackMessage: pdfWriteBackMessage(AppLocalizationsJa(), code),
         );
       });
       expect(find.text(message), findsOneWidget);

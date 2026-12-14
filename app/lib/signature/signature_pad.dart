@@ -1,3 +1,5 @@
+import '../l10n/app_localizations.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -29,6 +31,8 @@ class _SignaturePicker extends StatefulWidget {
 }
 
 class _SignaturePickerState extends State<_SignaturePicker> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late List<HandwrittenSignature> _entries = widget.library.entries;
   bool _busy = false;
   bool _openedPad = false;
@@ -57,9 +61,8 @@ class _SignaturePickerState extends State<_SignaturePicker> {
     }
   }
 
-  void _showError() =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('署名を保存または削除できませんでした')));
+  void _showError() => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(l10n.modifySavedSignatureFailed)));
 
   Future<void> _create() => _change(() async {
     _openedPad = true;
@@ -77,33 +80,38 @@ class _SignaturePickerState extends State<_SignaturePicker> {
     if (!mounted) return;
     if (updated.loadFailed) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('保存済みの署名を読み込めませんでした')));
+          .showSnackBar(SnackBar(content: Text(l10n.savedSignatureLoadFailed)));
     }
     setState(() => _entries = updated.entries);
   });
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('署名を選択')),
+    appBar: AppBar(title: Text(l10n.chooseSignature)),
     body: SafeArea(
       child: ListView(
         children: [
           for (final (index, signature) in _entries.indexed)
             ListTile(
-              title: Text('署名 ${index + 1} · ${signature.color.label}'),
+              title: Text(
+                l10n.savedSignatureLabel(
+                  index + 1,
+                  signature.color.label(l10n),
+                ),
+              ),
               subtitle: SignaturePreview(signature: signature, height: 56),
               onTap: _busy ? null : () => Navigator.pop(context, signature),
               trailing: IconButton(
-                tooltip: '署名を削除',
+                tooltip: l10n.deleteSignature,
                 onPressed: _busy ? null : () => _delete(signature),
                 icon: const Icon(Icons.delete_outline),
               ),
             ),
           ListTile(
             leading: const Icon(Icons.add),
-            title: const Text('新しい署名を作成'),
+            title: Text(l10n.createNewSignature),
             subtitle: _entries.length >= SignatureStore.maxEntries
-                ? const Text('10件保存済みです。追加するには署名を削除してください。')
+                ? Text(l10n.signatureLimitReached)
                 : null,
             onTap: _busy || _entries.length >= SignatureStore.maxEntries
                 ? null
@@ -123,6 +131,8 @@ class SignaturePad extends StatefulWidget {
 }
 
 class _SignaturePadState extends State<SignaturePad> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _strokes = <List<SignaturePoint>>[];
   final _redo = <List<SignaturePoint>>[];
   final _repaint = ValueNotifier(0);
@@ -138,7 +148,7 @@ class _SignaturePadState extends State<SignaturePad> {
     try {
       final action = await askUnsavedEditAction(
         context,
-        title: '署名を破棄しますか？',
+        title: l10n.discardSignatureConfirm,
         canSave: false,
       );
       if (mounted && action == UnsavedEditAction.discard) {
@@ -236,7 +246,7 @@ class _SignaturePadState extends State<SignaturePad> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('署名プレビュー'),
+        title: Text(l10n.signaturePreview),
         content: SizedBox(
           width: 300,
           child: Column(
@@ -245,7 +255,7 @@ class _SignaturePadState extends State<SignaturePad> {
               SignaturePreview(signature: signature, height: 120),
               const SizedBox(height: 8),
               Text(
-                'PDF では一定の太さで保存されます',
+                l10n.signatureWidthHint,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -254,11 +264,11 @@ class _SignaturePadState extends State<SignaturePad> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('描き直す'),
+            child: Text(l10n.redrawSignature),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('署名を保存'),
+            child: Text(l10n.saveSignature),
           ),
         ],
       ),
@@ -270,13 +280,13 @@ class _SignaturePadState extends State<SignaturePad> {
   Widget build(BuildContext context) {
     final idle = _pointer == null;
     final scaffold = Scaffold(
-      appBar: AppBar(title: const Text('署名を作成')),
+      appBar: AppBar(title: Text(l10n.createSignature)),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(
             children: [
-              const Text('枠内に指またはペンで署名してください'),
+              Text(l10n.signatureDrawHint),
               const SizedBox(height: 8),
               Expanded(
                 child: LayoutBuilder(
@@ -341,7 +351,7 @@ class _SignaturePadState extends State<SignaturePad> {
                       for (final color in SignatureColor.values)
                         DropdownMenuItem(
                           value: color,
-                          child: Text(color.label),
+                          child: Text(color.label(l10n)),
                         ),
                     ],
                     onChanged: idle
@@ -349,23 +359,23 @@ class _SignaturePadState extends State<SignaturePad> {
                         : null,
                   ),
                   IconButton(
-                    tooltip: 'ストロークを元に戻す',
+                    tooltip: l10n.undoStroke,
                     onPressed: idle && _strokes.isNotEmpty ? _undo : null,
                     icon: const Icon(Icons.undo),
                   ),
                   IconButton(
-                    tooltip: 'ストロークをやり直す',
+                    tooltip: l10n.redoStroke,
                     onPressed: idle && _redo.isNotEmpty ? _restore : null,
                     icon: const Icon(Icons.redo),
                   ),
                   IconButton(
-                    tooltip: '署名を消去',
+                    tooltip: l10n.clearSignature,
                     onPressed: idle && _strokes.isNotEmpty ? _clear : null,
                     icon: const Icon(Icons.delete_outline),
                   ),
                   FilledButton(
                     onPressed: idle && _strokes.isNotEmpty ? _preview : null,
-                    child: const Text('プレビュー'),
+                    child: Text(l10n.preview),
                   ),
                 ],
               ),

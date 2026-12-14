@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../l10n/app_localizations.dart';
+
 typedef OpenViewerPdf = Future<PdfDocument> Function(
   String path,
   PdfPasswordProvider provider,
@@ -124,6 +126,8 @@ class _PdfPasswordDialog extends StatefulWidget {
 }
 
 class _PdfPasswordDialogState extends State<_PdfPasswordDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _input = TextEditingController();
   bool _obscure = true;
 
@@ -138,7 +142,7 @@ class _PdfPasswordDialogState extends State<_PdfPasswordDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('PDFのパスワードを入力'),
+    title: Text(l10n.enterPdfPassword),
     content: TextField(
       controller: _input,
       autofocus: true,
@@ -149,10 +153,10 @@ class _PdfPasswordDialogState extends State<_PdfPasswordDialog> {
       textInputAction: TextInputAction.done,
       onSubmitted: (_) => _submit(),
       decoration: InputDecoration(
-        labelText: 'パスワード',
-        errorText: widget.incorrect ? 'パスワードが違います' : null,
+        labelText: l10n.password,
+        errorText: widget.incorrect ? l10n.incorrectPassword : null,
         suffixIcon: IconButton(
-          tooltip: _obscure ? 'パスワードを表示' : 'パスワードを隠す',
+          tooltip: _obscure ? l10n.showPassword : l10n.hidePassword,
           icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
           onPressed: () {
             setState(() {
@@ -165,9 +169,9 @@ class _PdfPasswordDialogState extends State<_PdfPasswordDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('キャンセル'),
+        child: Text(l10n.cancel),
       ),
-      FilledButton(onPressed: _submit, child: const Text('開く')),
+      FilledButton(onPressed: _submit, child: Text(l10n.open)),
     ],
   );
 }

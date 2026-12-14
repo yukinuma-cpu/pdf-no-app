@@ -14,6 +14,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/conversion/image_pdf_page.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
@@ -76,7 +77,7 @@ Future<PickedImage> _drawPage(String title, Color accent, int page) async {
         text: value,
         style: TextStyle(color: color, fontSize: size, height: 1.3),
       ),
-      locale: const Locale('ja'),
+      locale: _locale,
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: width - x - 68);
     painter.paint(canvas, Offset(x, y));
@@ -88,20 +89,65 @@ Future<PickedImage> _drawPage(String title, Color accent, int page) async {
   rectangle(0, 0, 840, 1188, paper);
   rectangle(0, 0, 840, 325, ink);
   rectangle(68, 66, 56, 8, accent);
-  text('水辺の観察ノート', 68, 100, 27, paper);
+  text(_english ? 'Riverside Field Notes' : '水辺の観察ノート', 68, 100, 27, paper);
   text(title, 68, 153, 68, paper);
-  text(['調査の概要', '観察地点と記録', '次回の調査'][page], 68, 254, 26, paper);
-  text('川沿いを歩き、季節ごとの草花と\n水鳥の変化を記録しました。', 68, 384, 32, ink);
-  text('観察地点別の記録数', 68, 540, 29, ink);
-  for (var site = 0; site < 3; site++) {
+  const sections = _english
+      ? [
+          'Survey overview',
+          'Sites and observations',
+          'Next survey',
+          'River habitats',
+          'Plants along the bank',
+          'Waterbird sightings',
+          'Field sketches',
+          'Survey summary',
+        ]
+      : [
+          '調査の概要',
+          '観察地点と記録',
+          '次回の調査',
+          '川の環境',
+          '川岸の草花',
+          '水鳥の観察',
+          '野外スケッチ',
+          '調査のまとめ',
+        ];
+  text(sections[page], 68, 254, 26, paper);
+  text(
+    _english
+        ? 'We walked along the river to record seasonal changes in wildflowers and waterbirds.'
+        : '川沿いを歩き、季節ごとの草花と\n水鳥の変化を記録しました。',
+    68,
+    384,
+    32,
+    ink,
+  );
+  text(_english ? 'Sightings by site' : '観察地点別の記録数', 68, 540, 29, ink);
+  const sites = _english
+      ? ['Upstream', 'Midstream', 'River mouth']
+      : ['上流', '中流', '河口'];
+  final barStart = _english ? 232.0 : 180.0;
+  for (var site = 0; site < sites.length; site++) {
     final y = 623.0 + site * 77;
     final count = 8 + 4 * ((page + site) % 3);
-    text(['上流', '中流', '河口'][site], 68, y - 4, 25, ink);
-    rectangle(180, y, count * 27.0, 28, accent);
-    text('$count 件', 196 + count * 27.0, y - 4, 24, ink);
+    text(sites[site], 68, y - 4, 25, ink);
+    rectangle(barStart, y, count * 27.0, 28, accent);
+    text(
+      _english ? '$count' : '$count 件',
+      barStart + 16 + count * 27.0,
+      y - 4,
+      24,
+      ink,
+    );
   }
   rectangle(68, 1010, 704, 2, accent);
-  text('市民観察会　フィールド資料', 68, 1050, 25, ink);
+  text(
+    _english ? 'Community Nature Group | Field Survey' : '市民観察会　フィールド資料',
+    68,
+    1050,
+    25,
+    ink,
+  );
   text('0${page + 1}', 708, 1050, 25, ink);
 
   final picture = recorder.endRecording();
@@ -120,13 +166,16 @@ Future<PickedImage> _drawPage(String title, Color accent, int page) async {
 
 Future<void> _saveAnnotatedCopy(File source, File output) async {
   // A4: canvas coordinates above map to the PDF's bottom-left point space.
+  const followUp = _english
+      ? 'Survey the river mouth next time'
+      : '次回は河口の観察地点を追加';
   const annotations = [
     AnnotationDto(
       id: '',
       page: 0,
       rect: RectDto(x1: 527, y1: 514, x2: 550, y2: 537),
       opacity: 1,
-      contents: '観察地点の写真を追加',
+      contents: _english ? 'Add a photo of the survey site' : '観察地点の写真を追加',
       subtype: AnnotationSubtype.text,
       quadPoints: [],
       strokes: [],
@@ -140,7 +189,7 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
       rect: RectDto(x1: 47, y1: 531, x2: 412, y2: 554),
       color: ColorDto(r: 1, g: 0.83, b: 0.25),
       opacity: 0.45,
-      contents: '観察の概要',
+      contents: _english ? 'Survey overview' : '観察の概要',
       subtype: AnnotationSubtype.highlight,
       quadPoints: [
         QuadDto(
@@ -161,12 +210,12 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
       page: 0,
       rect: RectDto(x1: 47, y1: 156, x2: 510, y2: 185),
       opacity: 1,
-      contents: '次回は河口の観察地点を追加',
+      contents: followUp,
       subtype: AnnotationSubtype.freeText,
       quadPoints: [],
       strokes: [],
       borderWidth: 0,
-      text: '次回は河口の観察地点を追加',
+      text: followUp,
       fontSize: 19,
       textColor: ColorDto(r: 0.1, g: 0.25, b: 0.6),
     ),
@@ -175,7 +224,7 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
       page: 0,
       rect: RectDto(x1: 174, y1: 352, x2: 304, y2: 370),
       opacity: 1,
-      contents: '手書きの下線',
+      contents: _english ? 'Handwritten underline' : '手書きの下線',
       subtype: AnnotationSubtype.ink,
       color: ColorDto(r: 0.84, g: 0.19, b: 0.22),
       quadPoints: [],
@@ -202,6 +251,48 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
   }
 }
 
+const _screenshotLanguage = String.fromEnvironment(
+  'SCREENSHOT_LOCALE',
+  defaultValue: 'ja',
+);
+
+const _locale = Locale(_screenshotLanguage);
+const _english = _screenshotLanguage == 'en';
+const _organizerPageCount = 8;
+final _screenshotStrings = lookupAppLocalizations(_locale);
+
+Future<void> _seedHistory(InMemoryHistoryRepository history) async {
+  const entries = [
+    (3, 9, '自治会だより_6月号.pdf', 'Community Newsletter June.pdf', false),
+    (8, 14, '取扱説明書_プリンター.pdf', 'Printer Manual.pdf', true),
+    (11, 11, '旅行のしおり.pdf', 'Trip Itinerary.pdf', false),
+    (12, 15, '研究ノート_第3章.pdf', 'Research Notes Ch3.pdf', false),
+    (15, 7, '見積書_2026-06.pdf', 'Quote 2026-06.pdf', false),
+    (15, 8, '6月定例会議資料.pdf', 'June Team Meeting.pdf', true),
+    (15, 9, '河川敷の案内図.pdf', 'Riverside Trail Map.pdf', false),
+  ];
+  for (final (day, hour, japanese, english, favorite) in entries) {
+    final openedAt = DateTime(2026, 6, day, hour);
+    final docKey = 'fixture:history-$day-$hour';
+    final nowMs = openedAt.millisecondsSinceEpoch;
+    final openId = await history.recordOpen(
+      docKey: docKey,
+      displayName: _english ? english : japanese,
+      nowMs: nowMs,
+      utcOffsetMin: openedAt.timeZoneOffset.inMinutes,
+    );
+    await history.recordClose(
+      openId: openId!,
+      nowMs: nowMs,
+      lastPage: 1,
+      lastZoom: 1,
+    );
+    if (favorite) {
+      await history.setFavorite(docKey: docKey, favorite: true);
+    }
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(initRust);
@@ -218,14 +309,19 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final access = FakeFileAccess();
     final history = InMemoryHistoryRepository();
+    await _seedHistory(history);
     final now = DateTime(2026, 6, 15, 10);
     final selection = <PickedDocument>[];
-    for (final (title, accent) in [
-      ('春の観察記録', const Color(0xff5bb59c)),
-      ('夏の観察計画', const Color(0xffefa95c)),
+    for (final (title, accent, pageCount) in const [
+      (
+        _english ? 'Spring Field Notes' : '春の観察記録',
+        Color(0xff5bb59c),
+        _organizerPageCount,
+      ),
+      (_english ? 'Summer Survey Plan' : '夏の観察計画', Color(0xffefa95c), 3),
     ]) {
       final images = [
-        for (var page = 0; page < 3; page++)
+        for (var page = 0; page < pageCount; page++)
           await _drawPage(title, accent, page),
       ];
       final bytes = (await encodeImagePdf(
@@ -237,7 +333,8 @@ void main() {
       ))!;
       final source = await File('${directory.path}/$title.pdf')
           .writeAsBytes(bytes);
-      final file = File('${directory.path}/$title-注釈.pdf');
+      final annotationSuffix = _english ? 'annotated' : '注釈';
+      final file = File('${directory.path}/$title-$annotationSuffix.pdf');
       await _saveAnnotatedCopy(source, file);
       access.files[file.path] = await file.readAsBytes();
       selection.add(
@@ -266,6 +363,7 @@ void main() {
     Widget app({JsonWorkspaceStore? workspaceStore}) => RepaintBoundary(
       key: screenshotBoundary,
       child: PdfNoApp(
+        locale: _locale,
         services: AppServices(
           history: history,
           fileAccess: access,
@@ -342,13 +440,14 @@ void main() {
     );
     await unmount();
     await tester.pumpWidget(app(workspaceStore: store));
-    final resume = find.text('続きから（2 タブ）').hitTestable();
+    final resume = find.text(_screenshotStrings.resumeTabs(2)).hitTestable();
     await waitFor(tester, resume);
     await waitFor(tester, find.text(selection.first.displayName));
     expect(purchases.isAdRemovalPurchased, isTrue);
     expect(tester.getSize(find.byType(HomeAdSlot)).height, 0);
-    final screenshotsFolder = await Directory('${cache.path}/m1-screenshots')
-        .create(recursive: true);
+    final screenshotsFolder = await Directory(
+      '${cache.path}/m1-screenshots/$_screenshotLanguage',
+    ).create(recursive: true);
     Future<void> capture(String name) async {
       await settle(tester);
       final thumbnails = find.byType(PdfPageView);
@@ -437,7 +536,11 @@ void main() {
     await waitForViewers(1);
     expect(find.byType(InputChip), findsNWidgets(2));
     Future<void> workspaceAction(String label) async {
-      await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), label);
+      await chooseMenuItem(
+        tester,
+        find.byTooltip(_screenshotStrings.workspaceActions),
+        label,
+      );
       await settle(tester);
     }
 
@@ -453,7 +556,7 @@ void main() {
       );
     }
 
-    await workspaceAction('左右に分割');
+    await workspaceAction(_screenshotStrings.splitSideBySide);
     await waitForViewers(2);
     expect(
       tester.getRect(viewers.at(0)).right,
@@ -462,18 +565,21 @@ void main() {
     await showPage(controllers().last, 3);
     await capture('02-split');
 
-    await workspaceAction('フローティングで開く');
+    await workspaceAction(_screenshotStrings.openFloatingWindow);
     await waitForViewers(3);
-    await workspaceAction('フローティングで開く');
+    await workspaceAction(_screenshotStrings.openFloatingWindow);
     await waitForViewers(4);
     await showPage(controllers().last, 2);
     await capture('03-floating');
 
     await tester.binding.handlePopRoute();
-    await waitFor(tester, find.byTooltip('履歴').hitTestable());
-    await tap(tester, find.byTooltip('履歴').hitTestable());
-    await waitFor(tester, find.text('カレンダー').hitTestable());
-    await tap(tester, find.text('カレンダー').hitTestable());
+    await waitFor(
+      tester,
+      find.byTooltip(_screenshotStrings.history).hitTestable(),
+    );
+    await tap(tester, find.byTooltip(_screenshotStrings.history).hitTestable());
+    await waitFor(tester, find.text(_screenshotStrings.calendar).hitTestable());
+    await tap(tester, find.text(_screenshotStrings.calendar).hitTestable());
     final day = find.byKey(const ValueKey('calendar-day-15'));
     await waitFor(
       tester,
@@ -484,23 +590,43 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, day.hitTestable());
     final calendar = find.byKey(const PageStorageKey('history-calendar'));
-    final favorite = find
-        .descendant(of: calendar, matching: find.byTooltip('お気に入りを解除'))
-        .first;
-    await waitFor(tester, favorite);
-    await tester.ensureVisible(favorite);
+    final monthHeader = find.descendant(
+      of: calendar,
+      matching: find.byTooltip(_screenshotStrings.previousMonth),
+    );
+    // Align the calendar header after selecting the day, with its rows below.
+    await tester.ensureVisible(monthHeader);
+    await waitFor(tester, monthHeader.hitTestable());
+    expect(day.hitTestable(), findsOneWidget);
+    await waitFor(
+      tester,
+      find
+          .descendant(
+            of: calendar,
+            matching: find.byTooltip(_screenshotStrings.removeFavorite),
+          )
+          .hitTestable()
+          .first,
+    );
     await capture('04-history');
 
     await unmount();
     await tester.pumpWidget(app());
     await openPdfs([selection.first]);
-    await chooseMenuItem(tester, find.byTooltip('文書の操作'), 'ページを整理');
+    await chooseMenuItem(
+      tester,
+      find.byTooltip(_screenshotStrings.documentActions),
+      _screenshotStrings.organizePages,
+    );
     for (final index in [0, 1]) {
       final page = find.byKey(ValueKey('organizer-page-$index')).hitTestable();
       await waitFor(tester, page);
       await tap(tester, page);
     }
-    await waitFor(tester, find.text('3 ページ · 2 選択'));
+    await waitFor(
+      tester,
+      find.text(_screenshotStrings.organizerSelection(_organizerPageCount, 2)),
+    );
     await capture('05-organizer');
 
     await unmount();

@@ -111,7 +111,7 @@ class SignatureStore {
     HandwrittenSignature.validate(signature.aspectRatio, signature.strokes);
     await _update((library) {
       if (library.entries.length >= maxEntries) {
-        throw StateError('署名は10件まで保存できます');
+        throw StateError('signature_count_limit');
       }
       return SignatureLibrary(
         entries: [signature, ...library.entries],
@@ -150,7 +150,7 @@ class SignatureStore {
           }),
         );
         if (bytes.length > maxFileBytes) {
-          throw StateError('署名の保存容量を超えました');
+          throw StateError('signature_storage_limit');
         }
         await temporary.writeAsBytes(bytes, flush: true);
         await temporary.rename(file.path);

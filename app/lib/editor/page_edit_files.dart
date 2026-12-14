@@ -55,13 +55,13 @@ Future<void> writeBackVerifiedPdf(
   await access.writeBack(documentKey, path, expectedOriginal: expectedOriginal);
 }
 
-String pdfName(String name) {
+String pdfName(String name, {required String fallback}) {
   final sanitized = name.trim().replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_');
   final base = sanitized
       .replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '')
       .trim();
   if (base.isEmpty) {
-    return '文書.pdf';
+    return fallback;
   }
   return '$base.pdf';
 }
@@ -70,18 +70,19 @@ String pdfName(String name) {
 /// equal display names cannot overwrite an earlier export.
 Future<PickedDocument> createPdf(
   String name,
-  Future<void> Function(String path) write,
-) async {
+  Future<void> Function(String path) write, {
+  required String fallback,
+}) async {
   final support = await getApplicationSupportDirectory();
   final outputs = await Directory('${support.path}/pdf-outputs')
       .create(recursive: true);
   final directory = await outputs.createTemp('output-');
-  final file = File('${directory.path}/${pdfName(name)}');
+  final file = File('${directory.path}/${pdfName(name, fallback: fallback)}');
   try {
     await write(file.path);
     return PickedDocument(
       documentKey: file.uri.toString(),
-      displayName: pdfName(name),
+      displayName: pdfName(name, fallback: fallback),
     );
   } catch (_) {
     await directory.delete(recursive: true);
@@ -89,14 +90,18 @@ Future<PickedDocument> createPdf(
   }
 }
 
-Future<PickedDocument> savePdfCopy(PdfSaveOptions options, File source) async {
+Future<PickedDocument> savePdfCopy(
+  PdfSaveOptions options,
+  File source, {
+  required String fallback,
+}) async {
   if (options.destination == PdfSaveDestination.library) {
     final root = await conversionLibraryRoot();
     final store = LibraryStore(IoLibraryFileSystem(root));
     final relative = await store.importPdf(
       source.path,
       '',
-      pdfName(options.name),
+      pdfName(options.name, fallback: fallback),
     );
     return PickedDocument(
       documentKey: File('${root.path}/$relative').uri.toString(),
@@ -105,7 +110,7 @@ Future<PickedDocument> savePdfCopy(PdfSaveOptions options, File source) async {
   }
   return createPdf(options.name, (path) async {
     await source.copy(path);
-  });
+  }, fallback: fallback);
 }
 
 Future<int> writePageEdits(

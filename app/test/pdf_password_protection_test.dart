@@ -6,12 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/editor/pdf_password_protection.dart';
 import 'package:pdf_no_app/editor/page_edit_flow.dart';
 import 'package:pdf_no_app/editor/pdf_save_options.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('分割の2件目をキャンセルすると保存済み件数と残りを表示する', (tester) async {
     final attempted = <String>[];
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -41,6 +45,9 @@ void main() {
     PdfSaveOptions? output;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -74,6 +81,9 @@ void main() {
     PdfSaveOptions? output;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -111,6 +121,9 @@ void main() {
     PdfSaveOptions? output;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(

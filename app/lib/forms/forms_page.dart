@@ -9,6 +9,7 @@ import '../annotations/annotation_geometry.dart';
 import '../editor/edit_autosave.dart';
 import '../editor/page_organizer.dart';
 import '../editor/unsaved_edit_dialog.dart';
+import '../l10n/app_localizations.dart';
 import '../src/rust/api/annotation_api.dart';
 import '../src/rust/api/forms_api.dart';
 import 'form_errors.dart';
@@ -49,6 +50,8 @@ class FormsPage<T extends Object> extends StatefulWidget {
 }
 
 class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _transform = TransformationController();
   final _text = TextEditingController();
   final _textFocus = FocusNode();
@@ -206,7 +209,13 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       await action();
     } catch (error) {
       if (mounted) {
-        _message(formErrorMessage(error, fallback: failure));
+        _message(
+          formErrorMessage(
+            AppLocalizations.of(context),
+            error,
+            fallback: failure,
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -253,7 +262,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       if (refresh) await widget.refreshPreview?.call();
     } catch (_) {
       if (mounted) {
-        _message('PDF のプレビューを更新できませんでした。');
+        _message(l10n.pdfPreviewUpdateFailed);
       }
     }
   }
@@ -275,12 +284,12 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
             unawaited(
               _run(() async {
                 await widget.refreshPreview?.call();
-              }, 'PDF のプレビューを更新できませんでした。'),
+              }, l10n.pdfPreviewUpdateFailed),
             );
           }
         });
       }
-    }, 'フォーム入力を自動保存できませんでした。');
+    }, l10n.formAutosaveFailed);
     return _dirty;
   }
 
@@ -292,7 +301,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     if (_hasTextInput) {
       if (_isComposing(_text.value)) {
         setState(() {
-          _textError = '文字変換を確定してください。';
+          _textError = l10n.finishTextComposition;
         });
         return false;
       }
@@ -300,7 +309,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
       final max = field.maxLen;
       if (field.kind == 'text' && max != null && pdfTextLength(value) > max) {
         setState(() {
-          _textError = '$max 文字以内で入力してください。';
+          _textError = l10n.formCharacterLimit(max);
         });
         return false;
       }
@@ -362,11 +371,11 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
 
   void _tap(_Target target) {
     if (_fields[target.field].readOnly) {
-      _message('読み取り専用の欄です');
+      _message(l10n.readOnlyField);
       return;
     }
     if (!_supported(target)) {
-      _message('この種類の欄は未対応です');
+      _message(l10n.unsupportedFieldType);
       return;
     }
     unawaited(
@@ -384,7 +393,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         if (kind == 'checkbox' || kind == 'radio') {
           await _changeButton(target);
         }
-      }, '入力を反映できませんでした。'),
+      }, l10n.applyFormInputFailed),
     );
   }
 
@@ -394,7 +403,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         if (await _commitInput() && mounted) {
           _open(target, page: page);
         }
-      }, '入力を反映できませんでした。'),
+      }, l10n.applyFormInputFailed),
     );
   }
 
@@ -439,7 +448,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
               child: ListView(
                 shrinkWrap: true,
                 children: [
-                  const ListTile(title: Text('未入力の必須欄')),
+                  ListTile(title: Text(l10n.missingRequiredFields)),
                   for (final (index, field) in missing)
                     ListTile(
                       title: Text(field.name),
@@ -448,7 +457,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                     ),
                   TextButton(
                     onPressed: () => Navigator.pop(context, -1),
-                    child: const Text('未入力のまま保存'),
+                    child: Text(l10n.saveIncompleteForm),
                   ),
                 ],
               ),
@@ -470,7 +479,9 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
               });
               _scheduleViewportUpdate(target);
               _message(
-                _fields[choice].readOnly ? '読み取り専用の欄です' : 'この種類の欄は未対応です',
+                _fields[choice].readOnly
+                    ? l10n.readOnlyField
+                    : l10n.unsupportedFieldType,
               );
             }
             return;
@@ -486,7 +497,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         if (mounted) {
           Navigator.pop(context, result);
         }
-      }, 'フォームを保存できませんでした。'),
+      }, l10n.saveFormFailed),
     );
   }
 
@@ -509,14 +520,14 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
   }
 
   String _kindLabel(FormFieldDto field) => switch (field.kind) {
-    'text' => 'テキスト',
-    'checkbox' => 'チェックボックス',
-    'radio' => 'ラジオボタン',
-    'combo' => 'コンボボックス',
-    'list' => 'リスト',
-    'signature' => '署名',
-    'button' => 'ボタン',
-    _ => '不明な種類',
+    'text' => l10n.textFieldType,
+    'checkbox' => l10n.checkboxFieldType,
+    'radio' => l10n.radioFieldType,
+    'combo' => l10n.comboFieldType,
+    'list' => l10n.listFieldType,
+    'signature' => l10n.signatureFieldType,
+    'button' => l10n.buttonFieldType,
+    _ => l10n.unknownFieldType,
   };
 
   String _optionLabel(FormFieldDto field, String value) =>
@@ -526,22 +537,27 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
           ?.displayName ??
       value;
 
-  String _valueLabel(
-    _Target target,
-    FormFieldDto field,
-  ) => switch (field.kind) {
-    'text' when field.password && !_empty(field) => '入力済み',
-    'text' => _empty(field) ? '未入力' : field.textValue!,
-    'checkbox' => field.checked == true ? 'チェック済み' : '未チェック',
-    'radio' when target.widget < field.options.length =>
-      '${field.options[target.widget].displayName}、'
-          '${field.selected.contains(field.options[target.widget].exportValue) ? '選択済み' : '未選択'}',
-    'combo' || 'list' =>
-      field.selected.isEmpty
-          ? '未選択'
-          : field.selected.map((value) => _optionLabel(field, value)).join('、'),
-    _ => '未入力',
-  };
+  String _valueLabel(_Target target, FormFieldDto field) =>
+      switch (field.kind) {
+        'text' when field.password && !_empty(field) => l10n.fieldFilled,
+        'text' => _empty(field) ? l10n.fieldEmpty : field.textValue!,
+        'checkbox' =>
+          field.checked == true ? l10n.fieldChecked : l10n.fieldUnchecked,
+        'radio' when target.widget < field.options.length =>
+          l10n.formRadioValue(
+            field.options[target.widget].displayName,
+            field.selected.contains(field.options[target.widget].exportValue)
+                ? l10n.fieldSelected
+                : l10n.fieldUnselected,
+          ),
+        'combo' || 'list' =>
+          field.selected.isEmpty
+              ? l10n.fieldUnselected
+              : field.selected
+                    .map((value) => _optionLabel(field, value))
+                    .join(l10n.listSeparator),
+        _ => l10n.fieldEmpty,
+      };
 
   Rect get _pageRect =>
       Alignment.center.inscribe(_display, Offset.zero & _viewport);
@@ -660,9 +676,9 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         label: [
           field.name,
           _kindLabel(field),
-          if (field.required_) '必須',
-          if (field.readOnly) '読み取り専用',
-        ].join('、'),
+          if (field.required_) l10n.fieldRequired,
+          if (field.readOnly) l10n.fieldReadOnly,
+        ].join(l10n.listSeparator),
         value: _valueLabel(target, field),
         onTap: _busy ? null : () => _tap(target),
         child: Stack(
@@ -755,7 +771,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           children: [
             Text(
-              field.required_ ? '${field.name}（必須）' : field.name,
+              field.required_ ? l10n.requiredFieldName(field.name) : field.name,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -766,15 +782,15 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                   onPressed: _busy || previous == null
                       ? null
                       : () => _move(previous),
-                  child: const Text('前へ'),
+                  child: Text(l10n.previous),
                 ),
                 TextButton(
                   onPressed: _busy || next == null ? null : () => _move(next),
-                  child: const Text('次へ'),
+                  child: Text(l10n.next),
                 ),
                 TextButton(
                   onPressed: _busy ? null : () => _move(null),
-                  child: const Text('完了'),
+                  child: Text(l10n.done),
                 ),
               ],
             ),
@@ -799,7 +815,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                       required isFocused,
                       required maxLength,
                     }) => max != null && max > 0
-                    ? Text('${pdfTextLength(_text.text)} / $max')
+                    ? Text(l10n.counter(pdfTextLength(_text.text), max))
                     : null,
                 inputFormatters: [
                   TextInputFormatter.withFunction((oldValue, newValue) {
@@ -826,7 +842,9 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                   }),
                 ],
                 decoration: InputDecoration(
-                  labelText: field.kind == 'combo' ? '自由入力' : '入力',
+                  labelText: field.kind == 'combo'
+                      ? l10n.freeTextInput
+                      : l10n.input,
                   errorText: _textError,
                 ),
                 onEditingComplete: () {
@@ -842,8 +860,8 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                   field.kind == 'radio'
                       ? _valueLabel(target, field)
                       : field.checked == true
-                      ? 'チェックを外す'
-                      : 'チェックする',
+                      ? l10n.uncheck
+                      : l10n.check,
                 ),
               ),
             if (field.kind == 'combo' || field.kind == 'list')
@@ -887,7 +905,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
     }
     if (_hasTextInput && _isComposing(_text.value)) {
       setState(() {
-        _textError = '文字変換を確定してください。';
+        _textError = l10n.finishTextComposition;
       });
       return;
     }
@@ -899,7 +917,7 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
             checked ? [option.exportValue] : [],
           ),
         ),
-        '選択を反映できませんでした。',
+        l10n.applyFormSelectionFailed,
       ),
     );
   }
@@ -922,12 +940,12 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
         actions: [
           if (widget.canOverwrite)
             IconButton(
-              tooltip: '上書き保存',
+              tooltip: l10n.overwriteSave,
               onPressed: _busy ? null : () => _save(asCopy: false),
               icon: const Icon(Icons.save_outlined),
             ),
           IconButton(
-            tooltip: '別名で保存',
+            tooltip: l10n.saveUnderNewName,
             onPressed: _busy ? null : () => _save(asCopy: true),
             icon: const Icon(Icons.save_as_outlined),
           ),
@@ -947,15 +965,15 @@ class _FormsPageState<T extends Object> extends State<FormsPage<T>> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: '前のページ',
+                      tooltip: l10n.previousPage,
                       onPressed: _busy || _page == 0
                           ? null
                           : () => _move(null, page: _page - 1),
                       icon: const Icon(Icons.chevron_left),
                     ),
-                    Text('${_page + 1} / ${widget.pages.length}'),
+                    Text(l10n.counter(_page + 1, widget.pages.length)),
                     IconButton(
-                      tooltip: '次のページ',
+                      tooltip: l10n.nextPage,
                       onPressed: _busy || _page + 1 == widget.pages.length
                           ? null
                           : () => _move(null, page: _page + 1),
