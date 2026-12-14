@@ -275,11 +275,17 @@ void main() {
     await tester.tap(find.bySemanticsLabel(RegExp('^$name、')));
     await tester.pumpAndSettle();
 
+    // 200% では入力シートがスクロールし、入力欄へのフォーカスで項目名が
+    // 画面外へ送られることがあるため、確認前に表示位置まで戻す。
     final label = find.text('$name（必須）');
+    await tester.ensureVisible(label);
+    await tester.pumpAndSettle();
     expect(label.hitTestable(), findsOneWidget);
     expect(tester.getSize(label).width, greaterThan(260));
     for (final button in ['前へ', '次へ', '完了']) {
       final finder = find.widgetWithText(TextButton, button);
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
       expect(finder.hitTestable(), findsOneWidget);
       expect(
         tester.getTopLeft(finder).dy,
