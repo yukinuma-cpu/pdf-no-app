@@ -146,7 +146,7 @@ jobs:
           manifest-path: app/rust/Cargo.toml
           command: check
           arguments: --all-features
-          command-arguments: --config core/deny.toml advisories
+          command-arguments: advisories
 
   result:
     name: Rust CI result
