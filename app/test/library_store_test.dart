@@ -143,9 +143,8 @@ void main() {
     expect(reopenedView.page, 4);
     await documents.remove(reopenedView, last: true)();
 
-    final restored = await documents.restore((await snapshots.load())!);
-    expect(restored.unavailable, isEmpty);
-    final restoredView = restored.workspace.allViews.single;
+    final restored = documents.restore((await snapshots.load())!);
+    final restoredView = restored.allViews.single;
     expect(restoredView.documentKey, key);
     expect(restoredView.page, 4);
     expect(documents.title(key), 'new.pdf');

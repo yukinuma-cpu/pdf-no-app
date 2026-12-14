@@ -1,3 +1,4 @@
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/editor/pdf_action_messages.dart';
@@ -37,6 +38,13 @@ Future<void> _choose(WidgetTester tester, String from, String to) async {
 }
 
 void main() {
+  test('imposition content limit has a user-facing message', () {
+    expect(
+      pdfEditRestriction(AnyhowException('imposition_content_limit: limit')),
+      contains('面付けできるページ内容の容量を超えました'),
+    );
+  });
+
   testWidgets('加工結果を閉じる前に破棄を確認する', (tester) async {
     await _open(tester, (context) async {
       await showImpositionResult(

@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/app_services.dart';
+import 'package:pdf_no_app/documents/document_opener.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
+import 'package:pdf_no_app/platform/file_access.dart';
 import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/ui/workspace_view.dart';
 import 'package:pdf_no_app/workspace/workspace.dart';
@@ -26,7 +29,108 @@ class _MemoryStore extends JsonWorkspaceStore {
   Future<void> save(WorkspaceSnapshot snapshot) async => writes.add(snapshot);
 }
 
+class _DelayedFileAccess extends FakeFileAccess {
+  final requests = <String>[];
+  int picks = 0;
+  Future<OpenedDocument> Function(String)? onOpen;
+
+  @override
+  Future<OpenedDocument> openForRead(String key) {
+    requests.add(key);
+    return onOpen?.call(key) ?? super.openForRead(key);
+  }
+
+  Future<OpenedDocument> openLocal(String key) => super.openForRead(key);
+
+  @override
+  Future<List<PickedDocument>> pickPdfs({bool multiple = true}) {
+    picks++;
+    return super.pickPdfs(multiple: multiple);
+  }
+}
+
 void main() {
+  const backupKey = 'content://documents/backup';
+  const reviewTitle = '前回の保存が中断されました';
+
+  testWidgets('offers backup review when opening a PDF times out', (
+    tester,
+  ) async {
+    final access = _DelayedFileAccess()
+      ..onOpen = (_) async {
+        throw TimeoutException('PDF open timed out');
+      }
+      ..nextSelection = [
+        const PickedDocument(documentKey: backupKey, displayName: 'Backup.pdf'),
+      ]
+      ..pendingWriteBackReviews.add(backupKey);
+    await tester.pumpWidget(
+      PdfNoApp(
+        services: AppServices(
+          history: InMemoryHistoryRepository(),
+          fileAccess: access,
+          settings: InMemorySettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    await tester.pumpAndSettle();
+    expect(find.text(reviewTitle), findsOneWidget);
+    expect(find.text('バックアップを書き出す'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
+    expect(find.text('PDFを開けませんでした。'), findsNothing);
+  });
+
+  for (final needsReview in [true, false]) {
+    testWidgets('workspace read error offers backup review ($needsReview)', (
+      tester,
+    ) async {
+      final access = _DelayedFileAccess()
+        ..onOpen = (_) async => throw PlatformException(code: 'not_found');
+      if (needsReview) access.pendingWriteBackReviews.add(backupKey);
+      final ids = counterIdGen();
+      final store = _MemoryStore()
+        ..saved = WorkspaceSnapshot(
+          Workspace.empty(ids).openDocument(backupKey, ids),
+          {backupKey: 'Backup.pdf'},
+        );
+      await tester.pumpWidget(
+        PdfNoApp(
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            fileAccess: access,
+            settings: InMemorySettingsStore(),
+            workspaceStore: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('続きから（1 タブ）'));
+      await tester.pumpAndSettle();
+      expect(find.text('PDFを読み込めませんでした。'), findsOneWidget);
+      expect(find.text('再試行'), findsOneWidget);
+      final review = find.text('バックアップを確認');
+      expect(review, findsOneWidget);
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+
+      if (needsReview) {
+        expect(find.text(reviewTitle), findsOneWidget);
+        expect(find.text('バックアップを書き出す'), findsOneWidget);
+        await tester.tap(find.text('閉じる'));
+      } else {
+        expect(find.text(reviewTitle), findsNothing);
+        expect(find.text('確認が必要なバックアップはありません。'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
+
   test('round trips split, floating state, positions and focus', () async {
     final dir = await Directory.systemTemp.createTemp('workspace-store');
     addTearDown(() => dir.delete(recursive: true));
@@ -63,57 +167,102 @@ void main() {
     }
   });
 
-  test(
-    'drops inaccessible views and shares history and read handles',
-    () async {
-      final access = FakeFileAccess();
-      final uri = Uri.file('/tmp/available.pdf', windows: false);
-      final key = uri.toString();
-      access.files[uri.toFilePath()] = Uint8List(0);
-      final history = InMemoryHistoryRepository();
-      final documents = WorkspaceDocuments(
-        AppServices(
-          history: history,
-          fileAccess: access,
-          settings: InMemorySettingsStore(),
-        ),
-      );
-      final ids = counterIdGen();
-      const revoked = 'content://revoked';
-      const deleted = 'file:///deleted.pdf';
-      final workspace = Workspace.empty(ids)
-          .openDocument(key, ids, page: 3, zoom: 2)
-          .splitFocused(SplitAxis.horizontal, ids, page: 5)
-          .addFloating(revoked, ids)
-          .openDocument(revoked, ids)
-          .addFloating(deleted, ids);
-      final result = await documents.restore(
-        WorkspaceSnapshot(workspace, {
-          key: 'Available.pdf',
-          revoked: 'Revoked.pdf',
-          deleted: 'Deleted.pdf',
-        }),
-      );
-      expect(result.unavailable, ['Revoked.pdf', 'Deleted.pdf']);
-      expect(result.workspace.floats, isEmpty);
-      expect(
-        result.workspace.groupById(result.workspace.focusedGroupId),
-        isNotNull,
-      );
-      final views = result.workspace.allViews.toList();
-      expect(views.map((view) => view.page), [3, 5]);
-      expect(await documents.path(views[1]), uri.toFilePath());
-      // 起動時の復元だけでは履歴に載せない。ワークスペースを開いた時点で1回だけ記録する。
-      expect(await history.timeline(limit: 10), isEmpty);
-      await documents.recordRestored(result.workspace);
-      await documents.recordRestored(result.workspace);
-      expect(await history.timeline(limit: 10), hasLength(1));
-      await documents.remove(views[0], last: false)();
-      expect(access.openHandles, hasLength(1));
-      await documents.remove(views[1], last: true)();
-      expect(access.openHandles, isEmpty);
-    },
-  );
+  test('keeps view positions and retries a temporary read failure', () async {
+    final access = _DelayedFileAccess();
+    final uri = Uri.file('/tmp/available.pdf', windows: false);
+    final key = uri.toString();
+    access.files[uri.toFilePath()] = Uint8List(0);
+    access.onOpen = (_) async =>
+        throw PlatformException(code: 'download_required');
+    final history = InMemoryHistoryRepository();
+    final documents = WorkspaceDocuments(
+      AppServices(
+        history: history,
+        fileAccess: access,
+        settings: InMemorySettingsStore(),
+      ),
+    );
+    final ids = counterIdGen();
+    final workspace = Workspace.empty(ids)
+        .openDocument(key, ids, page: 3, zoom: 2)
+        .splitFocused(SplitAxis.horizontal, ids, page: 5)
+        .addFloating(key, ids);
+    final restored = documents.restore(
+      WorkspaceSnapshot(workspace, {key: 'Available.pdf'}),
+    );
+    expect(restored, same(workspace));
+    expect(access.requests, isEmpty);
+    expect(await history.timeline(limit: 10), isEmpty);
+    final views = restored.allViews.toList();
+    await expectLater(
+      documents.path(views.first),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(views.first.page, 3);
+    expect(views.first.savedZoom, 2);
+    expect(restored.floats, hasLength(1));
+    await documents.recordRestored(restored);
+    await documents.recordRestored(restored);
+    expect(await history.timeline(limit: 10), hasLength(1));
+
+    access.onOpen = null;
+    await documents.retry(views.first);
+    expect(await documents.path(views.first), uri.toFilePath());
+    expect(await documents.path(views[1]), uri.toFilePath());
+    expect(access.requests, [key, key]);
+    expect(access.openHandles, hasLength(1));
+    await documents.remove(views.first, last: false)();
+    await documents.remove(views.last, last: false)();
+    expect(access.openHandles, hasLength(1));
+    await documents.remove(views[1], last: true)();
+    expect(access.openHandles, isEmpty);
+  });
+
+  testWidgets('a timed-out view releases its late handle after retry', (
+    tester,
+  ) async {
+    final access = _DelayedFileAccess();
+    final pending = Completer<OpenedDocument>();
+    access.onOpen = (_) => pending.future;
+    final uri = Uri.file('/tmp/available.pdf', windows: false);
+    final key = uri.toString();
+    access.files[uri.toFilePath()] = Uint8List(0);
+    final opener = DocumentOpener(
+      access,
+      readTimeout: const Duration(seconds: 1),
+    );
+    final documents = WorkspaceDocuments(
+      AppServices(
+        history: InMemoryHistoryRepository(),
+        fileAccess: access,
+        settings: InMemorySettingsStore(),
+        opener: opener,
+      ),
+    );
+    final ids = counterIdGen();
+    final workspace = Workspace.empty(ids).openDocument(key, ids);
+    final view = documents
+        .restore(WorkspaceSnapshot(workspace, {}))
+        .allViews
+        .single;
+    final timedOut = expectLater(
+      documents.path(view),
+      throwsA(isA<TimeoutException>()),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await timedOut;
+
+    access.onOpen = null;
+    await documents.retry(view);
+    expect(await documents.path(view), uri.toFilePath());
+    final late = await access.openLocal(key);
+    pending.complete(late);
+    await tester.pump();
+    expect(access.openHandles, hasLength(1));
+    expect(access.openHandles.containsKey(late.handleId), isFalse);
+    await documents.remove(view, last: true)();
+    expect(access.openHandles, isEmpty);
+  });
 
   testWidgets('debounces to the newest snapshot and supports immediate flush', (
     tester,
@@ -143,7 +292,8 @@ void main() {
   });
 
   testWidgets('home resumes the saved workspace on demand', (tester) async {
-    final access = FakeFileAccess();
+    final access = _DelayedFileAccess()
+      ..onOpen = (_) => Completer<OpenedDocument>().future;
     final uri = Uri.file('/tmp/available.pdf', windows: false);
     final key = uri.toString();
     access.files[uri.toFilePath()] = Uint8List(0);
@@ -168,12 +318,18 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(access.requests, isEmpty);
+    expect(find.text('PDFを開く（複数選択可）').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    await tester.pumpAndSettle();
+    expect(access.picks, 1);
     final resume = find.text('続きから（1 タブ）');
     expect(resume, findsOneWidget);
     expect(find.byType(WorkspacePage), findsNothing);
     await tester.tap(resume);
     await tester.pumpAndSettle();
     expect(find.byType(WorkspacePage), findsOneWidget);
+    expect(access.requests, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(access.openHandles, isEmpty);

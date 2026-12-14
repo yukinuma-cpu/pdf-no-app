@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:in_app_purchase/in_app_purchase.dart' show PurchaseStatus;
 import 'package:in_app_purchase_android/billing_client_wrappers.dart'
@@ -112,6 +114,32 @@ Future<PurchaseController> _controller(
 Future<void> _drain() => Future<void>.delayed(const Duration(milliseconds: 1));
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'iOS gateway maps native sync success, cancellation and failure',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('pdfnoapp/entitlements');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final gateway = StorePurchaseGateway();
+
+      for (final synced in [true, false, null]) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'sync');
+          if (synced == null) throw PlatformException(code: 'sync_failed');
+          return synced;
+        });
+        final result = await gateway.restorePurchases();
+        expect(result.succeeded, synced == true);
+        expect(result.canceled, synced == false);
+      }
+    },
+  );
+
   test(
     'pending grants nothing, later success grants once and completes once',
     () async {
@@ -287,6 +315,7 @@ void main() {
       final gateway = _FakeGateway()
         ..restoreListsAllOwned = false
         ..restoreResult = const StoreRestoreResult.success()
+        ..entitlement = AdRemovalEntitlement.owned
         ..onRestore = () async => restoreCalls++;
       final settings = InMemorySettingsStore()
         ..purchaseSettings = PurchaseSettings(adRemovalPurchased: true);
@@ -338,6 +367,56 @@ void main() {
       );
       expect(controller.message, contains('取り消された'));
     });
+
+    test(
+      'manual restore checks the entitlement after successful sync',
+      () async {
+        final (controller, gateway) = await start(
+          owned: false,
+          entitlement: AdRemovalEntitlement.notFound,
+        );
+        gateway.restoreResult = const StoreRestoreResult.success();
+        gateway.onRestore = () async {
+          expect(gateway.entitlementChecks, 1);
+          gateway.entitlement = AdRemovalEntitlement.owned;
+        };
+
+        await controller.restorePurchases();
+        expect(gateway.entitlementChecks, 2);
+        expect(controller.isAdRemovalPurchased, isTrue);
+      },
+    );
+
+    test(
+      'cancellation, sync failure and empty entitlement are distinct',
+      () async {
+        final (controller, gateway) = await start(
+          owned: false,
+          entitlement: adRemovalEntitlementFromSummary({
+            'active': false,
+            'revoked': false,
+            'unverified': false,
+          }),
+        );
+        gateway.restoreResult = const StoreRestoreResult.canceled();
+        await controller.restorePurchases();
+        expect(controller.message, contains('キャンセル'));
+
+        gateway.restoreResult = const StoreRestoreResult.failure();
+        await controller.restorePurchases();
+        expect(controller.message, PurchaseMessages.restoreFailed);
+        expect(gateway.entitlementChecks, 1);
+
+        gateway.restoreResult = const StoreRestoreResult.success();
+        await controller.restorePurchases();
+        expect(controller.message, contains('復元できる広告削除の購入はありません'));
+        expect(gateway.entitlementChecks, 2);
+
+        gateway.entitlement = AdRemovalEntitlement.unknown;
+        await controller.restorePurchases();
+        expect(controller.message, PurchaseMessages.restoreFailed);
+      },
+    );
 
     test('an owned entitlement at launch is applied', () async {
       final (controller, _) = await start(

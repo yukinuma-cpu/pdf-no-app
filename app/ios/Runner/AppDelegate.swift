@@ -174,6 +174,19 @@ final class EntitlementsChannel {
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "pdfnoapp/entitlements", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
+      if call.method == "sync" {
+        Task { @MainActor in
+          do {
+            try await AppStore.sync()
+            result(true)
+          } catch StoreKitError.userCancelled {
+            result(false)
+          } catch {
+            result(FlutterError(code: "sync_failed", message: nil, details: nil))
+          }
+        }
+        return
+      }
       guard call.method == "productTransactions",
         let productId = (call.arguments as? [String: Any])?["productId"] as? String
       else {
@@ -252,6 +265,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 
   private static let io = DispatchQueue(label: "pdfnoapp.file_access")
+  private static let reads = DispatchQueue(label: "pdfnoapp.file_reads", attributes: .concurrent)
+  private static let readSlots = DispatchSemaphore(value: 2)
+  private let handlesLock = NSLock()
   private static let maxIncomingDocuments = 20
   private static let sharedCacheMaxAge: TimeInterval = 7 * 24 * 60 * 60
   private let channel: FlutterMethodChannel
@@ -518,7 +534,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       }
     case "close":
       runIO(result) {
-        self.handles.removeValue(forKey: try self.string("handleId", in: arguments))?.close()
+        let handle = try self.string("handleId", in: arguments)
+        self.handlesLock.lock()
+        let access = self.handles.removeValue(forKey: handle)
+        self.handlesLock.unlock()
+        access?.close()
         return nil
       }
     case "excludeFromBackup":
@@ -540,12 +560,27 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           return self.prefix + key.dropFirst(3)
         }.sorted()
       }
-    case "openForRead", "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
+    case "openForRead":
+      do {
+        let key = try string("documentKey", in: arguments)
+        if key.hasPrefix(prefix) {
+          guard Self.readSlots.wait(timeout: .now()) == .success else {
+            throw AccessError("provider_busy", "File provider workers are busy")
+          }
+          runIO(result, queue: Self.reads) {
+            defer { Self.readSlots.signal() }
+            return try self.open(key)
+          }
+        } else {
+          runIO(result) { try self.open(key) }
+        }
+      } catch {
+        result(Self.flutterError(error))
+      }
+    case "isAccessible", "canWrite", "writeBack", "recoverWriteBack", "forget":
       runIO(result) {
         let key = try self.string("documentKey", in: arguments)
         switch call.method {
-        case "openForRead":
-          return try self.open(key)
         case "isAccessible":
           guard let access = try? self.checkedRead(key) else { return false }
           access.close()
@@ -572,11 +607,18 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
             self.defaults.removeObject(forKey: try self.storageKey(key))
           }
         case "recoverWriteBack":
-          return try self.hasPendingWrite(key) ? "needs_review" : nil
+          return try self.recoverWriteBack(key)
         default:
           break
         }
         return nil
+      }
+    case "copyWriteBackBackup":
+      runIO(result) {
+        let key = try self.string("documentKey", in: arguments)
+        let path = try self.string("directory", in: arguments)
+        let directory = try Self.appFile(URL(fileURLWithPath: path, isDirectory: true))
+        return try self.copyWriteBackBackup(key, to: directory)
       }
     default:
       result(FlutterMethodNotImplemented)
@@ -590,8 +632,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return value
   }
 
-  private func runIO(_ result: @escaping FlutterResult, _ operation: @escaping () throws -> Any?) {
-    Self.io.async {
+  private func runIO(
+    _ result: @escaping FlutterResult, queue: DispatchQueue = FileAccessChannel.io,
+    _ operation: @escaping () throws -> Any?
+  ) {
+    queue.async {
       let response: Any?
       do {
         response = try operation()
@@ -1015,7 +1060,9 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       throw AccessError("shared_copy_missing", "Shared PDF copy does not exist")
     }
     let handle = UUID().uuidString
+    handlesLock.lock()
     handles[handle] = access
+    handlesLock.unlock()
     return ["path": access.url.path, "handleId": handle]
   }
 
@@ -1045,15 +1092,19 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     return support.appendingPathComponent("writeback-" + id, isDirectory: true)
   }
 
-  private func hasPendingWrite(_ key: String) throws -> Bool {
-    let support = try writeBackSupport()
-    let directory = backupDirectory(key, in: support)
+  private func readWriteBackMetadata(_ key: String, in directory: URL) -> WriteBackMetadata? {
     let metadataURL = directory.appendingPathComponent("metadata.json")
     if let data = try? Data(contentsOf: metadataURL),
       let metadata = try? JSONDecoder().decode(WriteBackMetadata.self, from: data),
       metadata.documentKey == key {
-      return true
+      return metadata
     }
+    return nil
+  }
+
+  private func hasPendingWrite(_ key: String) throws -> Bool {
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
     // A missing or damaged manifest cannot authorize clearing a known backup.
     if files.fileExists(atPath: directory.path) { return true }
     // Legacy UUID directories have no key. Keep access while any legacy original remains.
@@ -1063,6 +1114,55 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         UUID(uuidString: String(name.dropFirst("writeback-".count))) != nil &&
         files.fileExists(atPath: url.appendingPathComponent("original.pdf").path)
     }
+  }
+
+  private func recoverWriteBack(_ key: String) throws -> String? {
+    guard try hasPendingWrite(key) else { return nil }
+    let support = try writeBackSupport()
+    let directory = backupDirectory(key, in: support)
+    guard let metadata = readWriteBackMetadata(key, in: directory),
+          let access = try? acquire(key)
+    else { return "needs_review" }
+    defer { access.close() }
+
+    var matches = false
+    func inspect(_ url: URL) {
+      matches = Self.matchesWriteBack(url, original: metadata.original, candidate: metadata.candidate)
+    }
+    if access.scoped {
+      var error: NSError?
+      NSFileCoordinator().coordinate(readingItemAt: access.url, options: [],
+                                     error: &error, byAccessor: inspect)
+      if error != nil { return "needs_review" }
+    } else {
+      inspect(access.url)
+    }
+    guard matches else { return "needs_review" }
+    do {
+      try files.removeItem(at: directory)
+    } catch {
+      return "needs_review"
+    }
+    return try hasPendingWrite(key) ? "needs_review" : nil
+  }
+
+  static func matchesWriteBack(_ url: URL, original: Fingerprint, candidate: Fingerprint) -> Bool {
+    guard let current = try? fingerprint(url) else { return false }
+    return current == original || current == candidate
+  }
+
+  private func copyWriteBackBackup(_ key: String, to directory: URL) throws -> Bool {
+    let pending = backupDirectory(key, in: try writeBackSupport())
+    let backup = pending.appendingPathComponent("original.pdf")
+    guard let metadata = readWriteBackMetadata(key, in: pending) else { return false }
+    let snapshot = directory.appendingPathComponent("original-backup.pdf")
+    return try Self.copyVerifiedBackup(backup, to: snapshot, expected: metadata.original)
+  }
+
+  static func copyVerifiedBackup(_ backup: URL, to snapshot: URL, expected: Fingerprint) throws -> Bool {
+    guard (try? fingerprint(backup)) == expected else { return false }
+    try FileManager.default.copyItem(at: backup, to: snapshot)
+    return try fingerprint(snapshot) == expected
   }
 
   private func requireResolved(_ key: String) throws {
@@ -1127,17 +1227,18 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try backupDirectory.setResourceValues(values)
-    try files.copyItem(at: original, to: backup)
-    try synchronize(backup)
-    guard try Self.fingerprint(backup) == before else {
-      throw AccessError("original_changed", "The original PDF changed during editing")
-    }
     let metadataURL = backupDirectory.appendingPathComponent("metadata.json")
     let metadata = WriteBackMetadata(documentKey: key, original: before, candidate: candidate)
     try JSONEncoder().encode(metadata).write(to: metadataURL, options: .atomic)
     try synchronize(metadataURL)
     try synchronize(backupDirectory, directory: true)
     try synchronize(support, directory: true)
+    try files.copyItem(at: original, to: backup)
+    try synchronize(backup)
+    guard try Self.fingerprint(backup) == before else {
+      throw AccessError("original_changed", "The original PDF changed during editing")
+    }
+    try synchronize(backupDirectory, directory: true)
 
     var replacementStarted = false
     do {

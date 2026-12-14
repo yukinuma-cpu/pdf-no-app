@@ -70,6 +70,12 @@ class FakeFileAccess implements FileAccessApi {
   Future<void> exportPdf(String sourcePath) async {}
 
   @override
+  Future<bool> copyWriteBackBackup(
+    String documentKey,
+    String directory,
+  ) async => false;
+
+  @override
   Future<void> writeBack(
     String documentKey,
     String sourcePath, {

@@ -12,6 +12,10 @@ use crate::geometry::{
 
 const ANNOT_FLAG_HIDDEN: i64 = 1 << 1;
 
+// Leave room on mobile for the source document, decoder buffers and output objects.
+const MAX_PAGE_CONTENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_JOB_CONTENT_BYTES: usize = 64 * 1024 * 1024;
+
 pub(crate) struct FlattenedAnnotation {
     pub(crate) xobj_id: ObjectId,
     pub(crate) matrix: [f64; 6],
@@ -30,6 +34,7 @@ pub(crate) struct ImpositionBuilder {
     ids: HashMap<ObjectId, ObjectId>,
     appearance_ids: HashMap<ObjectId, ObjectId>,
     pending: Vec<(ObjectId, ObjectId)>,
+    remaining_content_bytes: usize,
     pub(crate) excluded_annotations: usize,
     pub(crate) flattened_annotations: usize,
 }
@@ -51,6 +56,7 @@ impl ImpositionBuilder {
             ids: HashMap::new(),
             appearance_ids: HashMap::new(),
             pending: Vec::new(),
+            remaining_content_bytes: MAX_JOB_CONTENT_BYTES,
             excluded_annotations: 0,
             flattened_annotations: 0,
         })
@@ -274,9 +280,13 @@ impl ImpositionBuilder {
         }
 
         let streams = collect_content_streams(source, page)?;
+        let limit = MAX_PAGE_CONTENT_BYTES.min(self.remaining_content_bytes);
         match streams.as_slice() {
             [] => Ok(Stream::new(dict, Vec::new())),
             [single] => {
+                if single.content.len() > limit {
+                    return Err(EditError::ImpositionContentLimit);
+                }
                 // Single stream: copy raw bytes and stream-decoding entries intact
                 // so any supported or uncommon filter is preserved without re-encoding.
                 if let Ok(filter) = single.dict.get(b"Filter") {
@@ -299,23 +309,14 @@ impl ImpositionBuilder {
                     )?;
                     dict.set("DecodeParms", decode_parms);
                 }
+                self.remaining_content_bytes -= single.content.len();
                 Ok(Stream::new(dict, single.content.clone()))
             }
             multiple => {
                 // Multi-stream /Contents array: decompress each part and join
                 // with newlines into a single Form XObject stream.
-                let mut combined = Vec::new();
-                for (index, stream) in multiple.iter().enumerate() {
-                    if index > 0 {
-                        combined.push(b'\n');
-                    }
-                    if stream.dict.has(b"Filter") {
-                        let decoded = stream.decompressed_content().map_err(invalid)?;
-                        combined.extend_from_slice(&decoded);
-                    } else {
-                        combined.extend_from_slice(&stream.content);
-                    }
-                }
+                let combined = join_content_streams(multiple, limit)?;
+                self.remaining_content_bytes -= combined.len();
                 let mut form = Stream::new(dict, combined);
                 if form.content.len() >= 512 {
                     let _ = form.compress();
@@ -478,6 +479,39 @@ pub(crate) struct SheetPlacement<'a> {
     pub(crate) cell_h: f64,
 }
 
+fn join_content_streams(streams: &[&Stream], limit: usize) -> Result<Vec<u8>, EditError> {
+    let mut combined = Vec::new();
+    for (index, stream) in streams.iter().enumerate() {
+        let separator = usize::from(index > 0);
+        let remaining = (limit - combined.len())
+            .checked_sub(separator)
+            .ok_or(EditError::ImpositionContentLimit)?;
+        let decoded;
+        let content = if stream.dict.has(b"Filter") {
+            decoded =
+                stream
+                    .decompressed_content_with_limit(remaining)
+                    .map_err(|error| match error {
+                        lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded {
+                            ..
+                        }) => EditError::ImpositionContentLimit,
+                        _ => invalid(error),
+                    })?;
+            decoded.as_slice()
+        } else {
+            stream.content.as_slice()
+        };
+        if content.len() > remaining {
+            return Err(EditError::ImpositionContentLimit);
+        }
+        if separator != 0 {
+            combined.push(b'\n');
+        }
+        combined.extend_from_slice(content);
+    }
+    Ok(combined)
+}
+
 fn collect_content_streams<'a>(
     source: &'a Document,
     page: &'a Dictionary,
@@ -595,4 +629,50 @@ fn remap_references(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_pages_share_one_content_budget() -> Result<(), EditError> {
+        let mut source = Document::with_version("1.7");
+        let root = source.add_object(dictionary! { "Type" => "Catalog" });
+        source.trailer.set("Root", root);
+        let stream = source.add_object(Stream::new(Dictionary::new(), b"q Q".to_vec()));
+        let page = source.add_object(dictionary! {
+            "Type" => "Page",
+            "MediaBox" => vec![0, 0, 100, 100].into_iter().map(Object::from).collect::<Vec<_>>(),
+            "Contents" => vec![Object::Reference(stream), Object::Reference(stream)],
+        });
+        let mut builder = ImpositionBuilder::new(&source)?;
+        builder.remaining_content_bytes = 13;
+        builder.prepare_source_page(&source, page)?;
+        assert_eq!(builder.remaining_content_bytes, 6);
+        assert!(matches!(
+            builder.prepare_source_page(&source, page),
+            Err(EditError::ImpositionContentLimit)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn joined_content_counts_decoded_and_raw_bytes_and_separator() -> Result<(), lopdf::Error> {
+        let raw = Stream::new(Dictionary::new(), b"q".to_vec());
+        let mut encoded = Stream::new(Dictionary::new(), vec![b' '; 512]);
+        encoded.compress()?;
+        assert!(encoded.dict.has(b"Filter"));
+        let streams = [&raw, &encoded];
+        assert!(matches!(join_content_streams(&streams, 514), Ok(bytes) if bytes.len() == 514));
+        assert!(matches!(
+            join_content_streams(&streams, 513),
+            Err(EditError::ImpositionContentLimit)
+        ));
+        assert!(matches!(
+            join_content_streams(&[&raw, &raw], 2),
+            Err(EditError::ImpositionContentLimit)
+        ));
+        Ok(())
+    }
 }

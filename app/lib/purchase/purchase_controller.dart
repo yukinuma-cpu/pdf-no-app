@@ -189,23 +189,31 @@ class PurchaseController extends ChangeNotifier {
       final result = await gateway.restorePurchases();
       await Future<void>.delayed(Duration.zero);
       await _eventQueue;
+      if (result.canceled) {
+        if (userRequested) _setMessage('購入の復元をキャンセルしました。');
+        return;
+      }
       if (!result.succeeded || _restoreFailed) {
         if (userRequested) _setMessage(PurchaseMessages.restoreFailed);
         return;
       }
-      if (_restoreSawAds) {
-        if (userRequested) _setMessage('広告削除を復元しました。');
+      if (!gateway.restoreListsAllOwned) {
+        // A foreground check started before sync can still be in flight.
+        await _entitlementCheck;
+        final entitlement = await refreshEntitlement();
+        if (userRequested) {
+          _setMessage(switch (entitlement) {
+            AdRemovalEntitlement.owned when _localSettings.adRemovalPurchased =>
+              '広告削除は有効です。応援（チップ）は復元できません。',
+            AdRemovalEntitlement.revoked || AdRemovalEntitlement.notFound =>
+              '復元できる広告削除の購入はありません。応援（チップ）は復元できません。',
+            _ => PurchaseMessages.restoreFailed,
+          });
+        }
         return;
       }
-      if (!gateway.restoreListsAllOwned) {
-        final entitlement = await refreshEntitlement();
-        if (userRequested && entitlement != AdRemovalEntitlement.revoked) {
-          _setMessage(
-            _localSettings.adRemovalPurchased
-                ? '広告削除は有効です。応援（チップ）は復元できません。'
-                : '復元できる広告削除の購入はありません。応援（チップ）は復元できません。',
-          );
-        }
+      if (_restoreSawAds) {
+        if (userRequested) _setMessage('広告削除を復元しました。');
         return;
       }
       final next = _localSettings.copyWith(adRemovalPurchased: false);

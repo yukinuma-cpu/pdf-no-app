@@ -41,6 +41,38 @@ class _SharedCopyFileAccess extends FakeFileAccess {
 }
 
 void main() {
+  testWidgets('home menu offers privacy policy without ads', (tester) async {
+    const policyUrl = 'https://example.com/privacy';
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      PdfNoApp(
+        privacyPolicyUrl: policyUrl,
+        services: AppServices(
+          history: InMemoryHistoryRepository(),
+          fileAccess: FakeFileAccess(),
+          settings: InMemorySettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('その他'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('プライバシーポリシー'));
+    await tester.pumpAndSettle();
+    expect(launches.single.method, 'launch');
+    expect(launches.single.arguments['url'], policyUrl);
+    expect(launches.single.arguments['useSafariVC'], isFalse);
+  });
+
   test('workspace records one session and restores the final page', () async {
     final files = FakeFileAccess();
     final uri = Uri.file('/tmp/a.pdf', windows: false);
@@ -64,7 +96,6 @@ void main() {
     final split = single.splitFocused(SplitAxis.horizontal, ids);
     final first = split.allViews.first;
     final second = split.allViews.last.copyWith(page: 4);
-    documents.addShared(second);
     expect(await documents.path(second), uri.toFilePath());
     expect(await history.timeline(limit: 10), hasLength(1));
     await documents.remove(first, last: false)();

@@ -79,6 +79,7 @@ class WorkspacePage extends StatefulWidget {
     required this.onDisplayChanged,
     this.readPdfDirection = core.pdfReadingDirection,
     this.passwords,
+    this.onReviewBackup,
     this.openPdf = openViewerPdf,
   });
 
@@ -90,6 +91,7 @@ class WorkspacePage extends StatefulWidget {
   final Future<void> Function(DisplaySettings) onDisplayChanged;
   final PdfDirectionReader readPdfDirection;
   final Map<String, ViewerPassword>? passwords;
+  final Future<void> Function(BuildContext, String)? onReviewBackup;
   final OpenViewerPdf openPdf;
 
   @override
@@ -199,14 +201,6 @@ class WorkspacePageState extends State<WorkspacePage>
     }
     setState(() => _w = w);
     widget.onChanged(w);
-  }
-
-  void _addViews(Workspace next) {
-    final existing = _w.allViews.map((view) => view.id).toSet();
-    for (final view in next.allViews) {
-      if (!existing.contains(view.id)) widget.documents.addShared(view);
-    }
-    _set(next);
   }
 
   Future<bool> openIncoming(
@@ -626,19 +620,19 @@ class WorkspacePageState extends State<WorkspacePage>
                           child: const Text('画像として書き出し'),
                         ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.splitFocused(SplitAxis.horizontal, widget.ids),
                         ),
                         child: const Text('左右に分割'),
                       ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.splitFocused(SplitAxis.vertical, widget.ids),
                         ),
                         child: const Text('上下に分割'),
                       ),
                       PopupMenuItem(
-                        value: () => _addViews(
+                        value: () => _set(
                           _w.addFloating(focused?.documentKey, widget.ids),
                         ),
                         child: const Text('フローティングで開く'),
@@ -1099,6 +1093,13 @@ class WorkspacePageState extends State<WorkspacePage>
                       revision: revision,
                       view: active,
                       path: widget.documents.path(active),
+                      onReviewBackup: widget.onReviewBackup,
+                      onRetry: () async {
+                        await widget.documents.retry(active);
+                        if (mounted) {
+                          setState(() => _bindings.remove(active.documentKey));
+                        }
+                      },
                       password: _passwords.putIfAbsent(
                         active.documentKey,
                         ViewerPassword.new,
@@ -1242,6 +1243,8 @@ class _DocumentView extends StatefulWidget {
     super.key,
     required this.view,
     required this.path,
+    required this.onRetry,
+    required this.onReviewBackup,
     required this.password,
     required this.openPdf,
     required this.requestPassword,
@@ -1255,6 +1258,8 @@ class _DocumentView extends StatefulWidget {
 
   final ViewState view;
   final Future<String> path;
+  final Future<void> Function() onRetry;
+  final Future<void> Function(BuildContext, String)? onReviewBackup;
   final ViewerPassword password;
   final OpenViewerPdf openPdf;
   final Future<String?> Function(bool) requestPassword;
@@ -1386,7 +1391,7 @@ class _DocumentViewState extends State<_DocumentView> {
     onPageChanged: (_) => _queuePosition(),
     errorBannerBuilder: (_, error, _, _) => error is ViewerPasswordCancelled
         ? const SizedBox.shrink()
-        : const Center(child: Text('PDFを読み込めませんでした。')),
+        : _readError(),
     textSelectionParams: const PdfTextSelectionParams(),
     customizeContextMenuItems: (_, items) {
       for (var i = 0; i < items.length; i++) {
@@ -1589,13 +1594,33 @@ class _DocumentViewState extends State<_DocumentView> {
     super.dispose();
   }
 
+  Widget _readError({VoidCallback? onRetry}) {
+    final reviewBackup = widget.onReviewBackup;
+    final key = widget.view.documentKey;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('PDFを読み込めませんでした。'),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: const Text('再試行')),
+          if (reviewBackup != null && Uri.tryParse(key)?.scheme != 'file')
+            TextButton(
+              onPressed: () => reviewBackup(context, key),
+              child: const Text('バックアップを確認'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder(
       future: widget.path,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return const Center(child: Text('PDFを読み込めませんでした。'));
+          return _readError(onRetry: widget.onRetry);
         }
         final localPath = snapshot.data;
         if (localPath == null) {

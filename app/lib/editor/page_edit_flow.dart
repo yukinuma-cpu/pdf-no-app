@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,28 +64,82 @@ Future<bool?> checkPdfWriteAccess(
   FileAccessApi access,
   String documentKey,
 ) async {
-  final recovery = await access.recoverWriteBack(documentKey);
-  if (!context.mounted) {
+  if (await reviewPendingWriteBack(context, access, documentKey) ||
+      !context.mounted) {
     return null;
   }
+  return access.canWrite(documentKey);
+}
+
+Future<bool> reviewPendingWriteBack(
+  BuildContext context,
+  FileAccessApi access,
+  String documentKey,
+) async {
+  final recovery = await access.recoverWriteBack(documentKey);
+  if (!context.mounted) {
+    return false;
+  }
   if (recovery == WriteBackRecoveryResult.needsReview) {
-    await showDialog<void>(
+    final export = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: const Text('前回の保存が中断されました'),
-        content: const Text('元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。'),
+        content: const Text('バックアップを確認し、別のファイルとして書き出せます。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('閉じる'),
           ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('バックアップを書き出す'),
+          ),
         ],
       ),
     );
-    return null;
+    if (export == true && context.mounted) {
+      await _exportWriteBackBackup(context, access, documentKey);
+    }
+    return true;
   }
-  return access.canWrite(documentKey);
+  return false;
+}
+
+Future<void> _exportWriteBackBackup(
+  BuildContext context,
+  FileAccessApi access,
+  String documentKey,
+) async {
+  Directory? directory;
+  String? message;
+  try {
+    directory = await (await getTemporaryDirectory()).createTemp(
+      'writeback-export-',
+    );
+    if (await access.copyWriteBackBackup(documentKey, directory.path)) {
+      if (!context.mounted) return;
+      await access.exportPdf('${directory.path}/original-backup.pdf');
+      message = 'バックアップを書き出しました。';
+    } else {
+      message = '書き出せるバックアップを確認できませんでした。';
+    }
+  } on PlatformException catch (error) {
+    if (error.code != 'cancelled') message = 'バックアップを書き出せませんでした。';
+  } on FileSystemException {
+    message = 'バックアップを書き出せませんでした。';
+  } finally {
+    try {
+      await directory?.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      debugPrint('バックアップの一時コピーの削除: $error');
+    }
+  }
+  if (context.mounted && message != null) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
 }
 
 Future<OrganizerResult?> organizePdf(
@@ -265,6 +320,15 @@ Future<OrganizerResult?> organizePdf(
               notifyExcludedWidgets(excluded);
             }
           },
+          inspectExport: (pages) async {
+            late List<OmittedPageAnnotation> omissions;
+            await writePageEdits(source.path, history.edits, (editor) async {
+              omissions = await editor.omittedPageAnnotations(
+                pages: Uint32List.fromList(pages),
+              );
+            });
+            return omissions;
+          },
           onExtract: (pages, options) async {
             final output = await directory.createTemp('extract-');
             try {
@@ -425,14 +489,22 @@ Future<PickedDocument?> pickAndMergePdfs(
   if (accepted != true || !context.mounted) {
     return null;
   }
-  final inputs = <OpenedDocument>[];
+  final temporary = await getTemporaryDirectory();
+  final directory = await temporary.createTemp('merge-');
+  final paths = <String>[];
+  final omissions = <OmittedPageAnnotation>[];
   try {
     for (final item in order) {
-      final input = await access.openForRead(item.documentKey);
-      inputs.add(input);
+      final input = File('${directory.path}/${paths.length}.pdf');
+      await copyPdfForEditing(access, item.documentKey, input);
+      paths.add(input.path);
       try {
         final editor = await EditorSession.open(path: input.path);
-        editor.dispose();
+        try {
+          omissions.addAll(await editor.omittedPageAnnotations());
+        } finally {
+          editor.dispose();
+        }
       } catch (error) {
         final message = pdfEditRestriction(error);
         if (message == null) rethrow;
@@ -447,16 +519,18 @@ Future<PickedDocument?> pickAndMergePdfs(
       }
       if (!context.mounted) return null;
     }
+    if (!context.mounted) return null;
+    if (!await confirmOmittedPageAnnotations(context, omissions) ||
+        !context.mounted) {
+      return null;
+    }
     final name = await askPdfName(context, '結合.pdf');
     if (name == null || !context.mounted) return null;
     return await createPdf(
       name,
-      (output) => mergePdfs(
-        paths: inputs.map((input) => input.path).toList(),
-        output: output,
-      ),
+      (output) => mergePdfs(paths: paths, output: output),
     );
   } finally {
-    await Future.wait(inputs.map((input) => access.close(input.handleId)));
+    await directory.delete(recursive: true);
   }
 }

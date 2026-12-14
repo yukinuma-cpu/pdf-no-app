@@ -58,6 +58,34 @@ final class WriteBackRecoveryTests: XCTestCase {
   private let externalBytes = Data("external update".utf8)
   private enum Failure: Error { case replace, verify, rollback }
 
+  func testPendingWriteMatchesOnlyKnownReadableContent() throws {
+    try withDocuments { original, before, candidate in
+      for (contents, expected) in [(beforeBytes, true), (candidateBytes, true), (externalBytes, false)] {
+        try contents.write(to: original)
+        XCTAssertEqual(FileAccessChannel.matchesWriteBack(
+          original, original: before, candidate: candidate
+        ), expected)
+      }
+      try FileManager.default.removeItem(at: original)
+      XCTAssertFalse(FileAccessChannel.matchesWriteBack(
+        original, original: before, candidate: candidate
+      ))
+    }
+  }
+
+  func testExportCopiesOnlyTheVerifiedBackup() throws {
+    try withDocuments { backup, before, _ in
+      let snapshot = backup.deletingLastPathComponent().appendingPathComponent("export.pdf")
+      XCTAssertTrue(try FileAccessChannel.copyVerifiedBackup(backup, to: snapshot, expected: before))
+      XCTAssertEqual(try Data(contentsOf: snapshot), beforeBytes)
+      XCTAssertEqual(try Data(contentsOf: backup), beforeBytes)
+      try FileManager.default.removeItem(at: snapshot)
+      try externalBytes.write(to: backup)
+      XCTAssertFalse(try FileAccessChannel.copyVerifiedBackup(backup, to: snapshot, expected: before))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: snapshot.path))
+    }
+  }
+
   func testFailedReplacementKeepsUnchangedOriginal() throws {
     try withDocuments { original, before, candidate in
       XCTAssertThrowsError(try FileAccessChannel.replaceAndVerify(

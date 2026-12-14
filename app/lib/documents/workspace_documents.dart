@@ -27,7 +27,21 @@ class WorkspaceDocuments {
   final _unrecorded = <String>{};
 
   String title(String key) => _names[key] ?? key;
-  Future<String> path(ViewState view) => _reads[view.id]!.path;
+  Future<String> path(ViewState view) => (_reads[view.id] ??= _ViewRead(
+    services.opener.acquire(view.documentKey),
+    _sessions[view.documentKey],
+  )).path;
+
+  Future<void> retry(ViewState view) async {
+    final read = _reads[view.id];
+    if (read == null) return;
+    try {
+      await read.path;
+    } on Exception {
+      if (identical(_reads[view.id], read)) _reads.remove(view.id);
+    }
+  }
+
   Object? revision(String key) => _revisions[key];
 
   Future<Future<void> Function()> reload(
@@ -96,8 +110,19 @@ class WorkspaceDocuments {
       if (_unrecorded.remove(key)) _unrecorded.add(target.documentKey);
     }
     for (final view in views) {
-      _reads[view.id] = _ViewRead(acquired[view.id]!, _reads[view.id]?.openId);
-      await _releaseRelocated(view.documentKey);
+      final previous = _reads[view.id];
+      _reads[view.id] = _ViewRead(
+        acquired[view.id]!,
+        _sessions[changes[view.documentKey]!.documentKey],
+      );
+      if (previous != null) {
+        try {
+          await previous.path;
+          await _releaseRelocated(view.documentKey);
+        } on Exception {
+          // A failed acquire has no handle to release.
+        }
+      }
     }
     return workspace.mapViews((view) {
       final target = changes[view.documentKey];
@@ -116,41 +141,12 @@ class WorkspaceDocuments {
     }
   }
 
-  Future<({Workspace workspace, List<String> unavailable})> restore(
-    WorkspaceSnapshot snapshot,
-  ) async {
-    var workspace = snapshot.workspace;
-    final unavailable = <String>[];
-    final groups = <String, List<ViewState>>{};
-    for (final view in workspace.allViews) {
-      (groups[view.documentKey] ??= []).add(view);
-    }
-    for (final MapEntry(key: key, value: views) in groups.entries) {
-      final name = snapshot.names[key] ?? key;
-      final String localPath;
-      try {
-        localPath = await services.opener.acquire(key);
-      } on Exception {
-        unavailable.add(name);
-        for (final view in views) {
-          workspace = workspace.closeView(view.id);
-        }
-        continue;
-      }
-      // 履歴への記録は、利用者が実際にワークスペースを開くまで遅らせる
-      // （起動のたびに未閲覧の文書が履歴に載らないように）。
-      _sessions[key] = null;
+  Workspace restore(WorkspaceSnapshot snapshot) {
+    for (final key in snapshot.workspace.openDocumentKeys) {
       _unrecorded.add(key);
-      _names[key] = name;
-      _reads[views.first.id] = _ViewRead(
-        Future.value(localPath),
-        _sessions[key],
-      );
-      for (final view in views.skip(1)) {
-        addShared(view);
-      }
+      _names[key] = snapshot.names[key] ?? key;
     }
-    return (workspace: workspace, unavailable: unavailable);
+    return snapshot.workspace;
   }
 
   /// 復元後まだ履歴に記録していない文書を記録し、各ビューに openId を割り当てる。
@@ -211,11 +207,6 @@ class WorkspaceDocuments {
     }
   }
 
-  void addShared(ViewState view) {
-    final key = view.documentKey;
-    _reads[view.id] = _ViewRead(services.opener.acquire(key), _sessions[key]);
-  }
-
   void schedulePosition(ViewState view, {required void Function() onError}) {
     final openId = _reads[view.id]?.openId;
     if (openId == null) return;
@@ -246,30 +237,39 @@ class WorkspaceDocuments {
   /// Returns cleanup to run after the removed PDF viewer has unmounted.
   Future<void> Function() remove(ViewState view, {required bool last}) {
     final read = _reads.remove(view.id);
+    final openId = read?.openId ?? _sessions[view.documentKey];
     Future<void>? pendingPosition;
     if (last) {
-      _positionTimers.remove(read?.openId)?.cancel();
-      pendingPosition = _positionWrites.remove(read?.openId);
+      _positionTimers.remove(openId)?.cancel();
+      pendingPosition = _positionWrites.remove(openId);
       _names.remove(view.documentKey);
       _revisions.remove(view.documentKey);
       _sessions.remove(view.documentKey);
+      _unrecorded.remove(view.documentKey);
     }
     final closedAt = services.clock().millisecondsSinceEpoch;
     return () async {
-      if (read == null) return;
-      await read.path;
+      var acquired = false;
+      if (read != null) {
+        try {
+          await read.path;
+          acquired = true;
+        } on Exception {
+          // A failed acquire has no handle to release.
+        }
+      }
       try {
-        if (last && read.openId != null) {
+        if (last && openId != null) {
           await pendingPosition;
           await services.history.recordClose(
-            openId: read.openId!,
+            openId: openId,
             nowMs: closedAt,
             lastPage: view.page,
             lastZoom: view.zoom,
           );
         }
       } finally {
-        await services.opener.release(view.documentKey);
+        if (acquired) await services.opener.release(view.documentKey);
         if (last && Uri.tryParse(view.documentKey)?.scheme == 'file') {
           await services.fileAccess.forget(view.documentKey);
         }

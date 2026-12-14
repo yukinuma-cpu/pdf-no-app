@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../annotations/annotation_geometry.dart';
 import '../editor/page_edit_files.dart';
+import '../editor/page_edit_flow.dart';
 import '../editor/pdf_action_messages.dart';
 import '../home/settings_store.dart';
 import '../editor/edit_autosave.dart';
@@ -34,20 +35,10 @@ Future<FormEditResult?> editForms(
   FormSession? session;
   ValueNotifier<PdfDocument>? preview;
   try {
-    final writable = restored == null && await access.canWrite(documentKey);
-    final recovery = restored == null
-        ? await access.recoverWriteBack(documentKey)
-        : WriteBackRecoveryResult.resolved;
-    if (recovery == WriteBackRecoveryResult.needsReview) {
-      if (context.mounted) {
-        await _notice(
-          context,
-          '前回の保存が中断されました',
-          '元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。',
-        );
-      }
-      return null;
-    }
+    final writable = restored == null
+        ? await checkPdfWriteAccess(context, access, documentKey)
+        : false;
+    if (writable == null || !context.mounted) return null;
 
     final temporary = await getTemporaryDirectory();
     final working = directory = await temporary.createTemp('forms-');

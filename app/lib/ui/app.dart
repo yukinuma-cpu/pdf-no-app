@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../ads/ad_gateway.dart';
 import '../ads/ads_controller.dart';
@@ -32,9 +33,14 @@ import 'pdf_password.dart';
 import 'workspace_view.dart';
 
 class PdfNoApp extends StatefulWidget {
-  const PdfNoApp({super.key, required this.services});
+  const PdfNoApp({
+    super.key,
+    required this.services,
+    this.privacyPolicyUrl = const String.fromEnvironment('PRIVACY_POLICY_URL'),
+  });
 
   final AppServices services;
+  final String privacyPolicyUrl;
 
   @override
   State<PdfNoApp> createState() => _PdfNoAppState();
@@ -94,6 +100,7 @@ class _PdfNoAppState extends State<PdfNoApp> {
         services: widget.services,
         display: _display,
         onDisplayChanged: _saveDisplay,
+        privacyPolicyUrl: widget.privacyPolicyUrl,
       ),
     );
   }
@@ -105,11 +112,13 @@ class HomePage extends StatefulWidget {
     required this.services,
     required this.display,
     required this.onDisplayChanged,
+    this.privacyPolicyUrl = '',
   });
 
   final AppServices services;
   final ValueNotifier<DisplaySettings> display;
   final Future<void> Function(DisplaySettings) onDisplayChanged;
+  final String privacyPolicyUrl;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -187,6 +196,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       unawaited(_drainIncoming());
       return;
     }
+    final workspace = _documents.restore(snapshot);
+    _restoredIds
+      ..addAll(workspace.nodeIds)
+      ..addAll(workspace.allViews.map((view) => view.id));
+    setState(() {
+      _workspace = workspace;
+      _restoring = false;
+      _canResume = true;
+      _recent = _history.recentDocuments(limit: 8);
+    });
     var autoRestore = false;
     try {
       autoRestore = await widget.services.settings.loadAutoRestoreWorkspace();
@@ -194,27 +213,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       debugPrint('workspace startup setting: $error');
     }
     if (!mounted) return;
-    final result = await _documents.restore(snapshot);
-    if (!mounted) {
-      _releaseViews(result.workspace);
-      return;
-    }
-    _restoredIds
-      ..addAll(result.workspace.nodeIds)
-      ..addAll(result.workspace.allViews.map((view) => view.id));
-    setState(() {
-      _workspace = result.workspace;
-      _restoring = false;
-      _canResume = _workspace.allViews.isNotEmpty;
-      _recent = _history.recentDocuments(limit: 8);
-    });
-    if (result.unavailable.isNotEmpty) {
-      _saveWorkspace();
-      _notice(
-        '${result.unavailable.length} 件の文書を開けませんでした。\n'
-        '${result.unavailable.join('、')}',
-      );
-    }
     if (autoRestore && _canResume) {
       try {
         autoRestore = (await _editDrafts)?.isNotEmpty != true;
@@ -223,7 +221,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     }
     if (!mounted) return;
-    if (autoRestore && _canResume) {
+    if (autoRestore && _canResume && !_opening) {
       _workspaceTransitioning = true;
       await _showWorkspace();
     } else {
@@ -481,6 +479,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               'permission_lost',
               'not_found',
               'provider_timeout',
+              'provider_busy',
               'download_required',
               'shared_copy_failed',
               'open_failed',
@@ -606,13 +605,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         } on PlatformException catch (error) {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
-          } else {
+          } else if (!await _reviewFailedOpen(document, error) && mounted) {
             _fileError(error);
           }
-        } catch (_) {
+        } catch (error) {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
-          } else {
+          } else if (!await _reviewFailedOpen(document, error) && mounted) {
             _notice('PDFを開けませんでした。');
           }
         }
@@ -630,6 +629,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _refreshRecent();
         if (_incomingQueue.isNotEmpty) unawaited(_drainIncoming());
       }
+    }
+  }
+
+  Future<bool> _reviewFailedOpen(PickedDocument document, Object error) async {
+    if (!mounted ||
+        error is ViewerPasswordCancelled ||
+        (error is PlatformException && error.code == 'cancelled')) {
+      return false;
+    }
+    try {
+      return await reviewPendingWriteBack(
+        context,
+        widget.services.fileAccess,
+        document.documentKey,
+      );
+    } catch (_) {
+      return false;
     }
   }
 
@@ -686,6 +702,24 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           onDisplayChanged: widget.onDisplayChanged,
           onChanged: _workspaceChanged,
           passwords: _passwords,
+          onReviewBackup: (context, documentKey) async {
+            var message = '確認が必要なバックアップはありません。';
+            try {
+              if (await reviewPendingWriteBack(
+                context,
+                widget.services.fileAccess,
+                documentKey,
+              )) {
+                return;
+              }
+            } catch (_) {
+              message = 'バックアップを確認できませんでした。';
+            }
+            if (context.mounted) {
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(message)));
+            }
+          },
         ),
       ),
     );
@@ -730,6 +764,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       debugPrint('ad privacy options failed: $error\n$stack');
       if (mounted) _notice('広告のプライバシー設定を開けませんでした。');
     }
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    final uri = Uri.tryParse(widget.privacyPolicyUrl);
+    try {
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.host.isNotEmpty &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (error) {
+      debugPrint('Privacy policy launch failed: $error');
+    }
+    if (mounted) _notice('プライバシーポリシーを開けませんでした。');
   }
 
   void _showLicenses() => showLicensePage(
@@ -938,6 +987,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       ),
                       _HomeMenu.blank => unawaited(_createBlankPdf()),
                       _HomeMenu.purchases => unawaited(_openPurchases()),
+                      _HomeMenu.privacyPolicy => unawaited(
+                        _openPrivacyPolicy(),
+                      ),
                       _HomeMenu.licenses => _showLicenses(),
                     },
                     itemBuilder: (_) => [
@@ -964,6 +1016,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         child: ListTile(
                           leading: Icon(Icons.favorite_border),
                           title: Text('広告を削除・応援'),
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: _HomeMenu.privacyPolicy,
+                        child: ListTile(
+                          leading: Icon(Icons.privacy_tip_outlined),
+                          title: Text('プライバシーポリシー'),
                         ),
                       ),
                       const PopupMenuItem(
@@ -1278,4 +1337,4 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   }
 }
 
-enum _HomeMenu { merge, images, blank, purchases, licenses }
+enum _HomeMenu { merge, images, blank, purchases, privacyPolicy, licenses }
