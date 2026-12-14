@@ -84,6 +84,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('前回の保存が中断されました'), findsOneWidget);
+      expect(find.text('バックアップを書き出す'), findsOneWidget);
       expect(find.byType(PageOrganizer), findsNothing);
       expect(access.readCalls, 0);
       await tester.tap(find.text('閉じる'));

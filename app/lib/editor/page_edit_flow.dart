@@ -63,28 +63,82 @@ Future<bool?> checkPdfWriteAccess(
   FileAccessApi access,
   String documentKey,
 ) async {
-  final recovery = await access.recoverWriteBack(documentKey);
-  if (!context.mounted) {
+  if (await reviewPendingWriteBack(context, access, documentKey) ||
+      !context.mounted) {
     return null;
   }
+  return access.canWrite(documentKey);
+}
+
+Future<bool> reviewPendingWriteBack(
+  BuildContext context,
+  FileAccessApi access,
+  String documentKey,
+) async {
+  final recovery = await access.recoverWriteBack(documentKey);
+  if (!context.mounted) {
+    return false;
+  }
   if (recovery == WriteBackRecoveryResult.needsReview) {
-    await showDialog<void>(
+    final export = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: const Text('前回の保存が中断されました'),
-        content: const Text('元のファイルとアプリ内のバックアップを残しています。内容を確認してから、もう一度開いてください。'),
+        content: const Text('バックアップを確認し、別のファイルとして書き出せます。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('閉じる'),
           ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('バックアップを書き出す'),
+          ),
         ],
       ),
     );
-    return null;
+    if (export == true && context.mounted) {
+      await _exportWriteBackBackup(context, access, documentKey);
+    }
+    return true;
   }
-  return access.canWrite(documentKey);
+  return false;
+}
+
+Future<void> _exportWriteBackBackup(
+  BuildContext context,
+  FileAccessApi access,
+  String documentKey,
+) async {
+  Directory? directory;
+  String? message;
+  try {
+    directory = await (await getTemporaryDirectory()).createTemp(
+      'writeback-export-',
+    );
+    if (await access.copyWriteBackBackup(documentKey, directory.path)) {
+      if (!context.mounted) return;
+      await access.exportPdf('${directory.path}/original-backup.pdf');
+      message = 'バックアップを書き出しました。';
+    } else {
+      message = '書き出せるバックアップを確認できませんでした。';
+    }
+  } on PlatformException catch (error) {
+    if (error.code != 'cancelled') message = 'バックアップを書き出せませんでした。';
+  } on FileSystemException {
+    message = 'バックアップを書き出せませんでした。';
+  } finally {
+    try {
+      await directory?.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      debugPrint('バックアップの一時コピーの削除: $error');
+    }
+  }
+  if (context.mounted && message != null) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
 }
 
 Future<OrganizerResult?> organizePdf(
