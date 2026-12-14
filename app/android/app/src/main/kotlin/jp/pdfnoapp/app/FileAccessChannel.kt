@@ -39,7 +39,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -62,6 +66,12 @@ internal class FileAccessChannel(
 
         // Serialize access even across activity/engine recreation.
         private val io = Executors.newSingleThreadExecutor()
+        private val incomingProviders = providerWorkers()
+        private val readProviders = providerWorkers()
+
+        internal fun providerWorkers() = ThreadPoolExecutor(
+            2, 2, 0, TimeUnit.SECONDS, SynchronousQueue(),
+        )
         private val incomingTimeouts: ScheduledExecutorService =
             Executors.newSingleThreadScheduledExecutor()
 
@@ -99,7 +109,6 @@ internal class FileAccessChannel(
         }
     }
 
-    private class AccessError(val code: String, message: String) : IOException(message)
     private data class Fingerprint(val size: Long, val digest: String)
     private data class Journal(
         val original: Fingerprint,
@@ -118,7 +127,8 @@ internal class FileAccessChannel(
     private val incomingChannel = MethodChannel(messenger, "pdfnoapp/incoming")
     private val pendingIncoming = mutableListOf<Map<String, Any?>>()
     private var incomingListening = false
-    private val descriptors = mutableMapOf<String, ParcelFileDescriptor>()
+    private val descriptors = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    private val disposed = AtomicBoolean(false)
     private var pendingPicker: MethodChannel.Result? = null
     private var pendingScan: MethodChannel.Result? = null
     private var pickingImages = false
@@ -140,9 +150,24 @@ internal class FileAccessChannel(
     }
 
     fun receiveIncomingUris(uris: List<Uri>, intentFlags: Int, limitExceeded: Boolean) {
-        io.execute {
+        runProvider<List<Map<String, Any?>>>(
+            incomingProviders,
+            complete = { output ->
+                publishIncoming(output.getOrElse { listOf(mapOf("errorCode" to errorCode(it))) })
+            },
+            discard = { items ->
+                items.forEach { item ->
+                    val key = item["documentKey"] as? String
+                    if (key != null && Uri.parse(key).scheme == "file") {
+                        val file = localDocument(Uri.parse(key))
+                        if (isReadOnlySharedCache(file)) file.delete()
+                    }
+                }
+            },
+        ) { expired ->
             val items = mutableListOf<Map<String, Any?>>()
             for (uri in uris.take(MAX_INCOMING_DOCUMENTS)) {
+                if (expired()) break
                 val item = try {
                     incomingDocument(uri, intentFlags)
                 } catch (error: Exception) {
@@ -158,7 +183,7 @@ internal class FileAccessChannel(
             if (limitExceeded || uris.size > MAX_INCOMING_DOCUMENTS) {
                 items.add(mapOf("errorCode" to "limit_exceeded"))
             }
-            main.post { publishIncoming(items) }
+            items
         }
     }
 
@@ -183,6 +208,7 @@ internal class FileAccessChannel(
     }
 
     fun dispose() {
+        disposed.set(true)
         channel.setMethodCallHandler(null)
         incomingChannel.setMethodCallHandler(null)
         pendingPicker?.error("cancelled", "Picker closed", null)
@@ -207,6 +233,12 @@ internal class FileAccessChannel(
         }
         if (call.method == "exportPdf") {
             export(call, result)
+            return
+        }
+        if (call.method in setOf("openForRead", "isAccessible", "canWrite") &&
+            call.argument<String>("documentKey")?.let { Uri.parse(it).scheme == "content" } == true
+        ) {
+            runProviderRead(result) { documentOperation(call) }
             return
         }
         when (call.method) {
@@ -248,6 +280,40 @@ internal class FileAccessChannel(
             else -> error("Unexpected file access operation")
         }
     }
+
+    private fun errorCode(error: Throwable): String = when (error) {
+        is AccessError -> error.code
+        is SecurityException -> "permission_lost"
+        is FileNotFoundException -> "not_found"
+        else -> "io_error"
+    }
+
+    private fun <T> runProvider(
+        workers: ThreadPoolExecutor,
+        complete: (Result<T>) -> Unit,
+        discard: (T) -> Unit,
+        timeoutSeconds: Long = INCOMING_PROVIDER_TIMEOUT_SECONDS,
+        action: (() -> Boolean) -> T,
+    ) = runProviderRequest(
+        workers, main, disposed, TimeUnit.SECONDS.toMillis(timeoutSeconds),
+        complete, discard, action,
+    )
+
+    private fun runProviderRead(
+        result: MethodChannel.Result,
+        action: (() -> Boolean) -> Any?,
+    ) = runProvider(
+        readProviders,
+        timeoutSeconds = 10,
+        complete = { output ->
+            output.fold(result::success) { result.error(errorCode(it), it.message, null) }
+        },
+        discard = { value ->
+            val handle = (value as? Map<*, *>)?.get("handleId") as? String
+            if (handle != null) descriptors.remove(handle)?.close()
+        },
+        action = action,
+    )
 
     private fun argument(call: MethodCall, key: String): String =
         call.argument<String>(key) ?: throw AccessError("io_error", "Missing " + key)
@@ -376,7 +442,7 @@ internal class FileAccessChannel(
             result.error("cancelled", "スキャンをキャンセルしました。", null)
             return
         }
-        runIo(result) {
+        runProviderRead(result) {
             try {
                 val pages = if (resultCode == Activity.RESULT_OK) {
                     GmsDocumentScanningResult.fromActivityResultIntent(data)?.pages
@@ -422,10 +488,14 @@ internal class FileAccessChannel(
                 }
             }
         }
-        runIo(result) {
+        runProviderRead(result) { expired ->
             if (uris.isEmpty()) throw AccessError("cancelled", "No PDF selected")
-            if (images) return@runIo readImages(uris)
-            val documents = uris.map { uri -> metadata(uri) }
+            if (images) return@runProviderRead readImages(uris)
+            val documents = uris.map { uri ->
+                if (expired()) throw providerTimeout()
+                metadata(uri)
+            }
+            if (expired()) throw providerTimeout()
             val previous = resolver.persistedUriPermissions.associateBy { it.uri }
             try {
                 uris.forEach { uri ->
@@ -617,9 +687,6 @@ internal class FileAccessChannel(
             timeout.cancel(false)
         }
     }
-
-    private fun providerTimeout() =
-        AccessError("provider_timeout", "The shared file provider timed out")
 
     private fun readImages(
         uris: Collection<Uri>,
@@ -1086,4 +1153,44 @@ internal class FileAccessChannel(
     }
 
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+}
+
+private class AccessError(val code: String, message: String) : IOException(message)
+
+private fun providerTimeout() =
+    AccessError("provider_timeout", "The file provider timed out")
+
+internal fun <T> runProviderRequest(
+    workers: ThreadPoolExecutor,
+    main: Handler,
+    disposed: AtomicBoolean,
+    timeoutMillis: Long,
+    complete: (Result<T>) -> Unit,
+    discard: (T) -> Unit,
+    action: (() -> Boolean) -> T,
+) {
+    val finished = AtomicBoolean(false)
+    val timeout = Runnable {
+        if (finished.compareAndSet(false, true) && !disposed.get()) {
+            complete(Result.failure(providerTimeout()))
+        }
+    }
+    main.postDelayed(timeout, timeoutMillis)
+    try {
+        workers.execute {
+            val output = runCatching { action { finished.get() || disposed.get() } }
+            if (finished.compareAndSet(false, true)) {
+                main.removeCallbacks(timeout)
+                main.post {
+                    if (!disposed.get()) complete(output)
+                    else output.onSuccess { runCatching { discard(it) } }
+                }
+            } else {
+                output.onSuccess { runCatching { discard(it) } }
+            }
+        }
+    } catch (_: RejectedExecutionException) {
+        main.removeCallbacks(timeout)
+        complete(Result.failure(AccessError("provider_busy", "File provider workers are busy")))
+    }
 }

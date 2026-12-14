@@ -64,7 +64,6 @@ void main() {
     final split = single.splitFocused(SplitAxis.horizontal, ids);
     final first = split.allViews.first;
     final second = split.allViews.last.copyWith(page: 4);
-    documents.addShared(second);
     expect(await documents.path(second), uri.toFilePath());
     expect(await history.timeline(limit: 10), hasLength(1));
     await documents.remove(first, last: false)();

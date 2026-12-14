@@ -187,6 +187,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       unawaited(_drainIncoming());
       return;
     }
+    final workspace = _documents.restore(snapshot);
+    _restoredIds
+      ..addAll(workspace.nodeIds)
+      ..addAll(workspace.allViews.map((view) => view.id));
+    setState(() {
+      _workspace = workspace;
+      _restoring = false;
+      _canResume = true;
+      _recent = _history.recentDocuments(limit: 8);
+    });
     var autoRestore = false;
     try {
       autoRestore = await widget.services.settings.loadAutoRestoreWorkspace();
@@ -194,27 +204,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       debugPrint('workspace startup setting: $error');
     }
     if (!mounted) return;
-    final result = await _documents.restore(snapshot);
-    if (!mounted) {
-      _releaseViews(result.workspace);
-      return;
-    }
-    _restoredIds
-      ..addAll(result.workspace.nodeIds)
-      ..addAll(result.workspace.allViews.map((view) => view.id));
-    setState(() {
-      _workspace = result.workspace;
-      _restoring = false;
-      _canResume = _workspace.allViews.isNotEmpty;
-      _recent = _history.recentDocuments(limit: 8);
-    });
-    if (result.unavailable.isNotEmpty) {
-      _saveWorkspace();
-      _notice(
-        '${result.unavailable.length} 件の文書を開けませんでした。\n'
-        '${result.unavailable.join('、')}',
-      );
-    }
     if (autoRestore && _canResume) {
       try {
         autoRestore = (await _editDrafts)?.isNotEmpty != true;
@@ -223,7 +212,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
     }
     if (!mounted) return;
-    if (autoRestore && _canResume) {
+    if (autoRestore && _canResume && !_opening) {
       _workspaceTransitioning = true;
       await _showWorkspace();
     } else {
@@ -481,6 +470,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               'permission_lost',
               'not_found',
               'provider_timeout',
+              'provider_busy',
               'download_required',
               'shared_copy_failed',
               'open_failed',
