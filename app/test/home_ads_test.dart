@@ -59,6 +59,9 @@ class _PurchaseGateway implements PurchaseGateway {
   var entitlement = AdRemovalEntitlement.unknown;
 
   @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => true;
+
+  @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async => entitlement;
 
   void completeAdRemoval() {

@@ -103,6 +103,8 @@ abstract interface class PurchaseGateway {
 
   Future<StoreRestoreResult> restorePurchases();
 
+  Future<bool> verifyTip(StorePurchaseUpdate purchase);
+
   Future<void> completePurchase(StorePurchaseUpdate purchase);
 
   /// Consumes a paid consumable that an earlier run never consumed (Google
@@ -273,8 +275,34 @@ class StorePurchaseGateway implements PurchaseGateway {
     }
   }
 
+  Future<bool> _tipTransaction(
+    String method,
+    StorePurchaseUpdate purchase,
+  ) async {
+    final id = _pendingCompletion[purchase.transactionKey]?.purchaseID;
+    if (id == null) return false;
+    return await _entitlements.invokeMethod<bool>(method, {
+          'productId': purchase.productId,
+          'transactionId': id,
+        }) ==
+        true;
+  }
+
+  @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) =>
+      _tipTransaction('verifyTip', purchase);
+
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        PurchaseProductIds.support.contains(purchase.productId) &&
+        purchase.status == StorePurchaseStatus.purchased) {
+      if (!await _tipTransaction('finishTip', purchase)) {
+        throw StateError('Verified tip is unavailable for completion');
+      }
+      _pendingCompletion.remove(purchase.transactionKey);
+      return;
+    }
     final details = _pendingCompletion[purchase.transactionKey];
     if (details == null) {
       throw StateError('Purchase completion details are unavailable');

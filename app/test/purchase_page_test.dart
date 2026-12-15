@@ -16,6 +16,9 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> Function()? onEntitlementCheck;
 
   @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => true;
+
+  @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
     entitlementChecks++;
     await onEntitlementCheck?.call();
