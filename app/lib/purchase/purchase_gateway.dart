@@ -85,6 +85,8 @@ class StoreProductQuery {
 /// verification failures are [unknown]. A successful empty query is [notFound].
 enum AdRemovalEntitlement { owned, revoked, notFound, unknown }
 
+enum TipVerification { verified, revoked, missing }
+
 class StoreRestoreResult {
   const StoreRestoreResult.success() : succeeded = true, canceled = false;
   const StoreRestoreResult.failure() : succeeded = false, canceled = false;
@@ -103,7 +105,9 @@ abstract interface class PurchaseGateway {
 
   Future<StoreRestoreResult> restorePurchases();
 
-  Future<bool> verifyTip(StorePurchaseUpdate purchase);
+  /// iOS: the state of this exact unfinished StoreKit transaction (tips and
+  /// ad removal). Unverified transactions report [TipVerification.missing].
+  Future<TipVerification> verifyTip(StorePurchaseUpdate purchase);
 
   Future<void> completePurchase(StorePurchaseUpdate purchase);
 
@@ -275,29 +279,32 @@ class StorePurchaseGateway implements PurchaseGateway {
     }
   }
 
-  Future<bool> _tipTransaction(
+  Future<T?> _tipTransaction<T>(
     String method,
     StorePurchaseUpdate purchase,
   ) async {
     final id = _pendingCompletion[purchase.transactionKey]?.purchaseID;
-    if (id == null) return false;
-    return await _entitlements.invokeMethod<bool>(method, {
-          'productId': purchase.productId,
-          'transactionId': id,
-        }) ==
-        true;
+    if (id == null) return null;
+    return _entitlements.invokeMethod<T>(method, {
+      'productId': purchase.productId,
+      'transactionId': id,
+    });
   }
 
   @override
-  Future<bool> verifyTip(StorePurchaseUpdate purchase) =>
-      _tipTransaction('verifyTip', purchase);
+  Future<TipVerification> verifyTip(StorePurchaseUpdate purchase) async =>
+      switch (await _tipTransaction<String>('verifyTip', purchase)) {
+        'verified' => TipVerification.verified,
+        'revoked' => TipVerification.revoked,
+        _ => TipVerification.missing,
+      };
 
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     if (defaultTargetPlatform == TargetPlatform.iOS &&
         PurchaseProductIds.support.contains(purchase.productId) &&
         purchase.status == StorePurchaseStatus.purchased) {
-      if (!await _tipTransaction('finishTip', purchase)) {
+      if (await _tipTransaction<bool>('finishTip', purchase) != true) {
         throw StateError('Verified tip is unavailable for completion');
       }
       _pendingCompletion.remove(purchase.transactionKey);
