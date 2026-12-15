@@ -17,6 +17,7 @@ import 'annotation_errors.dart';
 import 'annotation_geometry.dart';
 import 'annotation_text.dart';
 import 'annotations_page.dart';
+import '../pdf/font_fallback.dart';
 
 typedef AnnotationEditResult = ({PickedDocument? copy});
 
@@ -83,8 +84,7 @@ Future<AnnotationEditResult?> editAnnotations(
           );
     final count = await editing.pageCount();
     await pdfrxFlutterInitialize();
-    Future<PdfDocument> openPreview(String path) =>
-        PdfDocument.openFile(path, useProgressiveLoading: false);
+    Future<PdfDocument> openPreview(String path) => openPdfWithFonts(path);
 
     // Use a separate session to exclude Text appearances from the editor
     // preview while retaining the other PDFium appearances.

@@ -17,6 +17,7 @@ import '../src/rust/api/forms_api.dart';
 import 'form_errors.dart';
 import 'form_store.dart';
 import 'forms_page.dart';
+import '../pdf/font_fallback.dart';
 
 typedef FormEditResult = ({PickedDocument? copy});
 
@@ -85,8 +86,7 @@ Future<FormEditResult?> editForms(
       geometry.dispose();
     }
     await pdfrxFlutterInitialize();
-    Future<PdfDocument> openPreview(String path) =>
-        PdfDocument.openFile(path, useProgressiveLoading: false);
+    Future<PdfDocument> openPreview(String path) => openPdfWithFonts(path);
 
     final current = preview = ValueNotifier(await openPreview(source.path));
     if (pages.isEmpty || pages.length != current.value.pages.length) {

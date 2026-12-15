@@ -25,6 +25,7 @@ import '../workspace/workspace.dart';
 import 'page_layout.dart';
 import 'pdf_password.dart';
 import 'reader_toolbar.dart';
+import '../pdf/font_fallback.dart';
 
 typedef PdfDirectionReader = Future<String?> Function({required String path});
 
@@ -1670,6 +1671,7 @@ class _DocumentViewState extends State<_DocumentView> {
                   widget.requestPassword,
                 ),
                 controller: _controller,
+                fontManager: appPdfFontManager,
                 initialPageNumber: _initialPage,
                 params: _params,
               ),
