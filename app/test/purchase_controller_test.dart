@@ -341,6 +341,35 @@ void main() {
     );
   }
 
+  test('a refund of ad removal finished this run still revokes it', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final gateway = _FakeGateway()..restoreListsAllOwned = false;
+    final settings = _RecordingSettings();
+    final controller = await _controller(gateway, settings: settings);
+    addTearDown(controller.dispose);
+    addTearDown(gateway.close);
+    gateway.entitlement = AdRemovalEntitlement.owned;
+    gateway.emit(
+      PurchaseProductIds.removeAds,
+      StorePurchaseStatus.purchased,
+      'paid',
+    );
+    await _drain();
+    expect(controller.isAdRemovalPurchased, isTrue);
+    expect(gateway.completions, ['key:paid']);
+    gateway.entitlement = AdRemovalEntitlement.revoked;
+    gateway.emit(
+      PurchaseProductIds.removeAds,
+      StorePurchaseStatus.purchased,
+      'paid',
+    );
+    await _drain();
+    expect(controller.isAdRemovalPurchased, isFalse);
+    expect(controller.message, PurchaseMessages.adRemovalRevoked);
+    expect(gateway.completions, ['key:paid']);
+  });
+
   test(
     'a refunded ad removal settles even when the summary is unknown',
     () async {

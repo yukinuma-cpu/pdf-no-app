@@ -363,6 +363,10 @@ class PurchaseController extends ChangeNotifier {
         // later purchases because the native lookup no longer finds it.
         if (_completedThisRun.contains(update.transactionKey) &&
             !gateway.restoreListsAllOwned) {
+          // A later refund of a purchase finished this run still revokes it.
+          if (update.productId == PurchaseProductIds.removeAds) {
+            await _checkEntitlement(grantOwned: false);
+          }
           return;
         }
         _unfinished[update.transactionKey] = update;
@@ -387,8 +391,11 @@ class PurchaseController extends ChangeNotifier {
         // delivery; an older refund of the product must not consume a new
         // payment. The product summary can be inconclusive (unknown) while the
         // exact transaction is a verified refund, so ask about it directly.
+        // A failed revocation write leaves the grant saved; keep the
+        // transaction queued until the revocation is stored.
         revoked =
             entitlement != AdRemovalEntitlement.owned &&
+            !_localSettings.adRemovalPurchased &&
             await gateway.verifyTip(update) == TipVerification.revoked;
         if (_disposed) return;
         if (entitlement != AdRemovalEntitlement.owned) {
