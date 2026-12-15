@@ -34,9 +34,10 @@ class _FakeGateway implements PurchaseGateway {
   int entitlementChecks = 0;
   Future<void> Function()? onEntitlementCheck;
 
-  bool verifiedTip = true;
+  TipVerification tipVerification = TipVerification.verified;
   @override
-  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => verifiedTip;
+  Future<TipVerification> verifyTip(StorePurchaseUpdate purchase) async =>
+      tipVerification;
 
   @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
@@ -211,7 +212,7 @@ void main() {
     () async {
       final gateway = _FakeGateway()
         ..restoreListsAllOwned = false
-        ..verifiedTip = false;
+        ..tipVerification = TipVerification.missing;
       final settings = _RecordingSettings();
       final controller = await _controller(gateway, settings: settings);
       addTearDown(controller.dispose);
@@ -221,7 +222,7 @@ void main() {
       await _drain();
       expect(settings.deliveries, 0);
       expect(gateway.completions, isEmpty);
-      gateway.verifiedTip = true;
+      gateway.tipVerification = TipVerification.verified;
       gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
       gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
       await _drain();
@@ -280,6 +281,90 @@ void main() {
     },
   );
 
+  for (final adRemoval in [true, false]) {
+    test(
+      'StoreKit finishes a refund before repurchase (ads: $adRemoval)',
+      () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final sku = adRemoval
+            ? PurchaseProductIds.removeAds
+            : PurchaseProductIds.supportSmall;
+        final gateway = _FakeGateway()
+          ..restoreListsAllOwned = false
+          ..ownedTip = sku
+          ..tipVerification = TipVerification.revoked;
+        final settings = _RecordingSettings()
+          ..purchaseSettings = PurchaseSettings(adRemovalPurchased: adRemoval);
+        final controller = await _controller(gateway, settings: settings);
+        addTearDown(controller.dispose);
+        addTearDown(gateway.close);
+        gateway.entitlement = AdRemovalEntitlement.revoked;
+        settings.fail = adRemoval;
+        gateway.emit(sku, StorePurchaseStatus.purchased, 'refunded');
+        await _drain();
+        if (adRemoval) {
+          expect(gateway.completions, isEmpty);
+          expect(controller.isAdRemovalPurchased, isTrue);
+          settings.fail = false;
+          await controller.refreshEntitlement();
+          expect(controller.message, PurchaseMessages.adRemovalRevoked);
+        }
+        expect(controller.message, isNot(PurchaseMessages.thankYou));
+        gateway.emit(sku, StorePurchaseStatus.purchased, 'refunded');
+        await _drain();
+        expect(gateway.completions, ['key:refunded']);
+        if (adRemoval) {
+          expect(controller.message, PurchaseMessages.adRemovalRevoked);
+        }
+        expect(settings.deliveries, 0);
+        expect(settings.purchaseSettings.adRemovalPurchased, isFalse);
+        expect(controller.isAdRemovalPurchased, isFalse);
+
+        await controller.purchase(sku);
+        expect(gateway.purchases, ['$sku:${!adRemoval}']);
+        gateway.entitlement = AdRemovalEntitlement.owned;
+        gateway.tipVerification = TipVerification.verified;
+        gateway.emit(sku, StorePurchaseStatus.purchased, 'new');
+        await _drain();
+        expect(settings.purchaseSettings.processedTransactionIds, {
+          'purchase:new',
+        });
+        expect(gateway.completions, ['key:refunded', 'key:new']);
+        expect(controller.isAdRemovalPurchased, adRemoval);
+      },
+    );
+  }
+
+  test('an older ad-removal refund does not finish a new payment', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final gateway = _FakeGateway()
+      ..restoreListsAllOwned = false
+      ..tipVerification = TipVerification.verified;
+    final settings = _RecordingSettings();
+    final controller = await _controller(gateway, settings: settings);
+    addTearDown(controller.dispose);
+    addTearDown(gateway.close);
+    gateway.entitlement = AdRemovalEntitlement.revoked;
+    gateway.emit(
+      PurchaseProductIds.removeAds,
+      StorePurchaseStatus.purchased,
+      'new',
+    );
+    await _drain();
+    expect(gateway.completions, isEmpty);
+    expect(settings.deliveries, 0);
+    gateway.entitlement = AdRemovalEntitlement.owned;
+    gateway.emit(
+      PurchaseProductIds.removeAds,
+      StorePurchaseStatus.purchased,
+      'new',
+    );
+    await _drain();
+    expect(gateway.completions, ['key:new']);
+    expect(controller.isAdRemovalPurchased, isTrue);
+  });
   for (final retry in ['repurchase', 'foreground', 'replay']) {
     test('StoreKit retries finish on $retry without thanking twice', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

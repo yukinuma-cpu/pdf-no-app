@@ -357,6 +357,7 @@ class PurchaseController extends ChangeNotifier {
           update.status == StorePurchaseStatus.restored) {
         return;
       }
+      var revoked = false;
       if (paid && (tip || update.productId == PurchaseProductIds.removeAds)) {
         if (tip &&
             _completedThisRun.contains(update.transactionKey) &&
@@ -364,11 +365,13 @@ class PurchaseController extends ChangeNotifier {
           return;
         }
         _unfinished[update.transactionKey] = update;
-        if (!gateway.restoreListsAllOwned &&
-            tip &&
-            !await gateway.verifyTip(update)) {
-          _setMessage(PurchaseMessages.purchaseFailed);
-          return;
+        if (!gateway.restoreListsAllOwned && tip) {
+          final verification = await gateway.verifyTip(update);
+          if (verification == TipVerification.missing) {
+            _setMessage(PurchaseMessages.purchaseFailed);
+            return;
+          }
+          revoked = verification == TipVerification.revoked;
         }
       }
       if (!gateway.restoreListsAllOwned &&
@@ -378,17 +381,24 @@ class PurchaseController extends ChangeNotifier {
         // A foreground check already in flight may predate this transaction.
         final wasOwned = _localSettings.adRemovalPurchased;
         final entitlement = await _checkEntitlement(grantOwned: false);
+        if (_disposed) return;
+        // Only this transaction's own revocation may finish it without
+        // delivery; an older refund of the product must not consume a new payment.
+        revoked =
+            entitlement == AdRemovalEntitlement.revoked &&
+            await gateway.verifyTip(update) == TipVerification.revoked;
+        if (_disposed) return;
         if (entitlement != AdRemovalEntitlement.owned) {
-          if (entitlement == AdRemovalEntitlement.revoked) {
-            _unfinished.remove(update.transactionKey);
-          }
-          if (!wasOwned || entitlement != AdRemovalEntitlement.revoked) {
+          if (!revoked ||
+              (!wasOwned &&
+                  !_completedThisRun.contains(update.transactionKey))) {
             _setMessage(PurchaseMessages.purchaseFailed);
           }
-          return;
+          if (!revoked) return;
         }
       }
-      if (!paid || !alreadyProcessed || entitlementNeedsApplying) {
+      if (!revoked &&
+          (!paid || !alreadyProcessed || entitlementNeedsApplying)) {
         if (!await _deliver(update)) {
           if (paid) _restoreFailed = true;
           return;

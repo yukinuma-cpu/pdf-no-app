@@ -188,24 +188,28 @@ final class EntitlementsChannel {
         return
       }
       if call.method == "verifyTip" || call.method == "finishTip" {
+        let finish = call.method == "finishTip"
         guard let args = call.arguments as? [String: String],
           let product = args["productId"], let id = args["transactionId"]
         else {
-          result(false)
+          result(finish ? false as Any : "missing")
           return
         }
-        let finish = call.method == "finishTip"
         Task { @MainActor in
           for await entry in Transaction.unfinished {
             guard case .verified(let transaction) = entry,
               transaction.productID == product, String(transaction.id) == id,
-              transaction.productType == .consumable, transaction.revocationDate == nil
+              !finish || transaction.productType == .consumable
             else { continue }
-            if finish { await transaction.finish() }
-            result(true)
+            if finish {
+              await transaction.finish()
+              result(true)
+            } else {
+              result(transaction.revocationDate == nil ? "verified" : "revoked")
+            }
             return
           }
-          result(false)
+          result(finish ? false as Any : "missing")
         }
         return
       }
