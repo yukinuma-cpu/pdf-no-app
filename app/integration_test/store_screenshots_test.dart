@@ -48,6 +48,42 @@ class _PurchasedStore implements PurchaseGateway {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _UnpurchasedStore extends _PurchasedStore {
+  static final offers = {
+    PurchaseProductIds.removeAds: (
+      _screenshotStrings.removeAds,
+      _english ? r'$0.99' : '¥100',
+    ),
+    PurchaseProductIds.supportSmall: (
+      _screenshotStrings.smallTip,
+      _english ? r'$2.99' : '¥300',
+    ),
+    PurchaseProductIds.supportMedium: (
+      _screenshotStrings.mediumTip,
+      _english ? r'$4.99' : '¥500',
+    ),
+    PurchaseProductIds.supportLarge: (
+      _screenshotStrings.largeTip,
+      _english ? r'$9.99' : '¥1,000',
+    ),
+  };
+
+  @override
+  Future<StoreProductQuery> queryProducts(Set<String> ids) async =>
+      StoreProductQuery(
+        available: true,
+        products: {
+          for (final MapEntry(key: id, value: (title, price)) in offers.entries)
+            if (ids.contains(id))
+              id: StoreProduct(id: id, title: title, price: price),
+        },
+      );
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async =>
+      AdRemovalEntitlement.notFound;
+}
+
 class _UnexpectedAds implements AdsGateway {
   int requests = 0;
 
@@ -822,6 +858,51 @@ void main() {
     expect(controller.visibleRect.contains(annotations.bottomRight), isTrue);
     await capture('06-annotations');
     expect(adGateway.requests, 0);
+    await unmount();
+
+    final purchaseSettings = InMemorySettingsStore();
+    final unpurchased = PurchaseController(
+      gateway: _UnpurchasedStore(),
+      settings: purchaseSettings,
+    );
+    addTearDown(unpurchased.dispose);
+    await unpurchased.initialize();
+    expect(unpurchased.isAdRemovalPurchased, isFalse);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: screenshotBoundary,
+        child: PdfNoApp(
+          locale: _locale,
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            fileAccess: access,
+            settings: purchaseSettings,
+            purchases: unpurchased,
+            // With no AdsController, the home route cannot request ads.
+          ),
+        ),
+      ),
+    );
+    final more = find.byTooltip(_screenshotStrings.more).hitTestable();
+    await waitFor(tester, more);
+    expect(
+      tester.widget<HomeAdSlot>(find.byType(HomeAdSlot)).controller,
+      isNull,
+    );
+    await chooseMenuItem(tester, more, _screenshotStrings.removeAdsAndSupport);
+    await waitFor(tester, find.text(_screenshotStrings.purchasePageTitle));
+    await settle(tester);
+    for (final (title, price) in _UnpurchasedStore.offers.values) {
+      final button = find
+          .widgetWithText(
+            FilledButton,
+            _screenshotStrings.purchaseLabelPrice(title, price),
+          )
+          .hitTestable();
+      expect(button, findsOneWidget);
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    }
+    await capture('07-purchase');
     await unmount();
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

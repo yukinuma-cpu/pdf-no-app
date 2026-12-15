@@ -541,12 +541,13 @@ jobs:
           expected = [
               "01-home.png", "02-split.png", "03-floating.png",
               "04-history.png", "05-organizer.png", "06-annotations.png",
+              "07-purchase.png",
           ]
           images = []
           for locale in ("ja", "en"):
               localized = sorted((folder / locale).glob("*.png"))
               if [path.name for path in localized] != expected:
-                  raise SystemExit(f"Expected six {locale} store screenshots, found {localized}")
+                  raise SystemExit(f"Expected seven {locale} store screenshots, found {localized}")
               images.extend(localized)
           android_size = os.environ["ANDROID_STORE_SIZE"]
           size = (
@@ -568,7 +569,8 @@ jobs:
               # enough for a split pane and short enough for a clipped page.
               min_width = (width * 12 + 99) // 100
               min_height = (height * 5 + 99) // 100
-              if has_white_rectangle(rgb, min_width, min_height):
+              # The purchase page is plain UI with no PDF, so it is exempt.
+              if path.name != "07-purchase.png" and has_white_rectangle(rgb, min_width, min_height):
                   raise SystemExit(
                       f"Pure white rectangle of at least {min_width}x{min_height}: {path}"
                   )
