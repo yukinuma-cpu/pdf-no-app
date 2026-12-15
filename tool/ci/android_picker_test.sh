@@ -11,9 +11,7 @@ status=0
 if [ "$status" -ne 0 ]; then
   out="${RUNNER_TEMP:-/tmp}/android-logs/picker-test"
   mkdir -p "$out"
-  adb exec-out run-as jp.pdfnoapp.app tar -cf - -C cache/picker-test . 2>/dev/null |
-    tar -xf - -C "$out" 2>/dev/null || true
   cp -r android/app/build/outputs/androidTest-results "$out/" 2>/dev/null || true
-  adb logcat -d -s FileAccess:* > "$out/file-access-logcat.txt" 2>&1 || true
+  adb logcat -d -s FileAccess:* PickerTest:* flutter:* > "$out/file-access-logcat.txt" 2>&1 || true
 fi
 exit "$status"

@@ -4,13 +4,13 @@ import android.content.Intent
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
@@ -64,7 +64,8 @@ class SystemPickerTest {
         }
 
         val notSeekable = ".*Save the PDF to your device and choose it again.*|.*PDFを端末に保存してから.*"
-        val opened = "\\s*1\\s*/\\s*1\\s*"
+        // The viewer shows the page counter and a tab titled with the file name.
+        val opened = ".*(\\b1\\s*/\\s*1\\b|" + Pattern.quote(fileName.removeSuffix(".pdf")) + ").*"
         val deadline = System.currentTimeMillis() + 45_000
         while (System.currentTimeMillis() < deadline) {
             if (label(notSeekable) != null) fail("App reported not_seekable for a picked PDF", "not-seekable")
@@ -107,10 +108,10 @@ class SystemPickerTest {
     }
 
     private fun fail(message: String, tag: String): Nothing {
+        // connectedAndroidTest uninstalls the app afterwards, so log the screen instead of saving it.
         runCatching {
-            val dir = File(instrumentation.targetContext.cacheDir, "picker-test").apply { mkdirs() }
-            device.takeScreenshot(File(dir, "$tag.png"))
-            device.dumpWindowHierarchy(File(dir, "$tag.xml"))
+            val xml = ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString()
+            xml.chunked(3000).forEach { Log.i("PickerTest", "$tag: $it") }
         }
         fail(message)
         error("unreachable")
