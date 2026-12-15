@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
 import '../src/rust/api/editor_api.dart';
 import 'edit_autosave.dart';
 import 'page_edit_dialogs.dart';
@@ -30,7 +31,7 @@ Future<bool> confirmPageAction(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
+            child: Text(AppLocalizations.of(context).cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
@@ -41,26 +42,34 @@ Future<bool> confirmPageAction(
     ) ??
     false;
 
-Future<bool> confirmPdfOverwrite(BuildContext context) =>
-    confirmPageAction(context, '元の PDF を上書きしますか？', '上書き保存');
+Future<bool> confirmPdfOverwrite(BuildContext context) => confirmPageAction(
+  context,
+  AppLocalizations.of(context).confirmOverwritePdf,
+  AppLocalizations.of(context).overwriteSave,
+);
 
 Future<bool> confirmOmittedPageAnnotations(
   BuildContext context,
   Iterable<OmittedPageAnnotation> omissions,
 ) async {
   if (!context.mounted) return false;
+  final l10n = AppLocalizations.of(context);
   final counts = <String, int>{};
   for (final omission in omissions) {
     final label = switch (omission.subtype) {
-      'Widget' => 'フォーム欄（入力値を含む）',
-      'Ink' => '手書き注釈（手書き署名を含む）',
-      'FreeText' => 'テキスト注釈',
-      'Text' => '付箋',
-      'Highlight' => 'ハイライト',
-      'Stamp' => 'スタンプ',
-      'Line' || 'Square' || 'Circle' || 'Polygon' || 'PolyLine' => '図形注釈',
-      'Popup' => 'ポップアップ注釈',
-      _ => 'その他の注釈',
+      'Widget' => l10n.formFieldsAndValues,
+      'Ink' => l10n.inkAndSignatures,
+      'FreeText' => l10n.freeTextAnnotation,
+      'Text' => l10n.stickyNote,
+      'Highlight' => l10n.highlight,
+      'Stamp' => l10n.stamp,
+      'Line' ||
+      'Square' ||
+      'Circle' ||
+      'Polygon' ||
+      'PolyLine' => l10n.shapeAnnotation,
+      'Popup' => l10n.popupAnnotation,
+      _ => l10n.otherAnnotations,
     };
     final int added = omission.count;
     counts.update(label, (count) => count + added, ifAbsent: () => added);
@@ -68,10 +77,11 @@ Future<bool> confirmOmittedPageAnnotations(
   if (counts.isEmpty) return true;
   return confirmPageAction(
     context,
-    '出力先に引き継がれない項目があります',
-    '続行',
+    l10n.omittedItemsTitle,
+    l10n.continueAction,
     detail: [
-      for (final entry in counts.entries) '${entry.key} ${entry.value} 件',
+      for (final entry in counts.entries)
+        l10n.omittedAnnotationCount(entry.key, entry.value),
     ].join('\n'),
   );
 }
@@ -111,6 +121,8 @@ class PageOrganizer extends StatefulWidget {
 }
 
 class _PageOrganizerState extends State<PageOrganizer> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   PageHistory get _history => widget.history;
   bool _busy = false;
   bool _confirmingExit = false;
@@ -140,7 +152,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
     } else {
       final options = await askPdfSaveOptions(
         context,
-        '編集済み_${widget.title}',
+        l10n.editedPdfName(widget.title),
         offerLibrary: true,
       );
       if (options != null && mounted) {
@@ -178,14 +190,14 @@ class _PageOrganizerState extends State<PageOrganizer> {
     try {
       await action();
     } on SavedPdfValidationException {
-      _error('保存用の PDF を確認できなかったため保存を中止しました。');
+      if (mounted) _error(l10n.invalidSavedPdf);
     } on PlatformException catch (error) {
-      if (error.code != 'cancelled') {
-        _error(pdfWriteBackMessage(error.code) ?? '処理に失敗しました。');
+      if (mounted && error.code != 'cancelled') {
+        _error(pdfWriteBackMessage(l10n, error.code) ?? l10n.processingFailed);
       }
     } catch (error) {
       debugPrint('ページ整理: $error');
-      _error('処理に失敗しました。PDFを開き直してからお試しください。');
+      if (mounted) _error(l10n.processingFailedReopen);
     } finally {
       if (mounted) {
         setState(() {
@@ -253,9 +265,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
           final apply = await confirmPageAction(
             context,
             choice.rect == null
-                ? '選択した全ページのトリミングをリセットしますか？'
-                : '選択した全ページに同じ矩形を適用しますか？',
-            '適用',
+                ? l10n.confirmResetSelectedCrops
+                : l10n.confirmApplyCropToSelection,
+            l10n.apply,
           );
           if (!apply || !mounted) {
             return;
@@ -299,10 +311,14 @@ class _PageOrganizerState extends State<PageOrganizer> {
             ? 96
             : null,
         titleTextStyle: Theme.of(context).textTheme.titleMedium,
-        title: const Text('ページを整理'),
+        title: Text(
+          l10n.organizePages,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           PopupMenuButton<String>(
-            tooltip: '保存',
+            tooltip: l10n.save,
             enabled: !_busy,
             onSelected: (value) => _save(overwrite: value == 'overwrite'),
             itemBuilder: (_) => [
@@ -310,9 +326,9 @@ class _PageOrganizerState extends State<PageOrganizer> {
                 PopupMenuItem(
                   value: 'overwrite',
                   enabled: _history.canUndo,
-                  child: const Text('上書き保存'),
+                  child: Text(l10n.overwriteSave),
                 ),
-              const PopupMenuItem(value: 'copy', child: Text('別名保存')),
+              PopupMenuItem(value: 'copy', child: Text(l10n.saveAs)),
             ],
           ),
         ],
@@ -335,7 +351,10 @@ class _PageOrganizerState extends State<PageOrganizer> {
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      '${_history.pages.length} ページ · ${selected.length} 選択',
+                      l10n.organizerSelection(
+                        _history.pages.length,
+                        selected.length,
+                      ),
                     ),
                   ),
                 ],
@@ -344,7 +363,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
             Wrap(
               children: [
                 _button(
-                  '元に戻す',
+                  l10n.undo,
                   Icons.undo,
                   _history.canUndo
                       ? () => setState(() {
@@ -353,7 +372,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 _button(
-                  'やり直す',
+                  l10n.redo,
                   Icons.redo,
                   _history.canRedo
                       ? () => setState(() {
@@ -362,7 +381,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 _button(
-                  '左に回転',
+                  l10n.rotateLeft,
                   Icons.rotate_left,
                   hasSelection
                       ? () => setState(() {
@@ -371,7 +390,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 _button(
-                  '右に回転',
+                  l10n.rotateRight,
                   Icons.rotate_right,
                   hasSelection
                       ? () => setState(() {
@@ -380,14 +399,14 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 _button(
-                  '削除',
+                  l10n.delete,
                   Icons.delete_outline,
                   hasSelection && selected.length < _history.pages.length
                       ? () => _run(() async {
                           if (await confirmPageAction(
                                 context,
-                                '${selected.length} ページを削除しますか？',
-                                '削除',
+                                l10n.confirmDeletePages(selected.length),
+                                l10n.delete,
                               ) &&
                               mounted) {
                             setState(() {
@@ -398,14 +417,14 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 _button(
-                  '白紙を挿入',
+                  l10n.insertBlankPage,
                   Icons.note_add_outlined,
                   () => setState(() {
                     _history.insertBlank();
                   }),
                 ),
                 _button(
-                  '選択ページを抽出',
+                  l10n.extractSelectedPages,
                   Icons.file_download_outlined,
                   hasSelection
                       ? () => _run(() async {
@@ -415,7 +434,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                           }
                           final options = await askPdfSaveOptions(
                             context,
-                            '抽出_${widget.title}',
+                            l10n.extractedPdfName(widget.title),
                             external: true,
                           );
                           if (options != null && mounted) {
@@ -425,39 +444,39 @@ class _PageOrganizerState extends State<PageOrganizer> {
                       : null,
                 ),
                 PopupMenuButton<_PageAction>(
-                  tooltip: 'ページ操作',
+                  tooltip: l10n.pageActions,
                   enabled: !_busy,
                   onSelected: (action) => _run(() => _edit(action, selected)),
                   itemBuilder: (_) => [
                     PopupMenuItem(
                       value: _PageAction.duplicate,
                       enabled: hasSelection,
-                      child: const Text('複製'),
+                      child: Text(l10n.duplicate),
                     ),
                     PopupMenuItem(
                       value: _PageAction.split,
                       enabled: widget.onSplit != null,
-                      child: const Text('分割…'),
+                      child: Text(l10n.splitPagesAction),
                     ),
                     PopupMenuItem(
                       value: _PageAction.crop,
                       enabled: hasSelection && widget.onCrop != null,
-                      child: const Text('トリミング…'),
+                      child: Text(l10n.cropPagesAction),
                     ),
                     PopupMenuItem(
                       value: _PageAction.resize,
                       enabled: hasSelection,
-                      child: const Text('ページサイズ…'),
+                      child: Text(l10n.pageSizeAction),
                     ),
                     PopupMenuItem(
                       value: _PageAction.pageNumbers,
                       enabled: _history.pages.isNotEmpty,
-                      child: const Text('ページ番号…'),
+                      child: Text(l10n.pageNumbersAction),
                     ),
                     PopupMenuItem(
                       value: _PageAction.watermark,
                       enabled: _history.pages.isNotEmpty,
-                      child: const Text('透かし…'),
+                      child: Text(l10n.watermarkAction),
                     ),
                   ],
                 ),
@@ -477,8 +496,8 @@ class _PageOrganizerState extends State<PageOrganizer> {
                 itemBuilder: (context, index) {
                   final page = _history.pages[index];
                   final label = page.original == null
-                      ? '白紙'
-                      : '元のページ ${page.original! + 1}';
+                      ? l10n.blankPage
+                      : l10n.originalPageNumber(page.original! + 1);
                   return ListTile(
                     key: ValueKey('organizer-page-${page.id}'),
                     selected: _history.isSelected(page.id),
@@ -488,7 +507,7 @@ class _PageOrganizerState extends State<PageOrganizer> {
                             _history.toggle(page.id);
                           }),
                     leading: Checkbox(
-                      semanticLabel: '${index + 1} ページを選択',
+                      semanticLabel: l10n.selectPageNumber(index + 1),
                       value: _history.isSelected(page.id),
                       onChanged: _busy
                           ? null
@@ -506,16 +525,23 @@ class _PageOrganizerState extends State<PageOrganizer> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        Expanded(child: Text('${index + 1} ページ\n$label')),
+                        Expanded(
+                          child: Text(
+                            l10n.organizerPageLabel(index + 1, label),
+                          ),
+                        ),
                       ],
                     ),
                     trailing: ReorderableDragStartListener(
                       key: ValueKey('organizer-drag-${page.id}'),
                       index: index,
                       enabled: !_busy,
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.all(12),
-                        child: Icon(Icons.drag_handle, semanticLabel: '並べ替え'),
+                        child: Icon(
+                          Icons.drag_handle,
+                          semanticLabel: l10n.reorder,
+                        ),
                       ),
                     ),
                   );

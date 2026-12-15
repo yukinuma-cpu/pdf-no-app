@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
 
 import '../editor/pdf_action_messages.dart';
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_print_validator.dart';
 import '../print/pdf_printer.dart';
@@ -30,26 +31,24 @@ class PdfShareException implements Exception {
   final PdfShareFailureReason reason;
   final Object? cause;
 
-  String get userMessage {
+  String userMessage(AppLocalizations l10n) {
     final error = cause;
     if (error is PlatformException &&
         (reason == PdfShareFailureReason.fileReadFailed ||
             reason == PdfShareFailureReason.fileAccessDenied ||
             reason == PdfShareFailureReason.fileNotFound)) {
-      final message = pdfReadMessage(error.code);
+      final message = pdfReadMessage(l10n, error.code);
       if (message != null) return message;
     }
     return switch (reason) {
-      PdfShareFailureReason.empty => 'PDFデータが空のため共有できません。',
-      PdfShareFailureReason.unreadable => 'PDFを読み込めないため共有できません。',
-      PdfShareFailureReason.fileAccessDenied =>
-        'ファイルへのアクセス権限がないため共有できません。PDFを選び直してください。',
-      PdfShareFailureReason.fileNotFound => 'PDFファイルが見つからないため共有できません。',
-      PdfShareFailureReason.fileReadFailed => 'PDFファイルを読み込めないため共有できません。',
-      PdfShareFailureReason.fileTooLarge =>
-        'PDFのサイズが大きすぎるため共有できません。ページを分割してからお試しください。',
-      PdfShareFailureReason.unavailable => 'この端末では共有機能を利用できません。',
-      PdfShareFailureReason.failed => 'PDFを共有できませんでした。',
+      PdfShareFailureReason.empty => l10n.shareEmptyPdf,
+      PdfShareFailureReason.unreadable => l10n.shareUnreadablePdf,
+      PdfShareFailureReason.fileAccessDenied => l10n.sharePdfAccessDenied,
+      PdfShareFailureReason.fileNotFound => l10n.sharePdfNotFound,
+      PdfShareFailureReason.fileReadFailed => l10n.sharePdfReadFailed,
+      PdfShareFailureReason.fileTooLarge => l10n.sharePdfTooLarge,
+      PdfShareFailureReason.unavailable => l10n.shareUnavailable,
+      PdfShareFailureReason.failed => l10n.sharePdfFailed,
     };
   }
 
@@ -61,7 +60,10 @@ class PdfShareException implements Exception {
 ///
 /// パス区切り文字（`/`、`\`）と制御文字を除去し、拡張子 `.pdf` を保証する。
 /// 有効なファイル名が残らない場合は `document.pdf` を返す。
-String normalizeShareFilename(String displayName) {
+String normalizeShareFilename(
+  String displayName, {
+  String fallback = 'document.pdf',
+}) {
   final cleaned = displayName
       .replaceAll(RegExp(r'[/\\\x00-\x1f\x7f-\x9f]'), '')
       .trim();
@@ -69,7 +71,7 @@ String normalizeShareFilename(String displayName) {
       .replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '')
       .trim();
   if (stem.isEmpty || RegExp(r'^\.+$').hasMatch(stem)) {
-    return 'document.pdf';
+    return fallback;
   }
   return '$stem.pdf';
 }

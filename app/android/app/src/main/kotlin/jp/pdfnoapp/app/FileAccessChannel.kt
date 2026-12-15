@@ -75,7 +75,7 @@ internal class FileAccessChannel(
         private val incomingTimeouts: ScheduledExecutorService =
             Executors.newSingleThreadScheduledExecutor()
 
-        private fun imageTooLarge() = AccessError("image_limit", "画像が大きすぎます。")
+        private fun imageTooLarge() = AccessError("image_too_large", "画像が大きすぎます。")
 
         private fun checkImageDimensions(width: Int, height: Int) {
             if (width <= 0 || height <= 0) throw AccessError("image_decode", "画像を読み込めませんでした。")

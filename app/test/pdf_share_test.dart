@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
+import 'package:pdf_no_app/l10n/app_localizations_ja.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/print/pdf_printer.dart';
 import 'package:pdf_no_app/share/pdf_sharer.dart';
@@ -52,7 +54,7 @@ class _FakeReader extends ChangeNotifier implements ReaderActions {
   bool get hasMatches => false;
 
   @override
-  String get matchCount => '0件';
+  String matchCount(AppLocalizations l10n) => '0件';
 
   @override
   void search(String query) {}
@@ -245,7 +247,7 @@ void main() {
                   PdfShareFailureReason.fileTooLarge,
                 )
                 .having(
-                  (e) => e.userMessage,
+                  (e) => e.userMessage(AppLocalizationsJa()),
                   'userMessage',
                   'PDFのサイズが大きすぎるため共有できません。ページを分割してからお試しください。',
                 ),
@@ -301,6 +303,9 @@ void main() {
       PdfSharer? sharer,
     }) => tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: ReaderToolbar(
             reader: reader,

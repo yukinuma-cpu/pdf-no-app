@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/document_opener.dart';
@@ -41,6 +42,27 @@ class _SharedCopyFileAccess extends FakeFileAccess {
 }
 
 void main() {
+  for (final (locale, label) in const [
+    (Locale('en', 'US'), 'Open PDFs (multiple selection)'),
+    (Locale('ja', 'JP'), 'PDFを開く（複数選択可）'),
+  ]) {
+    testWidgets('home uses the OS locale $locale', (tester) async {
+      tester.binding.platformDispatcher.localesTestValue = [locale];
+      addTearDown(tester.binding.platformDispatcher.clearLocalesTestValue);
+      await tester.pumpWidget(
+        PdfNoApp(
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            fileAccess: FakeFileAccess(),
+            settings: InMemorySettingsStore(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+    });
+  }
+
   testWidgets('home menu offers privacy policy without ads', (tester) async {
     const policyUrl = 'https://example.com/privacy';
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
@@ -54,6 +76,7 @@ void main() {
 
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         privacyPolicyUrl: policyUrl,
         services: AppServices(
           history: InMemoryHistoryRepository(),
@@ -129,6 +152,7 @@ void main() {
     );
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: history,
           fileAccess: fileAccess,
@@ -159,6 +183,7 @@ void main() {
     );
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: history,
           fileAccess: FakeFileAccess(),
@@ -189,6 +214,7 @@ void main() {
     files.files.remove(path);
     await tester.pumpWidget(
       PdfNoApp(
+        locale: const Locale('ja'),
         services: AppServices(
           history: history,
           fileAccess: files,

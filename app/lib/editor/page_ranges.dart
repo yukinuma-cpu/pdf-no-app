@@ -19,7 +19,7 @@ List<PageRange> parsePageRanges(String input, int pageCount) {
         start < 1 ||
         end < start ||
         end > pageCount) {
-      throw FormatException('1〜$pageCount の範囲を入力してください。');
+      throw FormatException('page_range_out_of_bounds', pageCount);
     }
     return (start: start - 1, end: end);
   }).toList();
@@ -27,7 +27,7 @@ List<PageRange> parsePageRanges(String input, int pageCount) {
 
 List<PageRange> splitEvery(int pageCount, int size) {
   if (size < 1) {
-    throw const FormatException('1 以上のページ数を入力してください。');
+    throw const FormatException('page_count_must_be_positive');
   }
   return [
     for (var start = 0; start < pageCount; start += size)

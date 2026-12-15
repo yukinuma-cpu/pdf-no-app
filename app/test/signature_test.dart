@@ -1,3 +1,5 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -183,6 +185,9 @@ void main() {
   testWidgets('署名パッドは描画したときだけ戻る前に破棄を確認する', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => Navigator.of(context).push<HandwrittenSignature>(
@@ -198,7 +203,7 @@ void main() {
     final confirm = find.text('署名を破棄しますか？');
     await tester.tap(open);
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     expect(title, findsNothing);
     expect(confirm, findsNothing);
@@ -210,7 +215,7 @@ void main() {
       const Offset(40, 20),
     );
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     expect(confirm, findsOneWidget);
     await tester.tap(find.text('キャンセル'));
@@ -236,6 +241,9 @@ void main() {
     HandwrittenSignature? result;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(

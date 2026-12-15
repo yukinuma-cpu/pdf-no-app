@@ -1,3 +1,4 @@
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kPrimaryButton, kPrimaryStylusButton;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -159,6 +160,9 @@ Future<void> _open(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -733,7 +737,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_button(custom));
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('戻る'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('開く'));
     await tester.pumpAndSettle();

@@ -12,6 +12,7 @@ import 'package:pdf_no_app/editor/page_edit_dialogs.dart';
 import 'package:pdf_no_app/editor/page_organizer.dart';
 import 'package:pdf_no_app/editor/pdf_processing_dialogs.dart';
 import 'package:pdf_no_app/editor/pdf_save_options.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/signature/signature.dart';
 import 'package:pdf_no_app/signature/signature_store.dart';
@@ -29,6 +30,9 @@ void _setViewport(WidgetTester tester) {
 
 Widget _wrapApp(Widget home, {List<NavigatorObserver> observers = const []}) =>
     MaterialApp(
+      locale: Locale('ja'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       navigatorObservers: observers,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)

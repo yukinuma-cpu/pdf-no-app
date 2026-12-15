@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 import 'package:pdf_no_app/purchase/purchase_page.dart';
@@ -53,6 +54,45 @@ class _FakeGateway implements PurchaseGateway {
 }
 
 void main() {
+  for (final locale in const [Locale('en'), Locale('ja')]) {
+    testWidgets('localized purchase page fits at 360dp ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _FakeGateway();
+      final controller = (await tester.runAsync(() async {
+        final created = PurchaseController(
+          gateway: gateway,
+          settings: InMemorySettingsStore(),
+        );
+        await created.initialize();
+        return created;
+      }))!;
+      addTearDown(() async {
+        controller.dispose();
+        await gateway.updates.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: PurchasePage(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          locale.languageCode == 'ja' ? '広告削除と応援' : 'Ad removal and support',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('purchase page fits a narrow viewport and shows store prices', (
     tester,
   ) async {
@@ -74,6 +114,9 @@ void main() {
     }))!;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: const TextScaler.linear(1.3)),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -23,6 +24,8 @@ import '../home/home_customize_page.dart';
 import '../home/home_layout.dart';
 import '../home/library_button.dart';
 import '../home/settings_store.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/locale_resolution.dart';
 import '../library/library_store.dart';
 import '../platform/file_access.dart';
 import '../platform/incoming_documents.dart';
@@ -36,10 +39,12 @@ class PdfNoApp extends StatefulWidget {
   const PdfNoApp({
     super.key,
     required this.services,
+    this.locale,
     this.privacyPolicyUrl = const String.fromEnvironment('PRIVACY_POLICY_URL'),
   });
 
   final AppServices services;
+  final Locale? locale;
   final String privacyPolicyUrl;
 
   @override
@@ -79,7 +84,11 @@ class _PdfNoAppState extends State<PdfNoApp> {
     return ValueListenableBuilder(
       valueListenable: _display,
       builder: (context, settings, home) => MaterialApp(
-        title: 'PDFのアプリ',
+        onGenerateTitle: (context) => AppLocalizations.of(context).appName,
+        locale: widget.locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localeListResolutionCallback: resolveAppLocale,
         theme: ThemeData(
           colorSchemeSeed: const Color(0xFF2F6FDE),
           useMaterial3: true,
@@ -125,6 +134,8 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final IdGen _nextId = counterIdGen('id');
   final _restoredIds = <String>{};
   String _ids() {
@@ -179,7 +190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         store: store,
         onError: (error) {
           debugPrint('workspace save: $error');
-          _notice('ワークスペースを保存できませんでした。');
+          _notice(l10n.workspaceSaveFailed);
         },
       );
       WidgetsBinding.instance.addObserver(this);
@@ -303,7 +314,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (error) {
       debugPrint('白紙PDFの作成: $error');
       if (mounted) {
-        _notice('白紙のPDFを作成できませんでした。');
+        _notice(l10n.blankPdfCreateFailed);
       }
       return [];
     }
@@ -318,12 +329,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return [?result];
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
-        _notice(pdfReadMessage(error.code) ?? 'PDFを結合できませんでした。');
+        _notice(pdfReadMessage(l10n, error.code) ?? l10n.mergePdfFailed);
       }
       return [];
     } catch (error) {
       debugPrint('PDFの結合: $error');
-      _notice('PDFを結合できませんでした。');
+      _notice(l10n.mergePdfFailed);
       return [];
     }
   }, restore: false);
@@ -346,7 +357,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 (target) => target.documentKey == draft.documentKey,
               ),
         )) {
-      throw const LibraryException('未保存の編集があります。編集を復元してから名前変更・移動を行ってください。');
+      throw const LibraryException(LibraryError.unsavedEdits);
     }
     final updated = await _documents.relocate(_workspace, changes);
     // History is committed and the tabs now point at the new files. Nothing
@@ -378,7 +389,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       unawaited(_drainIncoming());
     } catch (_) {
-      _notice('共有されたファイルを受け取れませんでした。');
+      _notice(l10n.receiveSharedFilesFailed);
     }
   }
 
@@ -424,7 +435,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             PickedDocument(
               documentKey: documentKey,
               displayName: item.displayName.isEmpty
-                  ? '共有されたPDF'
+                  ? l10n.sharedPdf
                   : item.displayName,
               readOnly: item.readOnly,
             ),
@@ -463,16 +474,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final failures = failureCodes.length;
       if (limitExceeded || failures > 0 || openedReadOnly) {
         final messages = <String>[];
-        if (limitExceeded) messages.add('最初の20件を開きました。');
+        if (limitExceeded) messages.add(l10n.sharedFilesLimit);
         if (failures > 0) {
-          messages.add('${incoming.length} 件中 $failures 件を開けませんでした。');
+          messages.add(l10n.sharedFilesFailed(incoming.length, failures));
           if (failureCodes.contains('insufficient_storage')) {
-            messages.add('空き容量を確保してください。');
+            messages.add(l10n.freeUpStorage);
           }
           if (failureCodes.any(
-            (code) => pdfReadMessage(code) == pdfDownloadMessage,
+            (code) => pdfReadMessage(l10n, code) == l10n.pdfDownloadMessage,
           )) {
-            messages.add(pdfDownloadMessage);
+            messages.add(l10n.pdfDownloadMessage);
           }
           if (failureCodes.any(
             (code) => const {
@@ -485,11 +496,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               'open_failed',
             }.contains(code),
           )) {
-            messages.add('もう一度共有してください。');
+            messages.add(l10n.shareAgain);
           }
         }
         if (openedReadOnly) {
-          messages.add('共有PDFは読み取り専用で、元ファイルへ上書き保存できません。');
+          messages.add(l10n.sharedPdfsReadOnly);
         }
         _notice(messages.join('\n'));
       }
@@ -599,7 +610,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _workspaceChanged(next);
           opened = true;
           if (document.readOnly && onIncomingResult == null) {
-            _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+            _notice(l10n.sharedPdfReadOnly);
           }
           onIncomingResult?.call(true, document);
         } on PlatformException catch (error) {
@@ -612,7 +623,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (onIncomingResult != null) {
             onIncomingResult(false, document);
           } else if (!await _reviewFailedOpen(document, error) && mounted) {
-            _notice('PDFを開けませんでした。');
+            _notice(l10n.openPdfFailed);
           }
         }
       }
@@ -622,7 +633,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } on PlatformException catch (error) {
       _fileError(error);
     } catch (_) {
-      _notice('PDFを開けませんでした。');
+      _notice(l10n.openPdfFailed);
     } finally {
       if (mounted) {
         setState(() => _opening = false);
@@ -654,12 +665,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       case 'cancelled':
         return;
       case 'shared_copy_missing':
-        _notice('共有されたPDFの一時コピーが見つかりません。元のアプリからもう一度共有してください。');
+        _notice(l10n.missingSharedPdfCopy);
       case 'not_found':
       case 'permission_lost':
-        _notice(pdfReselectMessage, retry: true);
+        _notice(l10n.pdfReselectMessage, retry: true);
       default:
-        _notice(pdfReadMessage(error.code) ?? 'PDFを開けませんでした。');
+        _notice(pdfReadMessage(l10n, error.code) ?? l10n.openPdfFailed);
     }
   }
 
@@ -670,7 +681,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         content: Text(text),
         action: retry
             ? SnackBarAction(
-                label: '選び直す',
+                label: l10n.chooseAgain,
                 onPressed: () => _pick(multiple: false, restore: true),
               )
             : null,
@@ -703,7 +714,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           onChanged: _workspaceChanged,
           passwords: _passwords,
           onReviewBackup: (context, documentKey) async {
-            var message = '確認が必要なバックアップはありません。';
+            var message = l10n.noBackupsToReview;
             try {
               if (await reviewPendingWriteBack(
                 context,
@@ -713,7 +724,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 return;
               }
             } catch (_) {
-              message = 'バックアップを確認できませんでした。';
+              message = l10n.backupReviewFailed;
             }
             if (context.mounted) {
               ScaffoldMessenger.of(context)
@@ -762,7 +773,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       await ads.showPrivacyOptions();
     } catch (error, stack) {
       debugPrint('ad privacy options failed: $error\n$stack');
-      if (mounted) _notice('広告のプライバシー設定を開けませんでした。');
+      if (mounted) _notice(l10n.adPrivacySettingsFailed);
     }
   }
 
@@ -778,13 +789,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     } catch (error) {
       debugPrint('Privacy policy launch failed: $error');
     }
-    if (mounted) _notice('プライバシーポリシーを開けませんでした。');
+    if (mounted) _notice(l10n.privacyPolicyFailed);
   }
 
   void _showLicenses() => showLicensePage(
     context: context,
-    applicationName: 'PDFのアプリ',
-    applicationLegalese: 'Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。',
+    applicationName: l10n.appName,
+    applicationLegalese: l10n.applicationLegalese,
   );
 
   Future<void> _customize() async {
@@ -803,7 +814,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       );
     } catch (_) {
-      _notice('ホームの設定を読み込めませんでした。');
+      _notice(l10n.loadHomeSettingsFailed);
     }
     if (mounted) {
       setState(() {
@@ -820,7 +831,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       );
       _refreshRecent();
     } catch (_) {
-      _notice('お気に入りを更新できませんでした。');
+      _notice(l10n.updateFavoriteFailed);
     }
   }
 
@@ -833,10 +844,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       now.day,
     ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
     return switch (days) {
-      0 => '今日',
-      1 => '昨日',
-      >= 2 && < 7 => '$days日前',
-      _ => '${date.year}年${date.month}月${date.day}日',
+      0 => l10n.today,
+      1 => l10n.yesterday,
+      >= 2 && < 7 => l10n.daysAgo(days),
+      _ => DateFormat.yMMMd(l10n.localeName).format(date),
     };
   }
 
@@ -844,22 +855,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('最近のファイル', style: Theme.of(context).textTheme.titleLarge),
+        Text(l10n.recentFiles, style: Theme.of(context).textTheme.titleLarge),
         FutureBuilder(
           future: _recent,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return TextButton(
                 onPressed: _refreshRecent,
-                child: const Text('最近のファイルを再読み込み'),
+                child: Text(l10n.reloadRecentFiles),
               );
             }
             if (!snapshot.hasData) return const LinearProgressIndicator();
             final documents = snapshot.data!;
             if (documents.isEmpty) {
-              return const Padding(
+              return Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('最近開いたPDFはありません'),
+                child: Text(l10n.noRecentPdfs),
               );
             }
             return Column(
@@ -879,7 +890,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ),
                           ),
                     trailing: IconButton(
-                      tooltip: document.favorite ? 'お気に入りを解除' : 'お気に入りに追加',
+                      tooltip: document.favorite
+                          ? l10n.removeFavorite
+                          : l10n.addFavorite,
                       onPressed: () => _favorite(document),
                       icon: Icon(
                         document.favorite ? Icons.star : Icons.star_border,
@@ -899,7 +912,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       key: const Key('open-files'),
       onPressed: _opening || _restoring ? null : _pick,
       icon: const Icon(Icons.folder_open),
-      label: const Text('PDFを開く（複数選択可）'),
+      label: Text(l10n.openPdfs),
     ),
     HomeItemType.recentFiles => _recentFiles(),
     HomeItemType.folders => HomeLibraryButton(
@@ -913,15 +926,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     HomeItemType.favorites => OutlinedButton.icon(
       onPressed: _restoring ? null : () => _showHistory(favorites: true),
       icon: const Icon(Icons.star_border),
-      label: const Text('お気に入り'),
+      label: Text(l10n.favorites),
     ),
     HomeItemType.historyTimeline => OutlinedButton(
       onPressed: _restoring ? null : _showHistory,
-      child: const Text('履歴のタイムライン'),
+      child: Text(l10n.historyTimeline),
     ),
     HomeItemType.historyCalendar => OutlinedButton(
       onPressed: _restoring ? null : () => _showHistory(tab: 1),
-      child: const Text('履歴のカレンダー'),
+      child: Text(l10n.historyCalendar),
     ),
     _ => const SizedBox.shrink(),
   };
@@ -944,40 +957,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ? 96
                     : null,
                 titleTextStyle: Theme.of(context).textTheme.titleMedium,
-                title: const Text('PDFのアプリ'),
+                title: Text(
+                  l10n.appName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 actions: [
                   if (!compact) ...[
                     IconButton(
-                      tooltip: 'PDFを結合',
+                      tooltip: l10n.mergePdfs,
                       icon: const Icon(Icons.merge_type),
                       onPressed: fileActionsEnabled ? _merge : null,
                     ),
                     if (fileAccess case final ImagePickerApi picker)
                       IconButton(
-                        tooltip: '画像から PDF を作成',
+                        tooltip: l10n.createPdfFromImages,
                         icon: const Icon(Icons.add_photo_alternate_outlined),
                         onPressed: fileActionsEnabled
                             ? () => _createImagePdf(picker)
                             : null,
                       ),
                     IconButton(
-                      tooltip: '白紙の PDF を作成',
+                      tooltip: l10n.createBlankPdf,
                       icon: const Icon(Icons.note_add_outlined),
                       onPressed: fileActionsEnabled ? _createBlankPdf : null,
                     ),
                   ],
                   IconButton(
-                    tooltip: '履歴',
+                    tooltip: l10n.history,
                     onPressed: _restoring ? null : _showHistory,
                     icon: const Icon(Icons.history),
                   ),
                   IconButton(
-                    tooltip: 'ホームをカスタマイズ',
+                    tooltip: l10n.customizeHome,
                     onPressed: _restoring ? null : _customize,
                     icon: const Icon(Icons.tune),
                   ),
                   PopupMenuButton<_HomeMenu>(
-                    tooltip: 'その他',
+                    tooltip: l10n.more,
                     enabled: !_restoring,
                     icon: const Icon(Icons.more_vert),
                     onSelected: (item) => switch (item) {
@@ -997,39 +1014,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         PopupMenuItem(
                           value: _HomeMenu.merge,
                           enabled: fileActionsEnabled,
-                          child: const Text('PDFを結合'),
+                          child: Text(l10n.mergePdfs),
                         ),
                         if (fileAccess is ImagePickerApi)
                           PopupMenuItem(
                             value: _HomeMenu.images,
                             enabled: fileActionsEnabled,
-                            child: const Text('画像から PDF を作成'),
+                            child: Text(l10n.createPdfFromImages),
                           ),
                         PopupMenuItem(
                           value: _HomeMenu.blank,
                           enabled: fileActionsEnabled,
-                          child: const Text('白紙の PDF を作成'),
+                          child: Text(l10n.createBlankPdf),
                         ),
                       ],
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: _HomeMenu.purchases,
                         child: ListTile(
-                          leading: Icon(Icons.favorite_border),
-                          title: Text('広告を削除・応援'),
+                          leading: const Icon(Icons.favorite_border),
+                          title: Text(l10n.removeAdsAndSupport),
                         ),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: _HomeMenu.privacyPolicy,
                         child: ListTile(
-                          leading: Icon(Icons.privacy_tip_outlined),
-                          title: Text('プライバシーポリシー'),
+                          leading: const Icon(Icons.privacy_tip_outlined),
+                          title: Text(l10n.privacyPolicy),
                         ),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: _HomeMenu.licenses,
                         child: ListTile(
-                          leading: Icon(Icons.info_outline),
-                          title: Text('ライセンス'),
+                          leading: const Icon(Icons.info_outline),
+                          title: Text(l10n.licenses),
                         ),
                       ),
                     ],
@@ -1062,14 +1079,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                     icon: const Icon(Icons.tab),
                                     label: Text(
                                       _canResume
-                                          ? '続きから（$count タブ）'
-                                          : 'ワークスペースに戻る（$count タブ）',
+                                          ? l10n.resumeTabs(count)
+                                          : l10n.returnToWorkspaceTabs(count),
                                     ),
                                   ),
                                 for (final item
                                     in (snapshot.data ?? HomeLayout.defaults)
                                         .items
-                                        .where(homeItemLabels.containsKey))
+                                        .where(
+                                          homeItemLabels(l10n).containsKey,
+                                        ))
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 12),
                                     child: _item(item),
@@ -1090,8 +1109,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                                   icon: const Icon(
                                                     Icons.privacy_tip_outlined,
                                                   ),
-                                                  label: const Text(
-                                                    '広告のプライバシー設定',
+                                                  label: Text(
+                                                    l10n.adPrivacySettings,
                                                   ),
                                                 )
                                               : const SizedBox.shrink(),

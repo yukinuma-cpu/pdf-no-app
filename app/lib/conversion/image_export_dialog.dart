@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../l10n/app_localizations.dart';
 import '../library/library_store.dart';
 
 Future<void> showImageExport(
@@ -18,7 +19,8 @@ Future<void> showImageExport(
     builder: (_) => ImageExportDialog(
       pageCount: document.pages.length,
       currentPage: currentPage,
-      export: (pages, dpi, job) => _exportPng(document, pages, dpi, job),
+      export: (pages, dpi, job) =>
+          _exportPng(document, pages, dpi, job, AppLocalizations.of(context)),
     ),
   );
 }
@@ -40,9 +42,10 @@ class ImageExportJob extends ChangeNotifier {
   }
 }
 
-class ImageExportException implements Exception {
-  const ImageExportException(this.message);
-  final String message;
+enum _ImageExportError implements Exception {
+  tooLarge,
+  renderFailed,
+  encodeFailed,
 }
 
 class ImageExportCleanupException implements Exception {
@@ -67,6 +70,7 @@ Future<String?> _exportPng(
   List<int> pages,
   int dpi,
   ImageExportJob job,
+  AppLocalizations l10n,
 ) async {
   var totalPixels = 0;
   final sizes = [
@@ -83,7 +87,7 @@ Future<String?> _exportPng(
         math.max(width, height) > 8192 ||
         pixels > 16 * 1024 * 1024 ||
         totalPixels > 96 * 1024 * 1024) {
-      throw const ImageExportException('画像が大きすぎます。DPIを下げるか、ページを分けて書き出してください。');
+      throw _ImageExportError.tooLarge;
     }
   }
   final root = await conversionLibraryRoot();
@@ -108,7 +112,7 @@ Future<String?> _exportPng(
       job.token = null;
       if (bitmap == null) {
         if (job.cancelled) return null;
-        throw const ImageExportException('ページを描画できませんでした。');
+        throw _ImageExportError.renderFailed;
       }
       try {
         if (job.cancelled) return null;
@@ -117,9 +121,11 @@ Future<String?> _exportPng(
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
           if (job.cancelled) return null;
           if (bytes == null) {
-            throw const ImageExportException('PNGに変換できませんでした。');
+            throw _ImageExportError.encodeFailed;
           }
-          await File('${stage.path}/ページ-$number.png').writeAsBytes(
+          await File(
+            '${stage.path}/${l10n.exportedPageImage(number)}',
+          ).writeAsBytes(
             bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
             flush: true,
           );
@@ -136,7 +142,7 @@ Future<String?> _exportPng(
         .where((segment) => segment.isNotEmpty)
         .last;
     final output = await stage.rename(
-      '${root.path}/画像の書き出し-${suffix.substring(stagePrefix.length)}',
+      '${root.path}/${l10n.exportedImagesFolder(suffix.substring(stagePrefix.length))}',
     );
     published = true;
     if (job.cancelled) {
@@ -175,6 +181,8 @@ class ImageExportDialog extends StatefulWidget {
 }
 
 class _ImageExportDialogState extends State<ImageExportDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late final Set<int> _pages = {widget.currentPage};
   int _dpi = 150;
   ImageExportJob? _job;
@@ -195,9 +203,12 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
       if (mounted && !job.cancelled) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              error is ImageExportException ? error.message : '画像を書き出せませんでした。',
-            ),
+            content: Text(switch (error) {
+              _ImageExportError.tooLarge => l10n.exportImageTooLarge,
+              _ImageExportError.renderFailed => l10n.exportPageRenderFailed,
+              _ImageExportError.encodeFailed => l10n.pngEncodeFailed,
+              _ => l10n.exportImagesFailed,
+            }),
           ),
         );
       }
@@ -215,11 +226,11 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
     return PopScope(
       canPop: job == null,
       child: AlertDialog(
-        title: const Text('画像として書き出し'),
+        title: Text(l10n.exportAsImages),
         content: remainingPath != null
-            ? SelectableText('キャンセル後に書き出し先を削除できませんでした。\n$remainingPath')
+            ? SelectableText(l10n.exportCleanupFailed(remainingPath))
             : path != null
-            ? SelectableText('保存先\n$path')
+            ? SelectableText(l10n.exportDestination(path))
             : job != null
             ? ListenableBuilder(
                 listenable: job,
@@ -231,8 +242,11 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
                     ),
                     Text(
                       job.cancelled
-                          ? 'キャンセル処理中…'
-                          : '${job.completed} / ${_pages.length} ページ',
+                          ? l10n.canceling
+                          : l10n.exportedPageProgress(
+                              job.completed,
+                              _pages.length,
+                            ),
                     ),
                   ],
                 ),
@@ -242,13 +256,21 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const ListTile(title: Text('形式'), trailing: Text('PNG')),
+                    ListTile(
+                      title: Text(l10n.outputFormat),
+                      trailing: const Text('PNG'),
+                    ),
                     DropdownButtonFormField<int>(
-                      decoration: const InputDecoration(labelText: '解像度（DPI）'),
+                      decoration: InputDecoration(
+                        labelText: l10n.resolutionDpi,
+                      ),
                       initialValue: _dpi,
                       items: [
                         for (final dpi in [72, 150, 300])
-                          DropdownMenuItem(value: dpi, child: Text('$dpi')),
+                          DropdownMenuItem(
+                            value: dpi,
+                            child: Text(l10n.plainCount(dpi)),
+                          ),
                       ],
                       onChanged: (value) => setState(() => _dpi = value!),
                     ),
@@ -257,7 +279,7 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
                         shrinkWrap: true,
                         itemCount: widget.pageCount,
                         itemBuilder: (_, index) => CheckboxListTile(
-                          title: Text('ページ ${index + 1}'),
+                          title: Text(l10n.exportPageHeading(index + 1)),
                           value: _pages.contains(index + 1),
                           onChanged: (value) => setState(() {
                             if (value == true) {
@@ -274,18 +296,20 @@ class _ImageExportDialogState extends State<ImageExportDialog> {
               ),
         actions: [
           if (job case final running?)
-            TextButton(onPressed: running.cancel, child: const Text('キャンセル'))
+            TextButton(onPressed: running.cancel, child: Text(l10n.cancel))
           else
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
               child: Text(
-                path == null && remainingPath == null ? 'キャンセル' : '閉じる',
+                path == null && remainingPath == null
+                    ? l10n.cancel
+                    : l10n.close,
               ),
             ),
           if (job == null && path == null && remainingPath == null)
             FilledButton(
               onPressed: _pages.isEmpty ? null : _export,
-              child: const Text('書き出す'),
+              child: Text(l10n.exportAction),
             ),
         ],
       ),

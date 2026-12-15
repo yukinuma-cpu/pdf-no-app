@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'bookmark_dialog.dart';
+import '../l10n/app_localizations.dart';
 import 'bookmark_repository.dart';
 
 enum _Action { rename, delete }
@@ -26,6 +27,8 @@ class BookmarksPage extends StatefulWidget {
 }
 
 class _BookmarksPageState extends State<BookmarksPage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late Future<List<Bookmark>> _rows = _list();
   bool _busy = false;
 
@@ -70,16 +73,16 @@ class _BookmarksPageState extends State<BookmarksPage> {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('しおりを削除しますか？'),
+            title: Text(l10n.deleteBookmarkConfirm),
             content: Text(bookmark.name),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('キャンセル'),
+                child: Text(l10n.cancel),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('削除'),
+                child: Text(l10n.delete),
               ),
             ],
           ),
@@ -92,11 +95,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
         _rows = _list();
       });
     }
-  }, 'しおりを更新できませんでした。');
+  }, l10n.updateBookmarkFailed);
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('しおり')),
+    appBar: AppBar(title: Text(l10n.bookmarkPageTitle)),
     body: SafeArea(
       child: FutureBuilder<List<Bookmark>>(
         key: ValueKey((widget.repository, widget.docKey)),
@@ -112,28 +115,30 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 onPressed: () => setState(() {
                   _rows = _list();
                 }),
-                child: const Text('しおりを再読み込み'),
+                child: Text(l10n.reloadBookmarks),
               ),
             );
           }
           final rows = snapshot.data ?? const <Bookmark>[];
           if (rows.isEmpty) {
-            return const Center(child: Text('しおりがありません'));
+            return Center(child: Text(l10n.noBookmarks));
           }
           return ListView.builder(
             itemCount: rows.length,
             itemBuilder: (context, index) {
               final bookmark = rows[index];
-              final page = 'p.${bookmark.page}';
+              final page = l10n.bookmarkPageNumber(bookmark.page);
               final displayName = bookmark.displayName;
               final doc = displayName == null || displayName.trim().isEmpty
-                  ? '名前のないファイル'
+                  ? l10n.untitledFile
                   : displayName;
               return ListTile(
                 key: ValueKey(bookmark.id),
                 title: Text(bookmark.name),
                 subtitle: Text(
-                  widget.docKey == null ? '$doc · $page' : page,
+                  widget.docKey == null
+                      ? l10n.bookmarkDocumentPage(doc, page)
+                      : page,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -141,15 +146,21 @@ class _BookmarksPageState extends State<BookmarksPage> {
                     ? null
                     : () => _run(
                         () => widget.onOpen(bookmark),
-                        'しおりのページを開けませんでした。',
+                        l10n.openBookmarkPageFailed,
                       ),
                 trailing: PopupMenuButton<_Action>(
-                  tooltip: 'しおりの操作',
+                  tooltip: l10n.bookmarkActions,
                   enabled: !_busy,
                   onSelected: (action) => _edit(bookmark, action),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: _Action.rename, child: Text('名前を変更')),
-                    PopupMenuItem(value: _Action.delete, child: Text('削除')),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: _Action.rename,
+                      child: Text(l10n.rename),
+                    ),
+                    PopupMenuItem(
+                      value: _Action.delete,
+                      child: Text(l10n.delete),
+                    ),
                   ],
                 ),
               );

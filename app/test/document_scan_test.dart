@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/conversion/image_pdf_page.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
 
 void main() {
@@ -11,9 +12,16 @@ void main() {
 
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  Future<void> openSources(WidgetTester tester, ImagePdfBuilder build) async {
+  Future<void> openSources(
+    WidgetTester tester,
+    ImagePdfBuilder build, {
+    Locale locale = const Locale('ja'),
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
@@ -62,7 +70,7 @@ void main() {
 
   for (final (code, message) in [
     ('cancelled', 'スキャンをキャンセルしました。'),
-    ('scan_start_failed', 'スキャン機能を準備できませんでした。'),
+    ('scan_start_failed', 'スキャン機能を準備できませんでした。通信状況を確認して再試行してください。'),
   ]) {
     testWidgets('スキャン結果が $code のとき案内して PDF 作成へ進まない', (tester) async {
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -75,6 +83,22 @@ void main() {
       expect(find.byType(ImagePdfPage), findsNothing);
     });
   }
+
+  testWidgets('English scan errors use the platform code', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'scanImages');
+      throw PlatformException(code: 'image_too_large', message: '画像が大きすぎます。');
+    });
+    await openSources(tester, unexpectedBuild, locale: const Locale('en'));
+    await tester.tap(find.text('Scan'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The images are too large. Use smaller or fewer images.'),
+      findsOneWidget,
+    );
+    expect(find.text('画像が大きすぎます。'), findsNothing);
+    expect(find.byType(ImagePdfPage), findsNothing);
+  });
 
   testWidgets('カメラ権限の拒否を案内し、設定を開く', (tester) async {
     final calls = <String>[];

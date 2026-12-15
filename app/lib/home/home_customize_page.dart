@@ -3,13 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'home_layout.dart';
 import 'settings_store.dart';
 
-const homeItemLabels = {
-  HomeItemType.openFiles: 'PDFを開く',
-  HomeItemType.folders: 'ライブラリ',
-  HomeItemType.recentFiles: '最近のファイル',
-  HomeItemType.favorites: 'お気に入り',
-  HomeItemType.historyTimeline: '履歴のタイムライン',
-  HomeItemType.historyCalendar: '履歴のカレンダー',
+import '../l10n/app_localizations.dart';
+
+Map<HomeItemType, String> homeItemLabels(AppLocalizations l10n) => {
+  HomeItemType.openFiles: l10n.openPdf,
+  HomeItemType.folders: l10n.library,
+  HomeItemType.recentFiles: l10n.recentFiles,
+  HomeItemType.favorites: l10n.favorites,
+  HomeItemType.historyTimeline: l10n.historyTimeline,
+  HomeItemType.historyCalendar: l10n.historyCalendar,
 };
 
 class HomeCustomizePage extends StatefulWidget {
@@ -29,6 +31,8 @@ class HomeCustomizePage extends StatefulWidget {
 }
 
 class _HomeCustomizePageState extends State<HomeCustomizePage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late HomeLayout _layout = widget.initial;
   late bool _autoRestoreWorkspace = widget.autoRestoreWorkspace;
   bool _saving = false;
@@ -42,7 +46,7 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('ホームの設定を保存できませんでした。')));
+            .showSnackBar(SnackBar(content: Text(l10n.homeSettingsSaveFailed)));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -54,7 +58,8 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
 
   @override
   Widget build(BuildContext context) {
-    final items = _layout.items.where(homeItemLabels.containsKey).toList();
+    final labels = homeItemLabels(l10n);
+    final items = _layout.items.where(labels.containsKey).toList();
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
@@ -63,7 +68,11 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
               ? 112
               : null,
           titleTextStyle: Theme.of(context).textTheme.titleMedium,
-          title: const Text('ホームをカスタマイズ'),
+          title: Text(
+            l10n.customizeHome,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         body: SafeArea(
           child: Center(
@@ -72,7 +81,7 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
               child: ReorderableListView(
                 buildDefaultDragHandles: false,
                 header: SwitchListTile(
-                  title: const Text('起動時に前回のワークスペースを開く'),
+                  title: Text(l10n.restoreWorkspaceOnLaunch),
                   value: _autoRestoreWorkspace,
                   onChanged: _saving
                       ? null
@@ -93,16 +102,16 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
                 footer: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('追加できる項目'),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(l10n.availableHomeItems),
                     ),
                     for (final item in _layout.available.where(
-                      homeItemLabels.containsKey,
+                      labels.containsKey,
                     ))
                       ListTile(
                         enabled: !_saving,
-                        title: Text(homeItemLabels[item]!),
+                        title: Text(labels[item]!),
                         leading: const Icon(Icons.add),
                         onTap: () => _update(_layout.add(item)),
                       ),
@@ -112,7 +121,7 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
                   for (final (index, item) in items.indexed)
                     ListTile(
                       key: ValueKey(item),
-                      title: Text(homeItemLabels[item]!),
+                      title: Text(labels[item]!),
                       leading: ReorderableDragStartListener(
                         key: ValueKey('drag-${item.name}'),
                         index: index,
@@ -125,7 +134,7 @@ class _HomeCustomizePageState extends State<HomeCustomizePage> {
                       trailing: item == HomeItemType.openFiles
                           ? null
                           : IconButton(
-                              tooltip: '${homeItemLabels[item]}を削除',
+                              tooltip: l10n.removeHomeItem(labels[item]!),
                               onPressed: _saving
                                   ? null
                                   : () => _update(_layout.remove(item)),

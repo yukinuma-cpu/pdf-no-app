@@ -1,10 +1,14 @@
 import 'dart:io';
+
+import 'package:intl/intl.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import 'library_store.dart';
 
@@ -29,6 +33,8 @@ class LibraryPage extends StatefulWidget {
 enum _EntryAction { select, rename, duplicate, move, delete }
 
 class _LibraryPageState extends State<LibraryPage> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   LibraryStore? _store;
   final _selection = <String>{};
   var _folder = '';
@@ -76,8 +82,8 @@ class _LibraryPageState extends State<LibraryPage> {
           SnackBar(
             content: Text(
               error is LibraryException
-                  ? error.message
-                  : 'ライブラリの操作を完了できませんでした。',
+                  ? _libraryError(l10n, error.code)
+                  : l10n.libraryActionFailed,
             ),
           ),
         );
@@ -137,7 +143,7 @@ class _LibraryPageState extends State<LibraryPage> {
       context: context,
       barrierDismissible: false,
       builder: (context) => _NameDialog(
-        title: entry == null ? 'フォルダを作成' : '名前を変更',
+        title: entry == null ? l10n.createFolder : l10n.rename,
         initial: entry?.name ?? '',
         save: (name) => entry == null
             ? store.createFolder(_folder, name)
@@ -199,16 +205,16 @@ class _LibraryPageState extends State<LibraryPage> {
       builder: (context) => AlertDialog(
         insetPadding: _dialogInsetPadding(context),
         scrollable: true,
-        title: const Text('選択した項目を削除しますか？'),
-        content: Text('フォルダ内のすべての項目を含む $count 件を完全に削除します。'),
+        title: Text(l10n.deleteLibrarySelectionConfirm),
+        content: Text(l10n.libraryDeleteCount(count)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('削除'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -253,23 +259,27 @@ class _LibraryPageState extends State<LibraryPage> {
           titleTextStyle: Theme.of(context).textTheme.titleMedium,
           leading: selecting
               ? IconButton(
-                  tooltip: '選択を解除',
+                  tooltip: l10n.clearSelection,
                   onPressed: _busy ? null : _back,
                   icon: const Icon(Icons.close),
                 )
               : _folder.isEmpty
               ? null
               : BackButton(onPressed: _back),
-          title: Text(selecting ? '${_selection.length} 件を選択' : 'ライブラリ'),
+          title: Text(
+            selecting
+                ? l10n.librarySelectionCount(_selection.length)
+                : l10n.library,
+          ),
           actions: selecting
               ? [
                   IconButton(
-                    tooltip: '選択した項目を移動',
+                    tooltip: l10n.moveSelectedItems,
                     onPressed: _busy ? null : () => _move(_selection.toList()),
                     icon: const Icon(Icons.drive_file_move_outline),
                   ),
                   IconButton(
-                    tooltip: '選択した項目を削除',
+                    tooltip: l10n.deleteSelectedItems,
                     onPressed: _busy
                         ? null
                         : () => _delete(_selection.toList()),
@@ -278,12 +288,12 @@ class _LibraryPageState extends State<LibraryPage> {
                 ]
               : [
                   IconButton(
-                    tooltip: 'ライブラリに保存（コピー）',
+                    tooltip: l10n.copyToLibrary,
                     onPressed: _busy || _loadFailed ? null : _import,
                     icon: const Icon(Icons.file_download_outlined),
                   ),
                   PopupMenuButton<LibrarySort>(
-                    tooltip: '並べ替え',
+                    tooltip: l10n.sort,
                     enabled: !_busy && !_loadFailed,
                     initialValue: _sort,
                     icon: const Icon(Icons.sort),
@@ -296,12 +306,12 @@ class _LibraryPageState extends State<LibraryPage> {
                       CheckedPopupMenuItem(
                         value: LibrarySort.name,
                         checked: _sort == LibrarySort.name,
-                        child: const Text('名前'),
+                        child: Text(l10n.name),
                       ),
                       CheckedPopupMenuItem(
                         value: LibrarySort.modified,
                         checked: _sort == LibrarySort.modified,
-                        child: const Text('更新日時'),
+                        child: Text(l10n.modifiedDate),
                       ),
                     ],
                   ),
@@ -310,7 +320,7 @@ class _LibraryPageState extends State<LibraryPage> {
         floatingActionButton: selecting || _loadFailed
             ? null
             : FloatingActionButton(
-                tooltip: 'フォルダを作成',
+                tooltip: l10n.createFolder,
                 onPressed: _busy ? null : () => _editName(),
                 child: const Icon(Icons.create_new_folder_outlined),
               ),
@@ -326,14 +336,17 @@ class _LibraryPageState extends State<LibraryPage> {
               if (_loadFailed)
                 TextButton(
                   onPressed: _busy ? null : () => _browse(_folder),
-                  child: const Text('一覧を再読み込み'),
+                  child: Text(l10n.reloadList),
                 )
               else if (_entries.isEmpty && !_busy)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Padding(
                       padding: EdgeInsets.all(16),
-                      child: Text('このフォルダは空です', textAlign: TextAlign.center),
+                      child: Text(
+                        l10n.emptyFolder,
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   ),
                 )
@@ -368,8 +381,7 @@ class _LibraryPageState extends State<LibraryPage> {
       ),
       title: Text(entry.name),
       subtitle: Text(
-        MaterialLocalizations.of(context)
-            .formatMediumDate(entry.modified.toLocal()),
+        DateFormat.MMMEd(l10n.localeName).format(entry.modified.toLocal()),
       ),
       onLongPress: _busy ? null : () => _toggle(entry.path),
       onTap: _busy
@@ -386,30 +398,27 @@ class _LibraryPageState extends State<LibraryPage> {
       trailing: selecting
           ? null
           : PopupMenuButton<_EntryAction>(
-              tooltip: '${entry.name}の操作',
+              tooltip: l10n.libraryEntryActions(entry.name),
               enabled: !_busy,
               onSelected: (action) => _act(entry, action),
               itemBuilder: (context) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: _EntryAction.select,
-                  child: Text('選択'),
+                  child: Text(l10n.select),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: _EntryAction.rename,
-                  child: Text('名前を変更'),
+                  child: Text(l10n.rename),
                 ),
                 if (!entry.isFolder)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: _EntryAction.duplicate,
-                    child: Text('複製'),
+                    child: Text(l10n.duplicate),
                   ),
-                const PopupMenuItem(
-                  value: _EntryAction.move,
-                  child: Text('移動'),
-                ),
-                const PopupMenuItem(
+                PopupMenuItem(value: _EntryAction.move, child: Text(l10n.move)),
+                PopupMenuItem(
                   value: _EntryAction.delete,
-                  child: Text('削除'),
+                  child: Text(l10n.delete),
                 ),
               ],
             ),
@@ -440,6 +449,8 @@ class _Breadcrumbs extends StatefulWidget {
 }
 
 class _BreadcrumbsState extends State<_Breadcrumbs> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _scroll = ScrollController();
 
   @override
@@ -490,7 +501,7 @@ class _BreadcrumbsState extends State<_Breadcrumbs> {
                   onPressed: folder.isEmpty || onBrowse == null
                       ? null
                       : () => onBrowse(''),
-                  child: const Text('ライブラリ'),
+                  child: Text(l10n.library),
                 ),
                 for (final (index, name) in segments.indexed) ...[
                   const Icon(Icons.chevron_right, size: 16),
@@ -529,6 +540,8 @@ class _NameDialog extends StatefulWidget {
 }
 
 class _NameDialogState extends State<_NameDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late final _name = TextEditingController(text: widget.initial);
   String? _error;
   bool _saving = false;
@@ -545,7 +558,9 @@ class _NameDialogState extends State<_NameDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error is LibraryException ? error.message : '名前を保存できませんでした。';
+        _error = error is LibraryException
+            ? _libraryError(l10n, error.code)
+            : l10n.saveNameFailed;
       });
     }
   }
@@ -568,7 +583,7 @@ class _NameDialogState extends State<_NameDialog> {
         enabled: !_saving,
         autofocus: true,
         decoration: InputDecoration(
-          labelText: '名前',
+          labelText: l10n.name,
           errorText: _error,
           errorMaxLines: 3,
         ),
@@ -577,12 +592,9 @@ class _NameDialogState extends State<_NameDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('キャンセル'),
+          child: Text(l10n.cancel),
         ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: const Text('保存'),
-        ),
+        FilledButton(onPressed: _saving ? null : _save, child: Text(l10n.save)),
       ],
     ),
   );
@@ -604,6 +616,8 @@ class _MoveDialog extends StatefulWidget {
 }
 
 class _MoveDialogState extends State<_MoveDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   var _folder = '';
   late var _entries = widget.store.list(_folder, LibrarySort.name);
 
@@ -624,7 +638,7 @@ class _MoveDialogState extends State<_MoveDialog> {
     final dialogHeight = math.max(120.0, math.min(420.0, size.height * 0.4));
     return AlertDialog(
       insetPadding: inset,
-      title: const Text('移動先を選択'),
+      title: Text(l10n.selectDestination),
       scrollable: true,
       content: SizedBox(
         width: dialogWidth,
@@ -637,8 +651,8 @@ class _MoveDialogState extends State<_MoveDialog> {
                 future: _entries,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
-                    return const SingleChildScrollView(
-                      child: Text('移動先を開けませんでした。'),
+                    return SingleChildScrollView(
+                      child: Text(l10n.openDestinationFailed),
                     );
                   }
                   if (snapshot.connectionState != ConnectionState.done) {
@@ -675,13 +689,13 @@ class _MoveDialogState extends State<_MoveDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('キャンセル'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _folder == widget.source
               ? null
               : () => Navigator.pop(context, _folder),
-          child: const Text('ここに移動'),
+          child: Text(l10n.moveHere),
         ),
       ],
     );
@@ -692,3 +706,24 @@ EdgeInsets _dialogInsetPadding(BuildContext context) {
   final width = MediaQuery.sizeOf(context).width;
   return EdgeInsets.symmetric(horizontal: width < 400 ? 16 : 40, vertical: 24);
 }
+
+String _libraryError(AppLocalizations l10n, LibraryError code) =>
+    switch (code) {
+      LibraryError.invalidName => l10n.libraryErrorInvalidName,
+      LibraryError.nameTooLong => l10n.libraryErrorNameTooLong,
+      LibraryError.rootUnavailable => l10n.libraryErrorRootUnavailable,
+      LibraryError.folderUnavailable => l10n.libraryErrorFolderUnavailable,
+      LibraryError.outsideLibrary => l10n.libraryErrorOutsideLibrary,
+      LibraryError.entryUnavailable => l10n.libraryErrorEntryUnavailable,
+      LibraryError.duplicateName => l10n.libraryErrorDuplicateName,
+      LibraryError.movingFolderAndChild =>
+        l10n.libraryErrorMovingFolderAndChild,
+      LibraryError.movingIntoSelection => l10n.libraryErrorMovingIntoSelection,
+      LibraryError.partialMove => l10n.libraryErrorPartialMove,
+      LibraryError.cannotDelete => l10n.libraryErrorCannotDelete,
+      LibraryError.deletionContentsChanged =>
+        l10n.libraryErrorDeletionContentsChanged,
+      LibraryError.partialDelete => l10n.libraryErrorPartialDelete,
+      LibraryError.pdfRequired => l10n.libraryErrorPdfRequired,
+      LibraryError.unsavedEdits => l10n.libraryErrorUnsavedEdits,
+    };

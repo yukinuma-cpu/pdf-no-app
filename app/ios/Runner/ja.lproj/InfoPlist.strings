@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "PDFのアプリ";
+"NSCameraUsageDescription" = "書類を撮影し、PDFに変換するためにカメラを使用します。";
+"NSUserTrackingUsageDescription" = "許可すると、あなたに合わせた広告の表示に使われます。許可しなくても、アプリのすべての機能を使えます。";

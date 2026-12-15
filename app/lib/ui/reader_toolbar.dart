@@ -9,6 +9,7 @@ import '../bookmarks/bookmarks_page.dart';
 import '../home/reader_toolbar_customize_page.dart';
 import '../home/reader_toolbar_layout.dart';
 import '../home/settings_store.dart';
+import '../l10n/app_localizations.dart';
 import '../print/pdf_printer.dart';
 import '../share/pdf_sharer.dart';
 import 'page_layout.dart';
@@ -44,7 +45,7 @@ abstract interface class ReaderActions implements Listenable {
   int get page;
   int get pageCount;
   Future<void> goToPage(int page);
-  String get matchCount;
+  String matchCount(AppLocalizations l10n);
   bool get hasMatches;
   void search(String query);
   Future<void> moveMatch({required bool forward});
@@ -105,6 +106,8 @@ class ReaderToolbar extends StatefulWidget {
 }
 
 class _ReaderToolbarState extends State<ReaderToolbar> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _menuButtonKey = GlobalKey();
   bool _searchOpen = false;
   bool _printing = false;
@@ -119,10 +122,10 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       repository: bookmarks.repository,
       docKey: bookmarks.docKey,
       page: _reader.page,
-      onSaveError: () => _bookmarkNotice('しおりを追加できませんでした。'),
+      onSaveError: () => _bookmarkNotice(l10n.addBookmarkFailed),
     );
     if (id != null) {
-      _bookmarkNotice('しおりを追加しました');
+      _bookmarkNotice(l10n.bookmarkAdded);
     }
   }
 
@@ -153,7 +156,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     try {
       await reader.goToPage(page);
     } catch (_) {
-      _bookmarkNotice('しおりのページを開けませんでした。');
+      _bookmarkNotice(l10n.openBookmarkPageFailed);
     }
   }
 
@@ -180,15 +183,18 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(error.userMessage(AppLocalizations.of(context))),
+        ),
+      );
     } catch (error) {
       debugPrint('PDFの印刷: $error');
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: Text('PDFを印刷できませんでした。')));
+          ?.showSnackBar(SnackBar(content: Text(l10n.printPdfFailed)));
     } finally {
       if (mounted) {
         setState(() {
@@ -217,19 +223,16 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('パスワード付きPDFを共有しますか？'),
-        content: const Text(
-          'このPDFはパスワードで保護されています。'
-          '元のファイルのまま（暗号化された状態）で共有されるため、受け手も開く際にパスワードが必要です。',
-        ),
+        title: Text(l10n.confirmProtectedPdfShare),
+        content: Text(l10n.protectedPdfShareDetails),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('キャンセル'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('共有する'),
+            child: Text(l10n.shareAction),
           ),
         ],
       ),
@@ -256,15 +259,18 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(error.userMessage)));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(error.userMessage(AppLocalizations.of(context))),
+        ),
+      );
     } catch (error) {
       debugPrint('PDFの共有: $error');
       if (!mounted) {
         return;
       }
       ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: Text('PDFを共有できませんでした。')));
+          ?.showSnackBar(SnackBar(content: Text(l10n.sharePdfFailed)));
     } finally {
       if (mounted) {
         setState(() {
@@ -298,14 +304,14 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
             future: outline,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
-                return const Center(child: Text('目次を読み込めませんでした'));
+                return Center(child: Text(l10n.outlineLoadFailed));
               }
               final entries = snapshot.data;
               if (entries == null) {
                 return const Center(child: CircularProgressIndicator());
               }
               if (entries.isEmpty) {
-                return const Center(child: Text('目次はありません'));
+                return Center(child: Text(l10n.noOutline));
               }
               final rows = <(ReaderOutlineEntry, int)>[];
               void add(List<ReaderOutlineEntry> nodes, int depth) {
@@ -369,7 +375,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
               return Semantics(
                 selected: selected,
                 button: true,
-                label: '$pageページ',
+                label: l10n.readerPageNumber(page),
                 child: Material(
                   color: selected
                       ? Theme.of(context).colorScheme.primaryContainer
@@ -389,7 +395,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                               child: _reader.thumbnail(page),
                             ),
                           ),
-                          ExcludeSemantics(child: Text('$page')),
+                          ExcludeSemantics(child: Text(l10n.plainCount(page))),
                         ],
                       ),
                     ),
@@ -412,9 +418,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     } catch (error) {
       debugPrint('reader toolbar settings: $error');
       if (mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(const SnackBar(content: Text('ツールバーの設定を読み込めませんでした。')));
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.loadToolbarSettingsFailed)),
+        );
       }
       return;
     }
@@ -531,84 +537,84 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       switch (item) {
         case ReaderToolbarItem.page:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.jump,
-              child: Text('ページに移動'),
+              child: Text(l10n.goToPage),
             ),
           );
         case ReaderToolbarItem.search:
           entries.add(
             PopupMenuItem(
               value: _ReaderMenuAction.search,
-              child: Text(_searchOpen ? '検索を閉じる' : 'テキスト検索'),
+              child: Text(_searchOpen ? l10n.closeSearch : l10n.textSearch),
             ),
           );
         case ReaderToolbarItem.outline:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.outline,
-              child: Text('目次'),
+              child: Text(l10n.outline),
             ),
           );
         case ReaderToolbarItem.thumbnails:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.thumbnails,
-              child: Text('サムネイル'),
+              child: Text(l10n.thumbnails),
             ),
           );
         case ReaderToolbarItem.bookmarkAdd:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.addBookmark,
-              child: Text('しおりを追加'),
+              child: Text(l10n.addBookmark),
             ),
           );
         case ReaderToolbarItem.bookmarks:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.bookmarks,
-              child: Text('しおり一覧'),
+              child: Text(l10n.bookmarks),
             ),
           );
         case ReaderToolbarItem.annotations:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.annotations,
-              child: Text('注釈'),
+              child: Text(l10n.annotations),
             ),
           );
         case ReaderToolbarItem.forms:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.forms,
-              child: Text('フォーム入力'),
+              child: Text(l10n.formFilling),
             ),
           );
         case ReaderToolbarItem.organize:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.organize,
-              child: Text('ページを整理'),
+              child: Text(l10n.organizePages),
             ),
           );
         case ReaderToolbarItem.print:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.print,
-              child: Text('印刷'),
+              child: Text(l10n.print),
             ),
           );
         case ReaderToolbarItem.share:
           entries.add(
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _ReaderMenuAction.share,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.ios_share, size: 20),
-                  SizedBox(width: 8),
-                  Text('共有'),
+                  const Icon(Icons.ios_share, size: 20),
+                  const SizedBox(width: 8),
+                  Text(l10n.share),
                 ],
               ),
             ),
@@ -623,7 +629,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   PageLayoutMode.spreadCover => _ReaderMenuAction.spreadCover,
                 },
                 checked: mode == widget.pageLayout,
-                child: Text('表示: ${pageLayoutLabel(mode)}'),
+                child: Text(
+                  l10n.pageLayoutSetting(pageLayoutLabel(l10n, mode)),
+                ),
               ),
             );
           }
@@ -635,7 +643,11 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                     ? _ReaderMenuAction.leftToRight
                     : _ReaderMenuAction.rightToLeft,
                 checked: direction == widget.bindingDirection,
-                child: Text('綴じ方向: ${bindingDirectionLabel(direction)}'),
+                child: Text(
+                  l10n.bindingDirectionSetting(
+                    bindingDirectionLabel(l10n, direction),
+                  ),
+                ),
               ),
             );
           }
@@ -643,17 +655,17 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
     }
     if (widget.onOcr != null) {
       entries.add(
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _ReaderMenuAction.ocr,
-          child: Text('文字を認識（OCR）'),
+          child: Text(l10n.recognizeText),
         ),
       );
     }
     if (widget.settings != null) {
       entries.add(
-        const PopupMenuItem(
+        PopupMenuItem(
           value: _ReaderMenuAction.customizeToolbar,
-          child: Text('ツールバーをカスタマイズ'),
+          child: Text(l10n.customizeToolbar),
         ),
       );
     }
@@ -666,15 +678,18 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
         return SizedBox(
           width: pageWidth,
           child: Tooltip(
-            message: 'ページに移動',
+            message: l10n.goToPage,
             child: TextButton(
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
               ),
               onPressed: _jump,
               child: Text(
-                '${_reader.page} / ${_reader.pageCount}',
-                semanticsLabel: '全${_reader.pageCount}ページ中 ${_reader.page}ページ',
+                l10n.counter(_reader.page, _reader.pageCount),
+                semanticsLabel: l10n.readerPageOfTotal(
+                  _reader.pageCount,
+                  _reader.page,
+                ),
                 maxLines: 1,
               ),
             ),
@@ -682,7 +697,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
         );
       case ReaderToolbarItem.pageLayout:
         return PopupMenuButton<_ReaderMenuAction>(
-          tooltip: '表示モード',
+          tooltip: l10n.displayMode,
           onSelected: _selectMenuAction,
           icon: const Icon(Icons.view_agenda_outlined),
           itemBuilder: (_) => [
@@ -694,13 +709,13 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   PageLayoutMode.spreadCover => _ReaderMenuAction.spreadCover,
                 },
                 checked: mode == widget.pageLayout,
-                child: Text(pageLayoutLabel(mode)),
+                child: Text(pageLayoutLabel(l10n, mode)),
               ),
           ],
         );
       case ReaderToolbarItem.bindingDirection:
         return PopupMenuButton<_ReaderMenuAction>(
-          tooltip: '綴じ方向',
+          tooltip: l10n.bindingDirection,
           onSelected: _selectMenuAction,
           icon: const Icon(Icons.menu_book_outlined),
           itemBuilder: (_) => [
@@ -710,28 +725,37 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                     ? _ReaderMenuAction.leftToRight
                     : _ReaderMenuAction.rightToLeft,
                 checked: direction == widget.bindingDirection,
-                child: Text(bindingDirectionLabel(direction)),
+                child: Text(bindingDirectionLabel(l10n, direction)),
               ),
           ],
         );
       default:
         final (tooltip, icon) = switch (item) {
           ReaderToolbarItem.search => (
-            _searchOpen ? '検索を閉じる' : 'テキスト検索',
+            _searchOpen ? l10n.closeSearch : l10n.textSearch,
             _searchOpen ? Icons.close : Icons.search,
           ),
-          ReaderToolbarItem.outline => ('目次', Icons.list),
-          ReaderToolbarItem.thumbnails => ('サムネイル', Icons.grid_view),
+          ReaderToolbarItem.outline => (l10n.outline, Icons.list),
+          ReaderToolbarItem.thumbnails => (l10n.thumbnails, Icons.grid_view),
           ReaderToolbarItem.bookmarkAdd => (
-            'しおりを追加',
+            l10n.addBookmark,
             Icons.bookmark_add_outlined,
           ),
-          ReaderToolbarItem.bookmarks => ('しおり一覧', Icons.bookmarks_outlined),
-          ReaderToolbarItem.annotations => ('注釈', Icons.edit_note),
-          ReaderToolbarItem.forms => ('フォーム入力', Icons.assignment_outlined),
-          ReaderToolbarItem.organize => ('ページを整理', Icons.edit_outlined),
-          ReaderToolbarItem.print => ('印刷', Icons.print_outlined),
-          ReaderToolbarItem.share => ('共有', Icons.ios_share),
+          ReaderToolbarItem.bookmarks => (
+            l10n.bookmarks,
+            Icons.bookmarks_outlined,
+          ),
+          ReaderToolbarItem.annotations => (l10n.annotations, Icons.edit_note),
+          ReaderToolbarItem.forms => (
+            l10n.formFilling,
+            Icons.assignment_outlined,
+          ),
+          ReaderToolbarItem.organize => (
+            l10n.organizePages,
+            Icons.edit_outlined,
+          ),
+          ReaderToolbarItem.print => (l10n.print, Icons.print_outlined),
+          ReaderToolbarItem.share => (l10n.share, Icons.ios_share),
           _ => throw StateError('Unsupported toolbar item: $item'),
         };
         return IconButton(
@@ -777,7 +801,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                   final textStyle = Theme.of(context).textTheme.labelLarge;
                   final pageLabel = TextPainter(
                     text: TextSpan(
-                      text: '${_reader.page} / ${_reader.pageCount}',
+                      text: l10n.counter(_reader.page, _reader.pageCount),
                       style: textStyle,
                     ),
                     textDirection: Directionality.of(context),
@@ -831,7 +855,7 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                         PopupMenuButton<_ReaderMenuAction>(
                           key: _menuButtonKey,
                           enabled: !_printing && !_sharing,
-                          tooltip: 'リーダーメニュー',
+                          tooltip: l10n.readerMenu,
                           onSelected: _selectMenuAction,
                           itemBuilder: (_) => _menuEntries(overflow),
                         ),
@@ -848,9 +872,9 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                     TextField(
                       autofocus: true,
                       textInputAction: TextInputAction.search,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'PDF内を検索',
+                        labelText: l10n.searchPdf,
                       ),
                       onChanged: _reader.search,
                       onSubmitted: _reader.search,
@@ -863,18 +887,18 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                           Center(
                             child: Semantics(
                               liveRegion: true,
-                              child: Text(_reader.matchCount),
+                              child: Text(_reader.matchCount(l10n)),
                             ),
                           ),
                           IconButton(
-                            tooltip: '前の一致',
+                            tooltip: l10n.previousMatch,
                             onPressed: !_reader.hasMatches
                                 ? null
                                 : () => _reader.moveMatch(forward: false),
                             icon: const Icon(Icons.keyboard_arrow_up),
                           ),
                           IconButton(
-                            tooltip: '次の一致',
+                            tooltip: l10n.nextMatch,
                             onPressed: !_reader.hasMatches
                                 ? null
                                 : () => _reader.moveMatch(forward: true),
@@ -904,6 +928,8 @@ class _PageJumpDialog extends StatefulWidget {
 }
 
 class _PageJumpDialogState extends State<_PageJumpDialog> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _form = GlobalKey<FormState>();
   int? _page;
 
@@ -916,7 +942,7 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('ページに移動'),
+      title: Text(l10n.goToPage),
       content: Form(
         key: _form,
         child: TextFormField(
@@ -924,11 +950,13 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
           initialValue: '${widget.current}',
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(labelText: 'ページ番号（1〜${widget.count}）'),
+          decoration: InputDecoration(
+            labelText: l10n.pageNumberRange(widget.count),
+          ),
           validator: (value) {
             final page = int.tryParse(value ?? '');
             if (page == null || page < 1 || page > widget.count) {
-              return 'ページ番号が範囲外です';
+              return l10n.pageNumberOutOfRange;
             }
             _page = page;
             return null;
@@ -939,9 +967,9 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('キャンセル'),
+          child: Text(l10n.cancel),
         ),
-        FilledButton(onPressed: _submit, child: const Text('移動')),
+        FilledButton(onPressed: _submit, child: Text(l10n.go)),
       ],
     );
   }

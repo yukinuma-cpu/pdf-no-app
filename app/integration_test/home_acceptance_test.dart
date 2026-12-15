@@ -15,6 +15,7 @@ import 'package:pdf_no_app/ui/app.dart';
 import 'acceptance_support.dart';
 
 PdfNoApp _app(SettingsStore settings) => PdfNoApp(
+  locale: const Locale('ja'),
   services: AppServices(
     history: InMemoryHistoryRepository(),
     fileAccess: FakeFileAccess(),

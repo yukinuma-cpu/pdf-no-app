@@ -4,6 +4,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/history/history_page.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 
 void main() {
@@ -39,6 +40,9 @@ void main() {
   Future<void> showPage(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: HistoryPage(
           services: services,
           onOpen: (document) async => opened.add(document.documentKey),

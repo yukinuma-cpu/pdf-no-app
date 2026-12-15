@@ -11,11 +11,11 @@ import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
 import '../editor/pdf_action_messages.dart';
 import '../editor/page_edit_flow.dart';
-import '../editor/pdf_processing_dialogs.dart';
 import '../editor/pdf_processing_flow.dart';
 import '../forms/form_flow.dart';
 import '../home/reader_toolbar_layout.dart';
 import '../home/settings_store.dart';
+import '../l10n/app_localizations.dart';
 import '../ocr/ocr_save_flow.dart';
 import '../platform/file_access.dart';
 import '../print/pdf_printer.dart';
@@ -100,6 +100,8 @@ class WorkspacePage extends StatefulWidget {
 
 class WorkspacePageState extends State<WorkspacePage>
     with WidgetsBindingObserver {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   late Workspace _w = widget.initial;
   final _readers = <String, _PdfReader>{};
   final _bindings = <String, _DocumentBinding>{};
@@ -246,19 +248,19 @@ class WorkspacePageState extends State<WorkspacePage>
       }
       _set(next);
       if (showNotice && document.readOnly) {
-        _notice('共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。');
+        _notice(l10n.sharedPdfReadOnly);
       }
       return true;
     } on PlatformException catch (error) {
       if (showNotice) {
         _notice(
           error.code == 'permission_lost' || error.code == 'not_found'
-              ? '共有されたファイルにアクセスできません。もう一度共有してください。'
-              : 'PDFを開けませんでした。',
+              ? l10n.sharedPdfAccessLost
+              : l10n.openPdfFailed,
         );
       }
     } catch (_) {
-      if (showNotice) _notice('PDFを開けませんでした。');
+      if (showNotice) _notice(l10n.openPdfFailed);
     }
     return false;
   }
@@ -283,7 +285,7 @@ class WorkspacePageState extends State<WorkspacePage>
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('閲覧位置の保存またはファイルの解放に失敗しました。')),
+          SnackBar(content: Text(l10n.savePositionOrReleaseFailed)),
         );
       }
     }
@@ -339,10 +341,10 @@ class WorkspacePageState extends State<WorkspacePage>
       await action();
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
-        _notice(pdfReadMessage(error.code) ?? failure);
+        _notice(pdfReadMessage(l10n, error.code) ?? failure);
       }
     } catch (error) {
-      final restriction = pdfEditRestriction(error);
+      final restriction = pdfEditRestriction(l10n, error);
       if (restriction != null) {
         _notice(restriction);
       } else {
@@ -381,7 +383,7 @@ class WorkspacePageState extends State<WorkspacePage>
 
   Future<void> _organize(ViewState view) => _runFileAction(() async {
     if (_readers[view.id]?.isProtected == true) {
-      _notice(protectedPdfMessage);
+      _notice(l10n.protectedPdfMessage);
       return;
     }
     final key = view.documentKey;
@@ -409,12 +411,12 @@ class WorkspacePageState extends State<WorkspacePage>
       return;
     }
     await _reloadAfterEdit(key, mapPage: result.history.mappedPosition);
-  }, 'ページ整理を開けませんでした。');
+  }, l10n.openOrganizerFailed);
 
   Future<void> _processPdf(ViewState view, {required bool compress}) =>
       _runFileAction(() async {
         if (_readers[view.id]?.isProtected == true) {
-          _notice(protectedPdfMessage);
+          _notice(l10n.protectedPdfMessage);
           return;
         }
         final key = view.documentKey;
@@ -434,11 +436,11 @@ class WorkspacePageState extends State<WorkspacePage>
         } else {
           await _reloadAfterEdit(key, mapPage: compress ? null : (_) => 0);
         }
-      }, compress ? 'ファイルサイズを小さくできませんでした。' : 'ページを加工できませんでした。');
+      }, compress ? l10n.compressPdfFailed : l10n.processPagesFailed);
 
   Future<void> _annotate(ViewState view, int page) => _runFileAction(() async {
     if (_readers[view.id]?.isProtected == true) {
-      _notice(protectedPdfMessage);
+      _notice(l10n.protectedPdfMessage);
       return;
     }
     final key = view.documentKey;
@@ -460,11 +462,11 @@ class WorkspacePageState extends State<WorkspacePage>
     } else {
       await _reloadAfterEdit(key);
     }
-  }, '注釈を保存できませんでした。');
+  }, l10n.saveAnnotationsFailed);
 
   Future<void> _fillForms(ViewState view, int page) => _runFileAction(() async {
     if (_readers[view.id]?.isProtected == true) {
-      _notice(protectedPdfMessage);
+      _notice(l10n.protectedPdfMessage);
       return;
     }
     final key = view.documentKey;
@@ -486,7 +488,7 @@ class WorkspacePageState extends State<WorkspacePage>
     } else {
       await _reloadAfterEdit(key);
     }
-  }, 'フォームを保存できませんでした。');
+  }, l10n.saveFormFailed);
 
   Future<void> _reloadAfterEdit(
     String key, {
@@ -520,7 +522,7 @@ class WorkspacePageState extends State<WorkspacePage>
       }
     } catch (error) {
       debugPrint('保存後の再読込: $error');
-      _notice('保存しました。表示を更新できなかったため、PDFを開き直してください。');
+      _notice(l10n.pdfSavedReloadNeeded);
     }
   }
 
@@ -530,12 +532,12 @@ class WorkspacePageState extends State<WorkspacePage>
       widget.documents.services.fileAccess,
     );
     if (result != null && mounted) await _openOutput(result);
-  }, 'PDFを結合できませんでした。');
+  }, l10n.mergePdfFailed);
 
   Future<void> _exportImages(_PdfReader reader) => _runFileAction(() async {
     if (!reader._ready) return;
     if (reader.isProtected) {
-      _notice(protectedPdfMessage);
+      _notice(l10n.protectedPdfMessage);
       return;
     }
     await showImageExport(
@@ -543,13 +545,13 @@ class WorkspacePageState extends State<WorkspacePage>
       document: reader.controller.document,
       currentPage: reader.page,
     );
-  }, '画像を書き出せませんでした。');
+  }, l10n.exportImagesFailed);
 
   Future<void> _recognizeText(ViewState view, _PdfReader reader) =>
       _runFileAction(() async {
         if (!reader._ready || reader.pageCount == 0) return;
         if (reader.isProtected) {
-          _notice(protectedPdfMessage);
+          _notice(l10n.protectedPdfMessage);
           return;
         }
         final copy = await showPdfOcr(
@@ -560,12 +562,12 @@ class WorkspacePageState extends State<WorkspacePage>
           currentPage: reader.page,
         );
         if (copy != null && mounted) await _openOutput(copy);
-      }, 'OCR を開けませんでした。');
+      }, l10n.openOcrFailed);
 
   Future<void> _export(ViewState view) => _runFileAction(() async {
     final path = await widget.documents.path(view);
     await widget.documents.services.fileAccess.exportPdf(path);
-  }, 'PDFを書き出せませんでした。');
+  }, l10n.exportPdfFailed);
 
   void _positionChanged(ViewState view) {
     if (!mounted || !_w.visibleViewIds.contains(view.id)) return;
@@ -575,8 +577,9 @@ class WorkspacePageState extends State<WorkspacePage>
       view,
       onError: () {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('閲覧位置を保存できませんでした。')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.saveReadingPositionFailed)));
       },
     );
   }
@@ -601,41 +604,45 @@ class WorkspacePageState extends State<WorkspacePage>
                     ? 112
                     : null,
                 titleTextStyle: Theme.of(context).textTheme.titleMedium,
-                title: const Text('ワークスペース'),
+                title: Text(
+                  l10n.workspace,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 actions: [
                   IconButton(
-                    tooltip: '全画面',
+                    tooltip: l10n.fullScreen,
                     icon: const Icon(Icons.fullscreen),
                     onPressed: _fileAction ? null : _toggleFullScreen,
                   ),
                   PopupMenuButton<VoidCallback>(
                     enabled: !_fileAction,
-                    tooltip: 'ワークスペースの表示と操作',
+                    tooltip: l10n.workspaceActions,
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
-                      PopupMenuItem(value: _merge, child: const Text('PDFを結合')),
+                      PopupMenuItem(value: _merge, child: Text(l10n.mergePdfs)),
                       if (reader != null && reader.pageCount > 0)
                         PopupMenuItem(
                           value: () => _exportImages(reader),
-                          child: const Text('画像として書き出し'),
+                          child: Text(l10n.exportAsImages),
                         ),
                       PopupMenuItem(
                         value: () => _set(
                           _w.splitFocused(SplitAxis.horizontal, widget.ids),
                         ),
-                        child: const Text('左右に分割'),
+                        child: Text(l10n.splitSideBySide),
                       ),
                       PopupMenuItem(
                         value: () => _set(
                           _w.splitFocused(SplitAxis.vertical, widget.ids),
                         ),
-                        child: const Text('上下に分割'),
+                        child: Text(l10n.splitTopAndBottom),
                       ),
                       PopupMenuItem(
                         value: () => _set(
                           _w.addFloating(focused?.documentKey, widget.ids),
                         ),
-                        child: const Text('フローティングで開く'),
+                        child: Text(l10n.openFloatingWindow),
                       ),
                       for (final window in _w.floats.where(
                         (window) => window.minimized,
@@ -650,12 +657,18 @@ class WorkspacePageState extends State<WorkspacePage>
                                 .bringToFront(window.group.id),
                           ),
                           child: Text(
-                            'フローティングを復元: ${window.group.active == null ? '空のウィンドウ' : widget.documents.title(window.group.active!.documentKey)}',
+                            l10n.restoreFloatingWindow(
+                              window.group.active == null
+                                  ? l10n.emptyWindow
+                                  : widget.documents.title(
+                                      window.group.active!.documentKey,
+                                    ),
+                            ),
                           ),
                         ),
                       PopupMenuItem(
                         value: _showDisplaySettings,
-                        child: const Text('表示設定'),
+                        child: Text(l10n.displaySettings),
                       ),
                     ],
                   ),
@@ -725,7 +738,10 @@ class WorkspacePageState extends State<WorkspacePage>
                             shareDocument: ShareDocumentSource.fromFileAccess(
                               fileAccess: widget.documents.services.fileAccess,
                               documentKey: focused.documentKey,
-                              name: widget.documents.title(focused.documentKey),
+                              name: normalizeShareFilename(
+                                widget.documents.title(focused.documentKey),
+                                fallback: l10n.defaultPdfFileName,
+                              ),
                               isPasswordProtected: reader.isProtected,
                             ),
                             shareService: PdfShareService(
@@ -747,7 +763,7 @@ class WorkspacePageState extends State<WorkspacePage>
                             bottom: 12,
                             child: SafeArea(
                               child: IconButton.filledTonal(
-                                tooltip: '全画面を終了',
+                                tooltip: l10n.exitFullScreen,
                                 icon: const Icon(Icons.fullscreen_exit),
                                 onPressed: _fileAction
                                     ? null
@@ -823,7 +839,7 @@ class WorkspacePageState extends State<WorkspacePage>
         setState(() => binding.direction = direction);
       }
     } catch (_) {
-      _notice('文書の綴じ方向を保存できませんでした。');
+      _notice(l10n.saveBindingDirectionFailed);
     }
   }
 
@@ -832,8 +848,9 @@ class WorkspacePageState extends State<WorkspacePage>
       await widget.onDisplayChanged(settings);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('表示設定を保存できませんでした。')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.saveDisplaySettingsFailed)));
       }
     }
   }
@@ -853,7 +870,7 @@ class WorkspacePageState extends State<WorkspacePage>
               } catch (_) {
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('表示設定を保存できませんでした。')),
+                  SnackBar(content: Text(l10n.saveDisplaySettingsFailed)),
                 );
               }
             }
@@ -863,24 +880,27 @@ class WorkspacePageState extends State<WorkspacePage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('表示設定', style: Theme.of(context).textTheme.titleLarge),
-                  const Text('テーマ'),
+                  Text(
+                    l10n.displaySettings,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  Text(l10n.theme),
                   DropdownButton<AppTheme>(
                     itemHeight: null,
                     isExpanded: true,
                     value: settings.theme,
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                         value: AppTheme.system,
-                        child: Text('システム'),
+                        child: Text(l10n.systemTheme),
                       ),
                       DropdownMenuItem(
                         value: AppTheme.light,
-                        child: Text('ライト'),
+                        child: Text(l10n.lightTheme),
                       ),
                       DropdownMenuItem(
                         value: AppTheme.dark,
-                        child: Text('ダーク'),
+                        child: Text(l10n.darkTheme),
                       ),
                     ],
                     onChanged: (theme) {
@@ -889,7 +909,7 @@ class WorkspacePageState extends State<WorkspacePage>
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('ページ色を反転'),
+                    title: Text(l10n.invertPageColors),
                     value: settings.invertPages,
                     onChanged: (invert) =>
                         save(settings.copyWith(invertPages: invert)),
@@ -902,7 +922,9 @@ class WorkspacePageState extends State<WorkspacePage>
                       for (final mode in PageLayoutMode.values)
                         DropdownMenuItem(
                           value: mode,
-                          child: Text('表示: ${pageLayoutLabel(mode)}'),
+                          child: Text(
+                            l10n.pageLayoutSetting(pageLayoutLabel(l10n, mode)),
+                          ),
                         ),
                     ],
                     onChanged: (mode) {
@@ -918,8 +940,9 @@ class WorkspacePageState extends State<WorkspacePage>
                     // Disabled in single-page layout: keep the text readable
                     // (WCAG contrast) and say when it applies.
                     disabledHint: Text(
-                      '綴じ方向: ${bindingDirectionLabel(settings.bindingDirection)}'
-                      '（見開き表示で変更できます）',
+                      l10n.bindingDirectionSpreadHint(
+                        bindingDirectionLabel(l10n, settings.bindingDirection),
+                      ),
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
@@ -929,7 +952,9 @@ class WorkspacePageState extends State<WorkspacePage>
                         DropdownMenuItem(
                           value: direction,
                           child: Text(
-                            '綴じ方向: ${bindingDirectionLabel(direction)}',
+                            l10n.bindingDirectionSetting(
+                              bindingDirectionLabel(l10n, direction),
+                            ),
                           ),
                         ),
                     ],
@@ -1045,28 +1070,28 @@ class WorkspacePageState extends State<WorkspacePage>
                 ),
                 if (active != null && !_fullScreen)
                   PopupMenuButton<VoidCallback>(
-                    tooltip: '文書の操作',
+                    tooltip: l10n.documentActions,
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
                       PopupMenuItem(
                         enabled: _readers[active.id] != null,
                         value: () => _organize(active),
-                        child: const Text('ページを整理'),
+                        child: Text(l10n.organizePages),
                       ),
                       PopupMenuItem(
                         enabled: _readers[active.id] != null,
                         value: () => _processPdf(active, compress: false),
-                        child: const Text(impositionTitle),
+                        child: Text(l10n.impositionTitle),
                       ),
                       PopupMenuItem(
                         enabled: _readers[active.id] != null,
                         value: () => _processPdf(active, compress: true),
-                        child: const Text(compressionTitle),
+                        child: Text(l10n.compressionTitle),
                       ),
                       if (Uri.tryParse(active.documentKey)?.scheme == 'file')
                         PopupMenuItem(
                           value: () => _export(active),
-                          child: const Text('PDFを書き出す'),
+                          child: Text(l10n.exportPdf),
                         ),
                     ],
                   ),
@@ -1075,7 +1100,7 @@ class WorkspacePageState extends State<WorkspacePage>
           ),
           Expanded(
             child: active == null || !visible.contains(active.id)
-                ? const Center(child: Text('タブがありません'))
+                ? Center(child: Text(l10n.noTabs))
                 : binding?.loaded != true
                 ? const Center(child: CircularProgressIndicator())
                 : Listener(
@@ -1174,7 +1199,7 @@ class WorkspacePageState extends State<WorkspacePage>
                       ),
                       const Spacer(),
                       IconButton(
-                        tooltip: 'ウィンドウを最小化',
+                        tooltip: l10n.minimizeWindow,
                         iconSize: 16,
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.minimize),
@@ -1231,7 +1256,7 @@ class _TabChip extends StatelessWidget {
         selected: selected,
         onPressed: onTap,
         onDeleted: onClose,
-        deleteButtonTooltipMessage: 'タブを閉じる',
+        deleteButtonTooltipMessage: AppLocalizations.of(context).closeTab,
       ),
     );
   }
@@ -1366,6 +1391,8 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
 }
 
 class _DocumentViewState extends State<_DocumentView> {
+  AppLocalizations get l10n => AppLocalizations.of(context);
+
   final _controller = PdfViewerController();
   late final _reader = _PdfReader(_controller, widget.display);
   late final _initialPage = widget.view.page + 1;
@@ -1397,8 +1424,8 @@ class _DocumentViewState extends State<_DocumentView> {
       for (var i = 0; i < items.length; i++) {
         final item = items[i];
         final label = switch (item.type) {
-          ContextMenuButtonType.copy => 'コピー',
-          ContextMenuButtonType.selectAll => 'すべて選択',
+          ContextMenuButtonType.copy => l10n.copy,
+          ContextMenuButtonType.selectAll => l10n.selectAll,
           _ => item.label,
         };
         items[i] = ContextMenuButtonItem(
@@ -1567,19 +1594,19 @@ class _DocumentViewState extends State<_DocumentView> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('外部リンク'),
+        title: Text(l10n.externalLink),
         content: SelectableText(url.toString()),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('閉じる'),
+            child: Text(l10n.close),
           ),
           TextButton(
             onPressed: () {
               Clipboard.setData(ClipboardData(text: url.toString()));
               Navigator.pop(context);
             },
-            child: const Text('リンクをコピー'),
+            child: Text(l10n.copyLink),
           ),
         ],
       ),
@@ -1601,13 +1628,13 @@ class _DocumentViewState extends State<_DocumentView> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('PDFを読み込めませんでした。'),
+          Text(l10n.loadPdfFailed),
           if (onRetry != null)
-            TextButton(onPressed: onRetry, child: const Text('再試行')),
+            TextButton(onPressed: onRetry, child: Text(l10n.tryAgain)),
           if (reviewBackup != null && Uri.tryParse(key)?.scheme != 'file')
             TextButton(
               onPressed: () => reviewBackup(context, key),
-              child: const Text('バックアップを確認'),
+              child: Text(l10n.reviewBackup),
             ),
         ],
       ),
@@ -1743,11 +1770,13 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
   }
 
   @override
-  String get matchCount {
+  String matchCount(AppLocalizations l10n) {
     final count = searcher.matches.length;
-    if (searcher.isSearching) return '検索中（$count件）';
+    if (searcher.isSearching) return l10n.searchInProgress(count);
     final index = searcher.currentIndex;
-    return index == null ? '$count件' : '${index + 1} / $count 件';
+    return index == null
+        ? l10n.matchCount(count)
+        : l10n.matchOfTotal(index + 1, count);
   }
 
   @override

@@ -785,7 +785,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           }
           remaining -= jpeg.count
           guard remaining >= 0 else {
-            throw AccessError("image_limit", "スキャン画像の合計サイズが大きすぎます。")
+            throw AccessError("image_too_large", "スキャン画像の合計サイズが大きすぎます。")
           }
           return [
             "displayName": "スキャン \(index + 1).jpg",
@@ -868,7 +868,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
             var data = Data()
             while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
               inputRemaining -= chunk.count
-              guard inputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+              guard inputRemaining >= 0 else { throw AccessError("image_too_large", "画像が大きすぎます。") }
               data.append(chunk)
             }
             return data
@@ -878,7 +878,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
         guard let readResult = readResult else { throw AccessError("io_error", "画像を読み込めませんでした。") }
         let bytes = try normalizeImage(readResult.get())
         outputRemaining -= bytes.count
-        guard outputRemaining >= 0 else { throw AccessError("image_limit", "画像が大きすぎます。") }
+        guard outputRemaining >= 0 else { throw AccessError("image_too_large", "画像が大きすぎます。") }
         return ["displayName": url.lastPathComponent, "bytes": FlutterStandardTypedData(bytes: bytes)]
       }
     }
@@ -894,7 +894,7 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
           let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
           let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
           width > 0, height > 0 else { throw invalid }
-    guard width <= 12_582_912 / height else { throw AccessError("image_limit", "画像が大きすぎます。") }
+    guard width <= 12_582_912 / height else { throw AccessError("image_too_large", "画像が大きすぎます。") }
     guard let image = UIImage(data: data) else { throw invalid }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../l10n/app_localizations.dart';
 import '../platform/file_access.dart';
 import '../src/rust/api/compress_api.dart';
 import '../src/rust/api/editor_api.dart';
@@ -24,6 +25,7 @@ Future<PdfProcessingResult?> processPdf(
   required FileAccessApi access,
   required bool compress,
 }) async {
+  final l10n = AppLocalizations.of(context);
   final writable = await checkPdfWriteAccess(context, access, documentKey);
   if (writable == null || !context.mounted) {
     return null;
@@ -40,7 +42,7 @@ Future<PdfProcessingResult?> processPdf(
       return null;
     }
     if (signed) {
-      await showPdfEditRestriction(context, signedPdfMessage);
+      await showPdfEditRestriction(context, l10n.signedPdfMessage);
       return null;
     }
     final pages = await validatePdf(path: source.path);
@@ -127,8 +129,8 @@ Future<PdfProcessingResult?> processPdf(
         } catch (error) {
           debugPrint('PDF加工結果の書き戻し: $error');
           writeBackMessage =
-              pdfWriteBackMessage(pdfErrorCode(error)) ??
-              '元の PDF に保存できませんでした。別名で保存してください。';
+              pdfWriteBackMessage(l10n, pdfErrorCode(error)) ??
+              l10n.pdfOverwriteFailed;
           continue;
         }
       }
@@ -137,7 +139,9 @@ Future<PdfProcessingResult?> processPdf(
         RegExp(r'\.pdf$', caseSensitive: false),
         '',
       );
-      final suggested = '$base（${compress ? '圧縮' : '加工'}）.pdf';
+      final suggested = compress
+          ? l10n.compressedPdfName(base)
+          : l10n.processedPdfName(base);
       final options = await askPdfSaveOptions(
         context,
         suggested,
@@ -154,11 +158,15 @@ Future<PdfProcessingResult?> processPdf(
         if (protection != null) {
           await protectSavedPdf(candidate.path, protection);
         }
-        final copy = await savePdfCopy(options, candidate);
+        final copy = await savePdfCopy(
+          options,
+          candidate,
+          fallback: l10n.defaultPdfFileName,
+        );
         return (copy: copy);
       } catch (error) {
         debugPrint('PDF加工結果の保存: $error');
-        saveMessage = 'PDFを保存できませんでした。空き容量を確認してからお試しください。';
+        saveMessage = l10n.pdfSaveCheckStorage;
       }
     }
     return null;
@@ -214,9 +222,13 @@ Future<T?> _runProcessing<T>(
       child: ValueListenableBuilder<bool>(
         valueListenable: cancelled,
         builder: (context, cancelling, _) => AlertDialog(
-          title: Text(cancelling ? 'キャンセル処理中…' : 'PDFを処理中…'),
+          title: Text(
+            cancelling
+                ? AppLocalizations.of(context).canceling
+                : AppLocalizations.of(context).processingPdf,
+          ),
           content: cancelling
-              ? const Text('処理が終わり次第、結果を破棄します。')
+              ? Text(AppLocalizations.of(context).discardWhenProcessingEnds)
               : const LinearProgressIndicator(),
           actions: [
             ValueListenableBuilder<bool>(
@@ -225,7 +237,7 @@ Future<T?> _runProcessing<T>(
                 onPressed: cancelling || done
                     ? null
                     : () => cancelled.value = true,
-                child: const Text('キャンセル'),
+                child: Text(AppLocalizations.of(context).cancel),
               ),
             ),
           ],

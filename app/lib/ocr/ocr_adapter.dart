@@ -4,8 +4,6 @@ import 'package:flutter/services.dart';
 
 import '../annotations/annotation_geometry.dart';
 
-const iosJapaneseOcrUnavailable = '日本語 OCR を使うには iOS 16 以降が必要です。';
-
 /// PlatformException code returned when OCR needs a new model download.
 const ocrModelDownloadRequired = 'model_download_required';
 
@@ -255,7 +253,7 @@ class PlatformOcrAdapter implements OcrAdapter {
         ],
       );
     } on MissingPluginException {
-      throw PlatformException(code: 'unavailable', message: 'OCR を利用できません。');
+      throw PlatformException(code: 'unavailable');
     }
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_no_app/home/library_button.dart';
+import 'package:pdf_no_app/l10n/app_localizations.dart';
 import 'package:pdf_no_app/library/library_page.dart';
 import 'package:pdf_no_app/library/library_store.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
@@ -106,6 +107,9 @@ void main() {
       final store = LibraryStore(_MemoryFileSystem());
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -147,6 +151,9 @@ void main() {
     final picker = _Picker();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: LibraryPage(fileAccess: picker, store: LibraryStore(fs)),
       ),
     );
@@ -194,6 +201,9 @@ void main() {
     final fs = _MemoryFileSystem();
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: LibraryPage(fileAccess: _Picker(), store: LibraryStore(fs)),
       ),
     );
@@ -237,6 +247,9 @@ void main() {
     fs.entries['z.pdf'] = FileSystemEntityType.file;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: LibraryPage(fileAccess: _Picker(), store: LibraryStore(fs)),
       ),
     );
@@ -260,6 +273,9 @@ void main() {
     var attempts = 0;
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: LibraryPage(
           fileAccess: _Picker(),
           loadStore: () async {
@@ -283,6 +299,9 @@ void main() {
       final picker = _Picker()..cancelled = true;
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: LibraryPage(fileAccess: picker, store: LibraryStore(fs)),
         ),
       );
@@ -309,6 +328,9 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        locale: Locale('ja'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: LibraryPage(
           fileAccess: _Picker(),
           store: LibraryStore(_MemoryFileSystem()),
@@ -340,6 +362,9 @@ void main() {
       final picker = _Picker();
       await tester.pumpWidget(
         MaterialApp(
+          locale: Locale('ja'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: HomeLibraryButton(
               fileAccess: picker,

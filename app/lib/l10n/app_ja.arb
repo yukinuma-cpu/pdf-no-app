@@ -1,0 +1,1626 @@
+{
+  "@@locale": "ja",
+  "appName": "PDFのアプリ",
+  "openPdfs": "PDFを開く（複数選択可）",
+  "recentFiles": "最近のファイル",
+  "reloadRecentFiles": "最近のファイルを再読み込み",
+  "noRecentPdfs": "最近開いたPDFはありません",
+  "favorites": "お気に入り",
+  "historyTimeline": "履歴のタイムライン",
+  "historyCalendar": "履歴のカレンダー",
+  "history": "履歴",
+  "mergePdfs": "PDFを結合",
+  "createPdfFromImages": "画像から PDF を作成",
+  "createBlankPdf": "白紙の PDF を作成",
+  "customizeHome": "ホームをカスタマイズ",
+  "more": "その他",
+  "privacyPolicy": "プライバシーポリシー",
+  "licenses": "ライセンス",
+  "removeAdsAndSupport": "広告を削除・応援",
+  "adPrivacySettings": "広告のプライバシー設定",
+  "removeFavorite": "お気に入りを解除",
+  "addFavorite": "お気に入りに追加",
+  "today": "今日",
+  "yesterday": "昨日",
+  "workspaceSaveFailed": "ワークスペースを保存できませんでした。",
+  "blankPdfCreateFailed": "白紙のPDFを作成できませんでした。",
+  "mergePdfFailed": "PDFを結合できませんでした。",
+  "openPdfFailed": "PDFを開けませんでした。",
+  "receiveSharedFilesFailed": "共有されたファイルを受け取れませんでした。",
+  "sharedPdf": "共有されたPDF",
+  "sharedFilesLimit": "最初の20件を開きました。",
+  "freeUpStorage": "空き容量を確保してください。",
+  "shareAgain": "もう一度共有してください。",
+  "sharedPdfsReadOnly": "共有PDFは読み取り専用で、元ファイルへ上書き保存できません。",
+  "sharedPdfReadOnly": "共有されたPDFは読み取り専用です。元ファイルへの上書き保存はできません。",
+  "missingSharedPdfCopy": "共有されたPDFの一時コピーが見つかりません。元のアプリからもう一度共有してください。",
+  "chooseAgain": "選び直す",
+  "noBackupsToReview": "確認が必要なバックアップはありません。",
+  "backupReviewFailed": "バックアップを確認できませんでした。",
+  "adPrivacySettingsFailed": "広告のプライバシー設定を開けませんでした。",
+  "privacyPolicyFailed": "プライバシーポリシーを開けませんでした。",
+  "loadHomeSettingsFailed": "ホームの設定を読み込めませんでした。",
+  "updateFavoriteFailed": "お気に入りを更新できませんでした。",
+  "daysAgo": "{count}日前",
+  "@daysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {count, plural, one{1 day ago} other{{count} days ago}}"
+  },
+  "resumeTabs": "続きから（{count} タブ）",
+  "@resumeTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Resume ({count, plural, one{1 tab} other{{count} tabs}})"
+  },
+  "returnToWorkspaceTabs": "ワークスペースに戻る（{count} タブ）",
+  "@returnToWorkspaceTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Return to workspace ({count, plural, one{1 tab} other{{count} tabs}})"
+  },
+  "sharedFilesFailed": "{total} 件中 {failures} 件を開けませんでした。",
+  "@sharedFilesFailed": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      },
+      "failures": {
+        "type": "int",
+        "description": "Value for failures in this message."
+      }
+    },
+    "description": "UI message: Could not open {failures} of {total} shared files."
+  },
+  "historyUpdateFailed": "履歴を更新できませんでした。",
+  "deleteHistoryEntry": "この履歴を削除",
+  "deleteFileHistory": "このファイルの履歴をすべて削除",
+  "deleteFileBookmarksAlso": "このファイルのしおりも削除されます。",
+  "historyRetention": "保存期間",
+  "keepHistoryIndefinitely": "無期限",
+  "clearHistoryConfirm": "履歴をすべて削除しますか？",
+  "clearHistoryDetails": "お気に入り、しおり、前回の閲覧位置も削除されます。",
+  "cancel": "キャンセル",
+  "delete": "削除",
+  "searchFileNames": "ファイル名を検索",
+  "readingHistory": "閲覧履歴",
+  "closeSearch": "検索を閉じる",
+  "search": "検索",
+  "historySettings": "履歴の設定",
+  "historyRecording": "履歴の記録",
+  "deleteAll": "すべて削除",
+  "timeline": "タイムライン",
+  "calendar": "カレンダー",
+  "favoritesOnly": "お気に入りのみ",
+  "reloadHistory": "履歴を再読み込み",
+  "noHistory": "履歴がありません",
+  "previousMonth": "前の月",
+  "nextMonth": "次の月",
+  "reloadCalendar": "カレンダーを再読み込み",
+  "recordReadingHistory": "閲覧履歴を記録する",
+  "save": "保存",
+  "historyForDate": "{date}の履歴",
+  "@historyForDate": {
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "description": "Value for date in this message."
+      }
+    },
+    "description": "UI message: History for {date}"
+  },
+  "historyCountForDate": "{date}、{count}件",
+  "@historyCountForDate": {
+    "placeholders": {
+      "date": {
+        "type": "String",
+        "description": "Value for date in this message."
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {date}, {count, plural, one{1 entry} other{{count} entries}}"
+  },
+  "historyRetentionDays": "{count}日",
+  "@historyRetentionDays": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {count, plural, one{1 day} other{{count} days}}"
+  },
+  "applicationLegalese": "Apache License 2.0\n「PDFのアプリ」の名称・ロゴ・アイコンは商標方針に従います。",
+  "imageInvalid": "画像が破損しているか、対応していない形式です。",
+  "imageTooLarge": "画像が大きすぎます。画像のサイズまたは枚数を減らしてください。",
+  "imagePdfCreateFailed": "PDFを作成できませんでした。画像の形式、サイズ、枚数を確認してください。",
+  "orientation": "向き",
+  "portrait": "縦",
+  "landscape": "横",
+  "create": "作成",
+  "selectImages": "画像を選択",
+  "scan": "スキャン",
+  "scanCancelled": "スキャンをキャンセルしました。",
+  "scanPermission": "スキャンするには、設定でカメラへのアクセスを許可してください。",
+  "scanFailed": "スキャンできませんでした。",
+  "openSettings": "設定を開く",
+  "openSettingsFailed": "設定を開けませんでした。",
+  "loadImagesFailed": "画像を読み込めませんでした。",
+  "imagePdfMarginRange": "余白は0〜200 ptで指定してください。",
+  "rotateRight90": "右に90°回転",
+  "paperSize": "用紙サイズ",
+  "fitToImage": "画像に合わせる",
+  "automatic": "自動",
+  "imagePlacement": "配置",
+  "containImage": "全体を収める",
+  "coverPage": "用紙を埋める",
+  "marginPt": "余白（pt）",
+  "canceling": "キャンセル処理中…",
+  "paper": "用紙",
+  "widthMm": "幅 (mm)",
+  "heightMm": "高さ (mm)",
+  "pageCount": "ページ数",
+  "imagePdfFileName": "画像から作成.pdf",
+  "blankPdfFileName": "白紙.pdf",
+  "letterPaper": "レター",
+  "customPaper": "カスタム",
+  "blankPdfPageRange": "1〜{max}の整数を入力してください。",
+  "@blankPdfPageRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Enter a whole number between 1 and {max}."
+  },
+  "blankPdfDimensionRange": "1〜{max} mmで入力してください。",
+  "@blankPdfDimensionRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Enter a value between 1 and {max} mm."
+  },
+  "imageProgress": "{completed} / {total} 枚",
+  "@imageProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int",
+        "description": "Value for completed in this message."
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      }
+    },
+    "description": "UI message: {completed} / {total, plural, one{1 image} other{{total} images}}"
+  },
+  "openPdf": "PDFを開く",
+  "library": "ライブラリ",
+  "homeSettingsSaveFailed": "ホームの設定を保存できませんでした。",
+  "restoreWorkspaceOnLaunch": "起動時に前回のワークスペースを開く",
+  "availableHomeItems": "追加できる項目",
+  "removeHomeItem": "{item}を削除",
+  "@removeHomeItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    },
+    "description": "UI message: Remove {item}"
+  },
+  "enterPdfPassword": "PDFのパスワードを入力",
+  "password": "パスワード",
+  "incorrectPassword": "パスワードが違います",
+  "showPassword": "パスワードを表示",
+  "hidePassword": "パスワードを隠す",
+  "open": "開く",
+  "purchaseStatusUnavailable": "ストアに接続できません。ネット接続を確認してください。",
+  "purchaseStatusMissingProduct": "商品情報を取得できません。ストアの設定を確認してください。",
+  "purchaseStatusQueryFailed": "価格を取得できませんでした。時間をおいて再度お試しください。",
+  "purchaseStatusPurchaseFailed": "購入を完了できませんでした。時間をおいて再度お試しください。",
+  "purchaseStatusRestoreFailed": "購入を確認できませんでした。ネット接続を確認して再試行してください。",
+  "purchaseStatusSettingsLoadFailed": "購入状態を読み込めません。広告を表示せず、復元をお試しください。",
+  "purchaseStatusAdRemovalRevoked": "広告削除の購入が取り消されたため、広告を表示します。",
+  "purchaseStatusRestoreRequired": "購入状態を確認できません。購入を復元してください。",
+  "purchaseStatusLoadingPrices": "価格を読み込み中です。",
+  "purchaseStatusPurchaseUnavailable": "購入できません。",
+  "purchaseStatusConnectingToStore": "ストアに接続しています。",
+  "purchaseStatusPurchaseLaunchFailed": "購入を開始できませんでした。時間をおいて再度お試しください。",
+  "purchaseStatusCheckingPurchases": "購入を確認しています。",
+  "purchaseStatusRestoreCanceled": "購入の復元をキャンセルしました。",
+  "purchaseStatusAdRemovalActive": "広告削除は有効です。応援（チップ）は復元できません。",
+  "purchaseStatusNoAdRemovalToRestore": "復元できる広告削除の購入はありません。応援（チップ）は復元できません。",
+  "purchaseStatusSettingsSaveFailed": "購入状態を保存できませんでした。もう一度お試しください。",
+  "purchaseStatusPending": "購入は保留中です。承認されるまで権利は有効になりません。",
+  "purchaseStatusCanceled": "購入をキャンセルしました。",
+  "purchaseStatusTipsCannotBeRestored": "応援（チップ）は復元できません。",
+  "purchaseStatusAdRemovalSaveFailed": "広告削除は購入済みですが保存できませんでした。購入を復元してください。",
+  "purchaseStatusPurchaseSaveFailed": "購入は完了しましたが、状態を保存できませんでした。",
+  "purchaseStatusAdRemovalRestored": "広告削除を復元しました。",
+  "purchaseStatusAdRemovalEnabled": "広告削除が有効になりました。",
+  "purchaseStatusThankYou": "応援ありがとうございます。",
+  "purchasePageTitle": "広告削除と応援",
+  "purchaseServiceUnavailable": "購入機能を利用できません。",
+  "adsRemoved": "広告削除済み",
+  "removeAds": "広告を削除",
+  "removeAdsDetails": "一度の購入で広告を永久に非表示にします。",
+  "restorePurchases": "購入を復元",
+  "restorePurchasesDetails": "以前購入した広告削除を確認します。応援（チップ）は復元対象外です。",
+  "supportWithTip": "応援する（チップ）",
+  "tipDetails": "機能は増えません。開発の応援としてのお支払いです。",
+  "smallTip": "応援（小）",
+  "mediumTip": "応援（中）",
+  "largeTip": "応援（大）",
+  "purchaseLabelPrice": "{label}（{price}）",
+  "@purchaseLabelPrice": {
+    "placeholders": {
+      "label": {
+        "type": "String",
+        "description": "Value for label in this message."
+      },
+      "price": {
+        "type": "String",
+        "description": "Value for price in this message."
+      }
+    },
+    "description": "UI message: {label} ({price})"
+  },
+  "sharedPdfAccessLost": "共有されたファイルにアクセスできません。もう一度共有してください。",
+  "savePositionOrReleaseFailed": "閲覧位置の保存またはファイルの解放に失敗しました。",
+  "openOrganizerFailed": "ページ整理を開けませんでした。",
+  "compressPdfFailed": "ファイルサイズを小さくできませんでした。",
+  "processPagesFailed": "ページを加工できませんでした。",
+  "saveAnnotationsFailed": "注釈を保存できませんでした。",
+  "saveFormFailed": "フォームを保存できませんでした。",
+  "pdfSavedReloadNeeded": "保存しました。表示を更新できなかったため、PDFを開き直してください。",
+  "exportImagesFailed": "画像を書き出せませんでした。",
+  "openOcrFailed": "OCR を開けませんでした。",
+  "exportPdfFailed": "PDFを書き出せませんでした。",
+  "saveReadingPositionFailed": "閲覧位置を保存できませんでした。",
+  "workspace": "ワークスペース",
+  "fullScreen": "全画面",
+  "workspaceActions": "ワークスペースの表示と操作",
+  "exportAsImages": "画像として書き出し",
+  "splitSideBySide": "左右に分割",
+  "splitTopAndBottom": "上下に分割",
+  "openFloatingWindow": "フローティングで開く",
+  "emptyWindow": "空のウィンドウ",
+  "displaySettings": "表示設定",
+  "exitFullScreen": "全画面を終了",
+  "saveBindingDirectionFailed": "文書の綴じ方向を保存できませんでした。",
+  "saveDisplaySettingsFailed": "表示設定を保存できませんでした。",
+  "theme": "テーマ",
+  "systemTheme": "システム",
+  "lightTheme": "ライト",
+  "darkTheme": "ダーク",
+  "invertPageColors": "ページ色を反転",
+  "documentActions": "文書の操作",
+  "organizePages": "ページを整理",
+  "exportPdf": "PDFを書き出す",
+  "noTabs": "タブがありません",
+  "minimizeWindow": "ウィンドウを最小化",
+  "closeTab": "タブを閉じる",
+  "copy": "コピー",
+  "selectAll": "すべて選択",
+  "externalLink": "外部リンク",
+  "close": "閉じる",
+  "copyLink": "リンクをコピー",
+  "loadPdfFailed": "PDFを読み込めませんでした。",
+  "tryAgain": "再試行",
+  "reviewBackup": "バックアップを確認",
+  "restoreFloatingWindow": "フローティングを復元: {title}",
+  "@restoreFloatingWindow": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    },
+    "description": "UI message: Restore floating window: {title}"
+  },
+  "organizerSelection": "{pages} ページ · {selected} 選択",
+  "@organizerSelection": {
+    "placeholders": {
+      "pages": {
+        "type": "int",
+        "description": "Value for pages in this message."
+      },
+      "selected": {
+        "type": "int",
+        "description": "Value for selected in this message."
+      }
+    },
+    "description": "UI message: {pages, plural, one{1 page} other{{pages} pages}} · {selected} selected"
+  },
+  "libraryErrorInvalidName": "使用できない名前です。",
+  "libraryErrorNameTooLong": "名前は UTF-8 で 255 バイト以内にしてください。",
+  "libraryErrorRootUnavailable": "ライブラリを開けません。",
+  "libraryErrorFolderUnavailable": "フォルダを開けません。",
+  "libraryErrorOutsideLibrary": "ライブラリ内のパスを指定してください。",
+  "libraryErrorEntryUnavailable": "フォルダまたは PDF を開けません。",
+  "libraryErrorDuplicateName": "同じ名前の項目があります。",
+  "libraryErrorMovingFolderAndChild": "親フォルダとその中の項目は同時に移動できません。",
+  "libraryErrorMovingIntoSelection": "選択したフォルダの中には移動できません。",
+  "libraryErrorPartialMove": "移動を完了できませんでした。一部の項目が移動先に残っている可能性があります。",
+  "libraryErrorCannotDelete": "削除できない項目が含まれています。",
+  "libraryErrorDeletionContentsChanged": "内容が変わりました。削除をやり直してください。",
+  "libraryErrorPartialDelete": "削除を完了できませんでした。一部の項目が削除されている可能性があります。",
+  "libraryErrorPdfRequired": "PDF を選択してください。",
+  "libraryErrorUnsavedEdits": "未保存の編集があります。編集を復元してから名前変更・移動を行ってください。",
+  "libraryActionFailed": "ライブラリの操作を完了できませんでした。",
+  "createFolder": "フォルダを作成",
+  "rename": "名前を変更",
+  "deleteLibrarySelectionConfirm": "選択した項目を削除しますか？",
+  "clearSelection": "選択を解除",
+  "moveSelectedItems": "選択した項目を移動",
+  "deleteSelectedItems": "選択した項目を削除",
+  "copyToLibrary": "ライブラリに保存（コピー）",
+  "sort": "並べ替え",
+  "name": "名前",
+  "modifiedDate": "更新日時",
+  "reloadList": "一覧を再読み込み",
+  "emptyFolder": "このフォルダは空です",
+  "select": "選択",
+  "duplicate": "複製",
+  "move": "移動",
+  "saveNameFailed": "名前を保存できませんでした。",
+  "selectDestination": "移動先を選択",
+  "openDestinationFailed": "移動先を開けませんでした。",
+  "moveHere": "ここに移動",
+  "libraryDeleteCount": "フォルダ内のすべての項目を含む {count} 件を完全に削除します。",
+  "@libraryDeleteCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Permanently delete {count, plural, one{1 item} other{{count} items}}, including all folder contents."
+  },
+  "librarySelectionCount": "{count} 件を選択",
+  "@librarySelectionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {count, plural, one{1 item} other{{count} items}} selected"
+  },
+  "libraryEntryActions": "{name}の操作",
+  "@libraryEntryActions": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    },
+    "description": "UI message: Actions for {name}"
+  },
+  "imageCountInvalid": "画像は1〜50枚選択してください。",
+  "imageRotationInvalid": "回転は90°単位で指定してください。",
+  "imagePdfPageCountInvalid": "PDFのページ数を確認できませんでした。",
+  "pdfDownloadMessage": "クラウドからPDFをダウンロードしてから、もう一度お試しください。",
+  "pdfReselectMessage": "PDFにアクセスできません。ファイルを選び直してください。",
+  "pdfExportDestinationMessage": "端末やクラウドの保存先を選びます。",
+  "pdfNotSeekable": "PDFを端末に保存してから、ファイルを選び直してください。",
+  "signedPdfMessage": "電子署名付きの PDF は編集できません。",
+  "protectedPdfMessage": "パスワードで保護された PDF は編集できません（閲覧のみ対応）",
+  "pdfWriteConflict": "元の PDF が変更されました。別名で保存してください。",
+  "pdfWritePermissionLost": "元の PDF に書き込めません。別名で保存してください。",
+  "impositionContentLimit": "面付けできるページ内容の容量を超えました。ページ数やページ内容を減らした PDF でお試しください。",
+  "protectedPdfTitle": "パスワードで保護された PDF です",
+  "signedPdfTitle": "電子署名付きの PDF です",
+  "printEmptyPdf": "PDFデータが空のため印刷できません。",
+  "printUnreadablePdf": "PDFを読み込めないため印刷できません。",
+  "printPdfAccessDenied": "ファイルへのアクセス権限がないため印刷できません。PDFを選び直してください。",
+  "printPdfNotFound": "PDFファイルが見つからないため印刷できません。",
+  "printPdfReadFailed": "PDFファイルを読み込めないため印刷できません。",
+  "printPdfTooLarge": "PDFのサイズが大きすぎるため印刷できません。",
+  "printUnavailable": "この端末では印刷機能を利用できません。",
+  "printPdfFailed": "PDFを印刷できませんでした。",
+  "shareEmptyPdf": "PDFデータが空のため共有できません。",
+  "shareUnreadablePdf": "PDFを読み込めないため共有できません。",
+  "sharePdfAccessDenied": "ファイルへのアクセス権限がないため共有できません。PDFを選び直してください。",
+  "sharePdfNotFound": "PDFファイルが見つからないため共有できません。",
+  "sharePdfReadFailed": "PDFファイルを読み込めないため共有できません。",
+  "sharePdfTooLarge": "PDFのサイズが大きすぎるため共有できません。ページを分割してからお試しください。",
+  "shareUnavailable": "この端末では共有機能を利用できません。",
+  "sharePdfFailed": "PDFを共有できませんでした。",
+  "pdfPasswordTooShort": "パスワードは6文字以上で入力してください。",
+  "pdfPasswordTooLong": "パスワードはUTF-8で127バイト以下にしてください。",
+  "pdfPasswordsMismatch": "パスワードが一致しません。",
+  "passwordStrengthHigh": "高",
+  "passwordStrengthMedium": "中",
+  "passwordStrengthLow": "低",
+  "fileName": "ファイル名",
+  "saveDestinationApp": "保存先 アプリ内",
+  "saveDestinationLibrary": "保存先 ライブラリ",
+  "saveInAppDetails": "アプリ内に保存します。",
+  "pdfAesAvailable": "AES-256 でパスワード保護できます。",
+  "pdfAesUnavailable": "この操作では AES-256 でパスワード保護できません。",
+  "passwordProtect": "パスワードで保護",
+  "confirmPassword": "パスワード（確認）",
+  "passwordCannotBeRecovered": "パスワードを忘れると開けません（復元手段はありません）",
+  "allowPrinting": "印刷を許可",
+  "allowCopying": "コピーを許可",
+  "allowEditing": "編集を許可",
+  "passwordStrength": "強度の目安 {strength}",
+  "@passwordStrength": {
+    "placeholders": {
+      "strength": {
+        "type": "String",
+        "description": "Value for strength in this message."
+      }
+    },
+    "description": "UI message: Password strength: {strength}"
+  },
+  "confirmOverwritePdf": "元の PDF を上書きしますか？",
+  "overwriteSave": "上書き保存",
+  "formFieldsAndValues": "フォーム欄（入力値を含む）",
+  "inkAndSignatures": "手書き注釈（手書き署名を含む）",
+  "freeTextAnnotation": "テキスト注釈",
+  "stickyNote": "付箋",
+  "highlight": "ハイライト",
+  "stamp": "スタンプ",
+  "shapeAnnotation": "図形注釈",
+  "popupAnnotation": "ポップアップ注釈",
+  "otherAnnotations": "その他の注釈",
+  "omittedItemsTitle": "出力先に引き継がれない項目があります",
+  "continueAction": "続行",
+  "invalidSavedPdf": "保存用の PDF を確認できなかったため保存を中止しました。",
+  "processingFailed": "処理に失敗しました。",
+  "processingFailedReopen": "処理に失敗しました。PDFを開き直してからお試しください。",
+  "confirmResetSelectedCrops": "選択した全ページのトリミングをリセットしますか？",
+  "confirmApplyCropToSelection": "選択した全ページに同じ矩形を適用しますか？",
+  "apply": "適用",
+  "saveAs": "別名保存",
+  "undo": "元に戻す",
+  "redo": "やり直す",
+  "rotateLeft": "左に回転",
+  "rotateRight": "右に回転",
+  "insertBlankPage": "白紙を挿入",
+  "extractSelectedPages": "選択ページを抽出",
+  "pageActions": "ページ操作",
+  "splitPagesAction": "分割…",
+  "cropPagesAction": "トリミング…",
+  "pageSizeAction": "ページサイズ…",
+  "pageNumbersAction": "ページ番号…",
+  "watermarkAction": "透かし…",
+  "blankPage": "白紙",
+  "reorder": "並べ替え",
+  "omittedAnnotationCount": "{type} {count} 件",
+  "@omittedAnnotationCount": {
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "description": "Value for type in this message."
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {type}: {count}"
+  },
+  "editedPdfName": "編集済み_{name}",
+  "@editedPdfName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    },
+    "description": "UI message: Edited_{name}"
+  },
+  "extractedPdfName": "抽出_{name}",
+  "@extractedPdfName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    },
+    "description": "UI message: Extracted_{name}"
+  },
+  "confirmDeletePages": "{count} ページを削除しますか？",
+  "@confirmDeletePages": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Delete {count, plural, one{1 page} other{{count} pages}}?"
+  },
+  "originalPageNumber": "元のページ {page}",
+  "@originalPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Original page {page}"
+  },
+  "selectPageNumber": "{page} ページを選択",
+  "@selectPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Select page {page}"
+  },
+  "organizerPageLabel": "{page} ページ\n{label}",
+  "@organizerPageLabel": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      },
+      "label": {
+        "type": "String",
+        "description": "Value for label in this message."
+      }
+    },
+    "description": "UI message: Page {page}\n{label}"
+  },
+  "interruptedSaveTitle": "前回の保存が中断されました",
+  "interruptedSaveDetails": "バックアップを確認し、別のファイルとして書き出せます。",
+  "exportBackup": "バックアップを書き出す",
+  "backupExported": "バックアップを書き出しました。",
+  "noBackupToExport": "書き出せるバックアップを確認できませんでした。",
+  "exportBackupFailed": "バックアップを書き出せませんでした。",
+  "formFieldsNotDuplicated": "フォーム欄は複製されません",
+  "signedPdfCannotBeEncrypted": "電子署名付きのPDFは暗号化できません。",
+  "mergeRequiresTwoPdfs": "結合するPDFを2件以上選択してください。",
+  "mergeOrder": "PDFの結合順",
+  "changeMergeOrder": "結合順を変更",
+  "next": "次へ",
+  "mergedPdfName": "結合.pdf",
+  "splitExportProgress": "{total} 件中 {saved} 件を書き出しました。残り {remaining} 件です。",
+  "@splitExportProgress": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      },
+      "saved": {
+        "type": "int",
+        "description": "Value for saved in this message."
+      },
+      "remaining": {
+        "type": "int",
+        "description": "Value for remaining in this message."
+      }
+    },
+    "description": "UI message: Exported {saved} of {total} files. {remaining} remaining."
+  },
+  "searchablePdfSaveUnavailable": "検索可能な PDF として保存できません。",
+  "searchablePdfSaveRestricted": "{reason} 検索可能な PDF として保存できません。",
+  "@searchablePdfSaveRestricted": {
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "description": "Value for reason in this message."
+      }
+    },
+    "description": "UI message: {reason} Saving as a searchable PDF is unavailable."
+  },
+  "ocrPdfName": "{base}（OCR）.pdf",
+  "@ocrPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    },
+    "description": "UI message: {base} (OCR).pdf"
+  },
+  "addBookmarkFailed": "しおりを追加できませんでした。",
+  "bookmarkAdded": "しおりを追加しました",
+  "openBookmarkPageFailed": "しおりのページを開けませんでした。",
+  "confirmProtectedPdfShare": "パスワード付きPDFを共有しますか？",
+  "shareAction": "共有する",
+  "outlineLoadFailed": "目次を読み込めませんでした",
+  "noOutline": "目次はありません",
+  "loadToolbarSettingsFailed": "ツールバーの設定を読み込めませんでした。",
+  "goToPage": "ページに移動",
+  "textSearch": "テキスト検索",
+  "outline": "目次",
+  "thumbnails": "サムネイル",
+  "addBookmark": "しおりを追加",
+  "bookmarks": "しおり一覧",
+  "annotations": "注釈",
+  "formFilling": "フォーム入力",
+  "print": "印刷",
+  "share": "共有",
+  "recognizeText": "文字を認識（OCR）",
+  "customizeToolbar": "ツールバーをカスタマイズ",
+  "displayMode": "表示モード",
+  "bindingDirection": "綴じ方向",
+  "readerMenu": "リーダーメニュー",
+  "searchPdf": "PDF内を検索",
+  "previousMatch": "前の一致",
+  "nextMatch": "次の一致",
+  "pageNumberOutOfRange": "ページ番号が範囲外です",
+  "go": "移動",
+  "singlePageLayout": "1ページ",
+  "spreadPageLayout": "見開き",
+  "spreadCoverPageLayout": "見開き（表紙単独）",
+  "leftToRightBinding": "左綴じ",
+  "rightToLeftBinding": "右綴じ",
+  "protectedPdfShareDetails": "このPDFはパスワードで保護されています。元のファイルのまま（暗号化された状態）で共有されるため、受け手も開く際にパスワードが必要です。",
+  "readerPageNumber": "{page}ページ",
+  "@readerPageNumber": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Page {page}"
+  },
+  "readerPageOfTotal": "全{total}ページ中 {page}ページ",
+  "@readerPageOfTotal": {
+    "placeholders": {
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      },
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Page {page} of {total}"
+  },
+  "pageNumberRange": "ページ番号（1〜{max}）",
+  "@pageNumberRange": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Page number (1–{max})"
+  },
+  "pageLayoutSetting": "表示: {mode}",
+  "@pageLayoutSetting": {
+    "placeholders": {
+      "mode": {
+        "type": "String",
+        "description": "Value for mode in this message."
+      }
+    },
+    "description": "UI message: View: {mode}"
+  },
+  "bindingDirectionSetting": "綴じ方向: {direction}",
+  "@bindingDirectionSetting": {
+    "placeholders": {
+      "direction": {
+        "type": "String",
+        "description": "Value for direction in this message."
+      }
+    },
+    "description": "UI message: Binding: {direction}"
+  },
+  "bindingDirectionSpreadHint": "綴じ方向: {direction}（見開き表示で変更できます）",
+  "@bindingDirectionSpreadHint": {
+    "placeholders": {
+      "direction": {
+        "type": "String",
+        "description": "Value for direction in this message."
+      }
+    },
+    "description": "UI message: Binding: {direction} (change in two-page view)"
+  },
+  "searchInProgress": "検索中（{count}件）",
+  "@searchInProgress": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Searching ({count, plural, one{1 match} other{{count} matches}})"
+  },
+  "matchCount": "{count}件",
+  "@matchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {count, plural, one{1 match} other{{count} matches}}"
+  },
+  "matchOfTotal": "{index} / {count} 件",
+  "@matchOfTotal": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message."
+      },
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {index} / {count} matches"
+  },
+  "ocrStatusFailed": "OCR の状態を確認できませんでした。",
+  "ocrDownloadFailed": "モデルをダウンロードできませんでした。",
+  "ocrRecognitionCanceled": "認識をキャンセルしました。",
+  "savingSearchablePdf": "検索可能な PDF を保存中",
+  "ocrSaveCanceled": "保存をキャンセルしました。",
+  "searchablePdfSaveFailed": "検索可能な PDF を保存できませんでした。",
+  "copiedText": "テキストをコピーしました。",
+  "copyTextFailed": "テキストをコピーできませんでした。",
+  "ocrNeedsPlayServices": "OCR には利用可能な Google Play 開発者サービスが必要です。",
+  "ocrDownloadNeedsConnection": "接続してから OCR モデルをダウンロードしてください。",
+  "ocrModelRetry": "モデルをダウンロードできませんでした。もう一度お試しください。",
+  "ocrUnavailable": "この端末では OCR を利用できません。",
+  "ocrDownloadNeeded": "初回は OCR モデルをダウンロードしてください。",
+  "downloadingOcrModel": "OCR モデルをダウンロード中",
+  "ocrCanceling": "キャンセル中",
+  "ocrLargePdfHint": "ページ数が多いPDFでは、表示中のページから認識してください。",
+  "downloadOcrModel": "OCR モデルをダウンロード",
+  "checkAgain": "再確認",
+  "recognizeCurrentPage": "表示中のページを認識",
+  "recognizeAllPages": "全ページを認識",
+  "copyAllText": "全文をコピー",
+  "saveSearchablePdf": "検索可能な PDF として保存",
+  "copyPageText": "ページをコピー",
+  "ocrNoText": "文字が見つかりませんでした。",
+  "ocrPageFailed": "{page} ページを認識できませんでした。",
+  "@ocrPageFailed": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Could not recognize text on page {page}."
+  },
+  "ocrCheckingPage": "{page} / {total} ページを確認中",
+  "@ocrCheckingPage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      }
+    },
+    "description": "UI message: Checking page {page} of {total}"
+  },
+  "ocrRecognizingPage": "{page} / {total} ページを認識中",
+  "@ocrRecognizingPage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      }
+    },
+    "description": "UI message: Recognizing text on page {page} of {total}"
+  },
+  "ocrPageHeading": "{page} ページ",
+  "@ocrPageHeading": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Page {page}"
+  },
+  "skippedOcrPages": "既存のテキストがある {count} ページをスキップしました。",
+  "@skippedOcrPages": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Skipped {count, plural, one{1 page} other{{count} pages}} with existing text."
+  },
+  "noOcrTextToAdd": "追加できる OCR テキストがありません。{summary}",
+  "@noOcrTextToAdd": {
+    "placeholders": {
+      "summary": {
+        "type": "String",
+        "description": "Value for summary in this message."
+      }
+    },
+    "description": "UI message: No OCR text to add. {summary}"
+  },
+  "chooseNumberFormat": "書式を選択してください。",
+  "chooseNumberPosition": "位置を選択してください。",
+  "fontSizeOutOfRange": "文字サイズは 0 より大きく 1000 以下の数値で入力してください。",
+  "marginOutOfRange": "余白は 0 以上 10000 以下の数値で入力してください。",
+  "startNumberOutOfRange": "開始番号は 1 以上の整数を入力してください。",
+  "enterWatermarkText": "透かしの文字を入力してください。",
+  "invalidColor": "色の値が不正です。",
+  "opacityOutOfRange": "不透明度は 0〜100 の数値で入力してください。",
+  "angleOutOfRange": "角度は -360〜360 の数値で入力してください。",
+  "chooseWatermarkPosition": "配置を選択してください。",
+  "splitPdf": "PDFを分割",
+  "pageRange": "ページ範囲",
+  "splitEveryNPages": "N ページごと",
+  "splitSelectedPages": "選択ページごと",
+  "pagesPerFile": "1ファイルのページ数",
+  "pageSize": "ページサイズ",
+  "landscapeOrientation": "横向き",
+  "portraitOrientation": "縦向き",
+  "fitPageContent": "内容を合わせる",
+  "keepPageContent": "そのまま",
+  "invalidPageDimensions": "幅と高さに正の数値を入力してください。",
+  "crop": "トリミング",
+  "reset": "リセット",
+  "topLeft": "左上",
+  "topCenter": "上中央",
+  "topRight": "右上",
+  "bottomLeft": "左下",
+  "bottomCenter": "下中央",
+  "bottomRight": "右下",
+  "pageNumber": "ページ番号",
+  "numberFormat": "書式",
+  "position": "位置",
+  "fontSizePt": "文字サイズ (pt)",
+  "marginPoints": "余白 (pt)",
+  "startNumber": "開始番号",
+  "gray": "グレー",
+  "black": "黒",
+  "red": "赤",
+  "blue": "青",
+  "green": "緑",
+  "centerPosition": "中央",
+  "tilePosition": "タイル",
+  "watermark": "透かし",
+  "watermarkText": "透かし文字",
+  "watermarkExample": "社外秘 / CONFIDENTIAL",
+  "color": "色",
+  "opacityPercent": "不透明度 (%)",
+  "angleDegrees": "角度 (°)",
+  "placement": "配置",
+  "impositionTitle": "ページ集約・冊子・余白調整",
+  "compressionTitle": "ファイルサイズを小さくする",
+  "topEdge": "上",
+  "bottomEdge": "下",
+  "leftEdge": "左",
+  "rightEdge": "右",
+  "impositionMethod": "加工方法",
+  "nUpMode": "ページ集約（N アップ）",
+  "bookletMode": "冊子（中綴じ）",
+  "adjustMargins": "余白調整",
+  "pagesPerSheetSide": "用紙の片面に配置するページ数",
+  "matchFirstSourcePage": "元の先頭ページに合わせる",
+  "paperOrientation": "用紙の向き",
+  "pageOrder": "ページ順",
+  "leftToRightThenDown": "左→右、上→下",
+  "rightToLeftThenDown": "右→左、上→下",
+  "topToBottomThenRight": "上→下、左→右",
+  "marginAdjustmentHint": "正の値で広げ、負の値で狭めます。",
+  "enterNumber": "数値を入力してください。",
+  "adjustmentOutOfRange": "調整できる範囲を超えています。",
+  "impositionPageLimit": "処理後は10,000ページまでです。",
+  "runAction": "実行",
+  "compressionRequirements": "圧縮にはPDF全体を読み込むためのメモリと、作業用の空き容量が必要です。大きなPDFは分割してからお試しください。",
+  "compressionMethod": "処理方法",
+  "losslessCompression": "画質そのまま（可逆）",
+  "lossyCompression": "画像を圧縮（非可逆）",
+  "imageQuality": "画質",
+  "highQuality": "高",
+  "standardQuality": "標準",
+  "smallQuality": "小さめ",
+  "compressionResult": "ファイルサイズの結果",
+  "compressionNoReduction": "サイズが小さくならなかったため、元のファイルをそのまま残し、保存しません。",
+  "impositionResult": "ページ加工の結果",
+  "saveUnderNewName": "別名で保存",
+  "originalFileSize": "元のサイズ {size}",
+  "@originalFileSize": {
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "description": "Value for size in this message."
+      }
+    },
+    "description": "UI message: Original size: {size}"
+  },
+  "resultFileSize": "結果のサイズ {size}",
+  "@resultFileSize": {
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "description": "Value for size in this message."
+      }
+    },
+    "description": "UI message: Result size: {size}"
+  },
+  "compressionReduction": "削減率 {percentage}%",
+  "@compressionReduction": {
+    "placeholders": {
+      "percentage": {
+        "type": "String",
+        "description": "Value for percentage in this message."
+      }
+    },
+    "description": "UI message: Reduction: {percentage}%"
+  },
+  "processedPageCount": "処理後のページ数 {count} ページ",
+  "@processedPageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: Output: {count, plural, one{1 page} other{{count} pages}}"
+  },
+  "excludedAnnotations": "引き継げなかった注釈が {count} 件あります。",
+  "@excludedAnnotations": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "description": "Value for count in this message."
+      }
+    },
+    "description": "UI message: {count, plural, one{1 annotation was omitted} other{{count} annotations were omitted}}."
+  },
+  "fileSizeBytes": "{bytes} B",
+  "@fileSizeBytes": {
+    "placeholders": {
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message."
+      }
+    },
+    "description": "UI message: {bytes} B"
+  },
+  "fileSizeKilobytes": "{amount} KB（{bytes} B）",
+  "@fileSizeKilobytes": {
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "description": "Value for amount in this message."
+      },
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message."
+      }
+    },
+    "description": "UI message: {amount} KB ({bytes} B)"
+  },
+  "fileSizeMegabytes": "{amount} MB（{bytes} B）",
+  "@fileSizeMegabytes": {
+    "placeholders": {
+      "amount": {
+        "type": "String",
+        "description": "Value for amount in this message."
+      },
+      "bytes": {
+        "type": "int",
+        "description": "Value for bytes in this message."
+      }
+    },
+    "description": "UI message: {amount} MB ({bytes} B)"
+  },
+  "compressedPdfName": "{base}（圧縮）.pdf",
+  "@compressedPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    },
+    "description": "UI message: {base} (Compressed).pdf"
+  },
+  "processedPdfName": "{base}（加工）.pdf",
+  "@processedPdfName": {
+    "placeholders": {
+      "base": {
+        "type": "String",
+        "description": "Value for base in this message."
+      }
+    },
+    "description": "UI message: {base} (Processed).pdf"
+  },
+  "pdfOverwriteFailed": "元の PDF に保存できませんでした。別名で保存してください。",
+  "pdfSaveCheckStorage": "PDFを保存できませんでした。空き容量を確認してからお試しください。",
+  "pdfPreviewUpdateFailed": "PDF のプレビューを更新できませんでした。",
+  "formAutosaveFailed": "フォーム入力を自動保存できませんでした。",
+  "finishTextComposition": "文字変換を確定してください。",
+  "readOnlyField": "読み取り専用の欄です",
+  "unsupportedFieldType": "この種類の欄は未対応です",
+  "applyFormInputFailed": "入力を反映できませんでした。",
+  "missingRequiredFields": "未入力の必須欄",
+  "saveIncompleteForm": "未入力のまま保存",
+  "textFieldType": "テキスト",
+  "checkboxFieldType": "チェックボックス",
+  "radioFieldType": "ラジオボタン",
+  "comboFieldType": "コンボボックス",
+  "listFieldType": "リスト",
+  "signatureFieldType": "署名",
+  "buttonFieldType": "ボタン",
+  "unknownFieldType": "不明な種類",
+  "fieldFilled": "入力済み",
+  "fieldEmpty": "未入力",
+  "fieldChecked": "チェック済み",
+  "fieldUnchecked": "未チェック",
+  "fieldSelected": "選択済み",
+  "fieldUnselected": "未選択",
+  "fieldRequired": "必須",
+  "fieldReadOnly": "読み取り専用",
+  "previous": "前へ",
+  "done": "完了",
+  "freeTextInput": "自由入力",
+  "input": "入力",
+  "uncheck": "チェックを外す",
+  "check": "チェックする",
+  "applyFormSelectionFailed": "選択を反映できませんでした。",
+  "previousPage": "前のページ",
+  "nextPage": "次のページ",
+  "formCharacterLimit": "{max} 文字以内で入力してください。",
+  "@formCharacterLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Enter {max, plural, one{1 character} other{{max} characters}} or fewer."
+  },
+  "requiredFieldName": "{name}（必須）",
+  "@requiredFieldName": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      }
+    },
+    "description": "UI message: {name} (required)"
+  },
+  "noPdfFormFields": "この PDF には入力欄がありません",
+  "pdfFormScriptsUnavailable": "計算・自動入力などのスクリプトは動きません",
+  "openFormFailed": "フォーム入力を開けませんでした。",
+  "xfaFormsUnsupported": "XFA フォームには対応していません。",
+  "pdfFormMaxLengthExceeded": "PDF の文字数上限を超えています。結合文字や一部の絵文字は短くしてください。",
+  "penPresetLoadFailed": "プリセットを読み込めませんでした。",
+  "penPresetSaveFailed": "プリセットを保存できませんでした。",
+  "discardAnnotationChanges": "注釈の変更を破棄しますか？",
+  "annotationColor": "注釈の色",
+  "stickyNoteContent": "付箋の内容",
+  "add": "追加",
+  "addText": "テキストを追加",
+  "textBody": "本文",
+  "fontSize": "文字サイズ",
+  "textColor": "文字色",
+  "annotationList": "注釈一覧",
+  "noAnnotations": "注釈はありません",
+  "noAnnotationContent": "内容なし",
+  "unknownAuthor": "不明",
+  "annotationTypeNotEditable": "この種類は編集できません",
+  "changeColor": "色を変更",
+  "savedSignatureLoadFailed": "保存済みの署名を読み込めませんでした",
+  "aboutHandwrittenSignatures": "手書き署名について",
+  "handwrittenSignatureDetails": "これは見た目の署名で、電子証明書による署名（改ざん検知）ではありません",
+  "confirm": "確認",
+  "fitWholePage": "ページ全体を表示",
+  "addStickyNote": "付箋を追加",
+  "inkAnnotation": "手書き",
+  "underline": "下線",
+  "strikethrough": "取り消し線",
+  "shape": "図形",
+  "dragAnnotationToMove": "注釈をドラッグして移動",
+  "signaturePlacementHint": "タップで配置、ドラッグで移動、角で拡大・縮小",
+  "cancelSignaturePlacement": "配置をキャンセル",
+  "confirmSignature": "署名を確定",
+  "noSelectableText": "このページには選択できる文字がありません",
+  "loadPageTextFailed": "このページの文字を読み込めませんでした",
+  "rectangleShape": "四角形",
+  "ovalShape": "楕円",
+  "lineShape": "直線",
+  "arrowShape": "矢印",
+  "unsupported": "未対応",
+  "annotationAuthor": "作成者: {author}",
+  "@annotationAuthor": {
+    "placeholders": {
+      "author": {
+        "type": "String",
+        "description": "Value for author in this message."
+      }
+    },
+    "description": "UI message: Author: {author}"
+  },
+  "confirmedStamp": "確認済",
+  "approvedStamp": "承認",
+  "doneStamp": "済",
+  "importantStamp": "重要",
+  "draftStamp": "下書き",
+  "saveBookmarkFailed": "しおりを保存できませんでした。",
+  "enterBookmarkName": "名前を入力してください。",
+  "bookmarkNameLimit": "名前は{max}文字以内で入力してください。",
+  "@bookmarkNameLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Use {max} characters or fewer."
+  },
+  "renameBookmark": "しおりの名前を変更",
+  "deleteBookmarkConfirm": "しおりを削除しますか？",
+  "updateBookmarkFailed": "しおりを更新できませんでした。",
+  "bookmarkPageTitle": "しおり",
+  "reloadBookmarks": "しおりを再読み込み",
+  "noBookmarks": "しおりがありません",
+  "untitledFile": "名前のないファイル",
+  "bookmarkActions": "しおりの操作",
+  "discard": "破棄",
+  "discardChangesConfirm": "変更を破棄しますか？",
+  "unsavedChanges": "変更は保存されていません。",
+  "discardResultConfirm": "結果を破棄しますか？",
+  "discardResultDetails": "結果は保存されていません。画面を閉じると結果が消えます。",
+  "pageRangeOutOfBounds": "1〜{max} の範囲を入力してください。",
+  "@pageRangeOutOfBounds": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Enter a range between 1 and {max}."
+  },
+  "pageCountMustBePositive": "1 以上のページ数を入力してください。",
+  "toolbarGoToPage": "ページ移動",
+  "toolbarSettingsSaveFailed": "ツールバーの設定を保存できませんでした。",
+  "resetToDefaults": "初期状態に戻す",
+  "toolbarOverflowHint": "表示できない操作や非表示の操作は「その他」から使えます。",
+  "moveUp": "上へ移動",
+  "moveDown": "下へ移動",
+  "reorderToolbarItem": "{item}を並べ替え",
+  "@reorderToolbarItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    },
+    "description": "UI message: Reorder {item}"
+  },
+  "showToolbarItem": "{item}をツールバーに表示",
+  "@showToolbarItem": {
+    "placeholders": {
+      "item": {
+        "type": "String",
+        "description": "Value for item in this message."
+      }
+    },
+    "description": "UI message: Show {item} on the toolbar"
+  },
+  "restoreChangedOriginal": "{title}\n元のPDFは編集開始後に変更されています。復元した編集は別名で保存できます。",
+  "@restoreChangedOriginal": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    },
+    "description": "UI message: {title}\nThe original PDF changed after editing started. Save the restored edits as a copy."
+  },
+  "restoreUnknownOriginal": "{title}\n元のPDFを確認できませんでした。復元した編集は別名で保存できます。",
+  "@restoreUnknownOriginal": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    },
+    "description": "UI message: {title}\nCould not verify the original PDF. Save the restored edits as a copy."
+  },
+  "restoreOriginalUnchanged": "{title}\n復元した編集は別名で保存できます。",
+  "@restoreOriginalUnchanged": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    },
+    "description": "UI message: {title}\nYou can save the restored edits as a copy."
+  },
+  "discardWorkingCopyDetails": "{title}\nアプリ内の作業コピーを削除します。",
+  "@discardWorkingCopyDetails": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "description": "Value for title in this message."
+      }
+    },
+    "description": "UI message: {title}\nThe working copy will be deleted from the app."
+  },
+  "restorePreviousEdits": "前回の編集を復元",
+  "discardWorkingCopyConfirm": "作業コピーを破棄しますか？",
+  "restore": "復元",
+  "discardAction": "破棄する",
+  "restoreEditsFailed": "編集を復元できませんでした。",
+  "discardWorkingCopyFailed": "作業コピーを破棄できませんでした。",
+  "retryWorkingCopies": "作業コピーを確認できませんでした。再試行",
+  "autosaveFailed": "編集を自動保存できませんでした。必要に応じて別名で保存してください。",
+  "autosavePdfTooLarge": "このPDFは大きいため自動保存の対象外です。編集内容は手動で保存してください。",
+  "autosaveDraftLimit": "自動保存できる編集は同時に{max}件までです。ほかの編集を保存するか閉じて枠が空くと、自動保存を再開します。",
+  "@autosaveDraftLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int",
+        "description": "Value for max in this message."
+      }
+    },
+    "description": "UI message: Autosave supports {max} drafts at a time. Save or close another draft to resume autosaving."
+  },
+  "processingPdf": "PDFを処理中…",
+  "discardWhenProcessingEnds": "処理が終わり次第、結果を破棄します。",
+  "iosJapaneseOcrUnavailable": "日本語 OCR を使うには iOS 16 以降が必要です。",
+  "ocrUnavailableShort": "OCR を利用できません。",
+  "outputFormat": "形式",
+  "resolutionDpi": "解像度（DPI）",
+  "exportAction": "書き出す",
+  "exportImageTooLarge": "画像が大きすぎます。DPIを下げるか、ページを分けて書き出してください。",
+  "exportPageRenderFailed": "ページを描画できませんでした。",
+  "pngEncodeFailed": "PNGに変換できませんでした。",
+  "exportedPageImage": "ページ-{page}.png",
+  "@exportedPageImage": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "One-based page number in the generated PNG filename, using ungrouped digits."
+      }
+    },
+    "description": "UI message: Page-{page}.png"
+  },
+  "exportedImagesFolder": "画像の書き出し-{suffix}",
+  "@exportedImagesFolder": {
+    "placeholders": {
+      "suffix": {
+        "type": "String",
+        "description": "Value for suffix in this message."
+      }
+    },
+    "description": "UI message: Image export-{suffix}"
+  },
+  "exportCleanupFailed": "キャンセル後に書き出し先を削除できませんでした。\n{path}",
+  "@exportCleanupFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "description": "Value for path in this message."
+      }
+    },
+    "description": "UI message: Could not delete the export destination after canceling.\n{path}"
+  },
+  "exportDestination": "保存先\n{path}",
+  "@exportDestination": {
+    "placeholders": {
+      "path": {
+        "type": "String",
+        "description": "Value for path in this message."
+      }
+    },
+    "description": "UI message: Saved to\n{path}"
+  },
+  "exportedPageProgress": "{completed} / {total} ページ",
+  "@exportedPageProgress": {
+    "placeholders": {
+      "completed": {
+        "type": "int",
+        "description": "Value for completed in this message."
+      },
+      "total": {
+        "type": "int",
+        "description": "Value for total in this message."
+      }
+    },
+    "description": "UI message: {completed} / {total, plural, one{1 page} other{{total} pages}}"
+  },
+  "exportPageHeading": "ページ {page}",
+  "@exportPageHeading": {
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "Value for page in this message."
+      }
+    },
+    "description": "UI message: Page {page}"
+  },
+  "defaultPdfFileName": "文書.pdf",
+  "yellow": "黄",
+  "pink": "ピンク",
+  "penWidth": "太さ",
+  "highlightExtraWidth": "太さ（追加幅）",
+  "lineWidth": "線幅",
+  "penPresetDescription": "{color}、{widthLabel} {width} pt、不透明度 {opacity}%",
+  "@penPresetDescription": {
+    "placeholders": {
+      "color": {
+        "type": "String",
+        "description": "Value for color in this message."
+      },
+      "widthLabel": {
+        "type": "String",
+        "description": "Value for width label in this message."
+      },
+      "width": {
+        "type": "int",
+        "description": "Value for width in this message."
+      },
+      "opacity": {
+        "type": "int",
+        "description": "Value for opacity in this message."
+      }
+    },
+    "description": "UI message: {color}, {widthLabel} {width} pt, opacity {opacity}%"
+  },
+  "managePresets": "プリセットを管理",
+  "addPreset": "プリセットを追加",
+  "opacity": "不透明度",
+  "penPresetsTitle": "{tool}のプリセット",
+  "@penPresetsTitle": {
+    "placeholders": {
+      "tool": {
+        "type": "String",
+        "description": "Value for tool in this message."
+      }
+    },
+    "description": "UI message: {tool} presets"
+  },
+  "movePresetUp": "{index} 番目を上へ",
+  "@movePresetUp": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message."
+      }
+    },
+    "description": "UI message: Move preset {index} up"
+  },
+  "movePresetDown": "{index} 番目を下へ",
+  "@movePresetDown": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message."
+      }
+    },
+    "description": "UI message: Move preset {index} down"
+  },
+  "deletePreset": "{index} 番目を削除",
+  "@deletePreset": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message."
+      }
+    },
+    "description": "UI message: Delete preset {index}"
+  },
+  "navy": "紺",
+  "modifySavedSignatureFailed": "署名を保存または削除できませんでした",
+  "chooseSignature": "署名を選択",
+  "deleteSignature": "署名を削除",
+  "createNewSignature": "新しい署名を作成",
+  "signatureLimitReached": "10件保存済みです。追加するには署名を削除してください。",
+  "discardSignatureConfirm": "署名を破棄しますか？",
+  "signaturePreview": "署名プレビュー",
+  "signatureWidthHint": "PDF では一定の太さで保存されます",
+  "redrawSignature": "描き直す",
+  "saveSignature": "署名を保存",
+  "createSignature": "署名を作成",
+  "signatureDrawHint": "枠内に指またはペンで署名してください",
+  "undoStroke": "ストロークを元に戻す",
+  "redoStroke": "ストロークをやり直す",
+  "clearSignature": "署名を消去",
+  "preview": "プレビュー",
+  "savedSignatureLabel": "署名 {index} · {color}",
+  "@savedSignatureLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "description": "Value for index in this message."
+      },
+      "color": {
+        "type": "String",
+        "description": "Value for color in this message."
+      }
+    },
+    "description": "UI message: Signature {index} · {color}"
+  },
+  "signatureSaveLimit": "署名は10件まで保存できます",
+  "signatureStorageLimit": "署名の保存容量を超えました",
+  "handwrittenSignatureContents": "手書き署名",
+  "scanBusy": "別のファイル操作が進行中です。",
+  "scanUnavailable": "この端末はドキュメントスキャンに対応していません。",
+  "scanStartFailed": "スキャン機能を準備できませんでした。通信状況を確認して再試行してください。",
+  "imageSelectionLimit": "画像は50枚まで選択できます。",
+  "formRadioValue": "{name}、{status}",
+  "@formRadioValue": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "description": "Value for name in this message."
+      },
+      "status": {
+        "type": "String",
+        "description": "Value for status in this message."
+      }
+    },
+    "description": "UI message: {name}, {status}"
+  },
+  "listSeparator": "、",
+  "counter": "{current} / {total}",
+  "@counter": {
+    "description": "Compact current position or usage versus total.",
+    "placeholders": {
+      "current": {
+        "type": "int",
+        "description": "Current position or number of items used."
+      },
+      "total": {
+        "type": "int",
+        "description": "Total number of items or maximum allowed."
+      }
+    }
+  },
+  "bookmarkPageNumber": "p.{page}",
+  "@bookmarkPageNumber": {
+    "description": "Compact page reference under the bookmark name.",
+    "placeholders": {
+      "page": {
+        "type": "int",
+        "description": "One-based PDF page number."
+      }
+    }
+  },
+  "bookmarkDocumentPage": "{document} · {page}",
+  "@bookmarkDocumentPage": {
+    "description": "Subtitle in the bookmark list across all documents.",
+    "placeholders": {
+      "document": {
+        "type": "String",
+        "description": "PDF filename."
+      },
+      "page": {
+        "type": "String",
+        "description": "Localized compact page reference."
+      }
+    }
+  },
+  "invalidPageRange": "ページの範囲を確認してください。",
+  "@invalidPageRange": {
+    "description": "Fallback validation error in page editing."
+  },
+  "@more": {
+    "description": "Overflow menu for additional actions."
+  },
+  "@open": {
+    "description": "Action to open the selected file."
+  },
+  "@save": {
+    "description": "Action to store changes."
+  },
+  "@done": {
+    "description": "Action to finish the current operation."
+  },
+  "@apply": {
+    "description": "Action to apply the current settings."
+  },
+  "@name": {
+    "description": "Filename or sort-by-name label."
+  },
+  "@close": {
+    "description": "Action to close the current view."
+  },
+  "@move": {
+    "description": "Action to move selected files."
+  },
+  "@select": {
+    "description": "Action to select an item."
+  },
+  "@timeline": {
+    "description": "Chronological reading history tab."
+  },
+  "@calendar": {
+    "description": "Calendar view of reading history."
+  },
+  "@stamp": {
+    "description": "PDF annotation tool for adding a stamp."
+  },
+  "@today": {
+    "description": "Current local day."
+  },
+  "@yesterday": {
+    "description": "Previous local day."
+  },
+  "@listSeparator": {
+    "description": "Separator between independently localized spoken labels."
+  },
+  "marginMillimeters": "{edge}（mm）",
+  "@marginMillimeters": {
+    "description": "Input label for a margin on the specified edge.",
+    "placeholders": {
+      "edge": {
+        "type": "String",
+        "description": "Localized name of the paper edge."
+      }
+    }
+  },
+  "pointsValue": "{value} pt",
+  "@pointsValue": {
+    "description": "Option displaying a font size or line width in points.",
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Size in points."
+      }
+    }
+  },
+  "percentValue": "{value}%",
+  "@percentValue": {
+    "description": "Opacity option expressed as a percentage.",
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Percentage as an integer between zero and 100."
+      }
+    }
+  },
+  "rotationDegrees": "{angle}°",
+  "@rotationDegrees": {
+    "description": "Rotation angle under an image in the PDF creation list.",
+    "placeholders": {
+      "angle": {
+        "type": "int",
+        "description": "Clockwise angle in degrees."
+      }
+    }
+  },
+  "plainCount": "{value}",
+  "@plainCount": {
+    "description": "A standalone numeric label such as a page thumbnail number.",
+    "placeholders": {
+      "value": {
+        "type": "int",
+        "description": "Number displayed by itself."
+      }
+    }
+  }
+}
