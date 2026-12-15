@@ -6,17 +6,27 @@ import 'package:in_app_purchase_android/billing_client_wrappers.dart'
 import 'package:in_app_purchase_android/in_app_purchase_android.dart'
     show GooglePlayPurchaseDetails, InAppPurchaseAndroidPlatformAddition;
 
-// These are test placeholders. The owner must replace them with registered
-// App Store Connect and Google Play Console product IDs before release.
+// App Store Connect uses tip_* and Google Play Console uses support_*.
+// Both stores use remove_ads for ad removal.
 abstract final class PurchaseProductIds {
   static const removeAds = 'remove_ads';
-  static const supportSmall = 'support_small';
-  static const supportMedium = 'support_medium';
-  static const supportLarge = 'support_large';
+  static String get supportSmall => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_small'
+      : 'support_small';
+  static String get supportMedium => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_medium'
+      : 'support_medium';
+  static String get supportLarge => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_large'
+      : 'support_large';
 
-  static const all = {removeAds, supportSmall, supportMedium, supportLarge};
+  static Set<String> get all => {removeAds, ...support};
 
-  static const support = [supportSmall, supportMedium, supportLarge];
+  static List<String> get support => [
+    supportSmall,
+    supportMedium,
+    supportLarge,
+  ];
 }
 
 enum StorePurchaseStatus { purchased, restored, pending, canceled, error }

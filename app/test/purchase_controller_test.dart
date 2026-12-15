@@ -116,6 +116,30 @@ Future<void> _drain() => Future<void>.delayed(const Duration(milliseconds: 1));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('iOS uses App Store tip IDs and buys tips as consumables', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const tips = ['tip_small', 'tip_medium', 'tip_large'];
+    expect(PurchaseProductIds.support, tips);
+    expect(PurchaseProductIds.all, {'remove_ads', ...tips});
+
+    final gateway = _FakeGateway()..restoreListsAllOwned = false;
+    addTearDown(gateway.close);
+    final controller = await _controller(gateway);
+    addTearDown(controller.dispose);
+
+    await controller.purchase(PurchaseProductIds.supportSmall);
+    expect(gateway.purchases, ['tip_small:true']);
+  });
+
+  test('Android keeps the existing Google Play product IDs', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const tips = ['support_small', 'support_medium', 'support_large'];
+    expect(PurchaseProductIds.support, tips);
+    expect(PurchaseProductIds.all, {'remove_ads', ...tips});
+  });
+
   test(
     'iOS gateway maps native sync success, cancellation and failure',
     () async {
