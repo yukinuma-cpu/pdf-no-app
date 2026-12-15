@@ -717,13 +717,18 @@ void main() {
     final width = paneBounds.width;
     final height = paneBounds.height;
     final windowWidth = width * (width >= 600 ? 0.43 : 0.64);
+    const bottomMargin = 32.0;
+    final windowHeight = math.min(
+      math.min(height * 0.60, windowWidth * 1.42 + 96),
+      height - bottomMargin,
+    );
     final floatingWorkspace = comparison.workspace.addFloating(
       selection.last.documentKey,
       ws.counterIdGen('screenshot-float-'),
       x: (width - windowWidth) * 0.60,
-      y: height * 0.36,
+      y: math.min(height * 0.36, height - windowHeight - bottomMargin),
       width: windowWidth,
-      height: math.min(height * 0.60, windowWidth * 1.42 + 96),
+      height: windowHeight,
     );
     final floatingStore = JsonWorkspaceStore(
       File('${directory.path}/floating-workspace.json'),
@@ -834,27 +839,28 @@ void main() {
       page.left + 507,
       page.bottom - 210,
     );
-    final frame = annotations.inflate(22);
+    // Include the title band and the full width of the localized paragraph.
+    final frame = Rect.fromLTRB(
+      page.left - 22,
+      page.top,
+      page.right + 22,
+      annotations.bottom + 22,
+    );
     final viewport = tester.getSize(viewers);
-    final zoom = math.max(
-      viewport.height / page.height,
-      math.min(viewport.width / frame.width, viewport.height / frame.height),
+    final zoom = math.min(
+      viewport.width / frame.width,
+      viewport.height / frame.height,
     );
     final visibleSize = viewport / zoom;
     await controller.goToPosition(
-      documentOffset: Offset(
-        annotations.center.dx - visibleSize.width / 2,
-        (annotations.center.dy - visibleSize.height / 2)
-            .clamp(
-              page.top,
-              math.max(page.top, page.bottom - visibleSize.height),
-            )
-            .toDouble(),
-      ),
+      documentOffset: Offset(page.center.dx - visibleSize.width / 2, page.top),
       zoom: zoom,
     );
     await settle(tester);
     expect(controller.pageNumber, 1);
+    expect(controller.visibleRect.top, lessThanOrEqualTo(page.top + 0.01));
+    expect(controller.visibleRect.left, lessThanOrEqualTo(page.left));
+    expect(controller.visibleRect.right, greaterThanOrEqualTo(page.right));
     expect(controller.visibleRect.contains(annotations.topLeft), isTrue);
     expect(controller.visibleRect.contains(annotations.bottomRight), isTrue);
     await capture('06-annotations');
