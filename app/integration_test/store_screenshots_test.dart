@@ -49,22 +49,23 @@ class _PurchasedStore implements PurchaseGateway {
 }
 
 class _UnpurchasedStore extends _PurchasedStore {
+  // Real store prices (App Store JPN / USA), so the review screenshot matches.
   static final offers = {
     PurchaseProductIds.removeAds: (
       _screenshotStrings.removeAds,
-      _english ? r'$0.99' : '¥100',
+      _english ? r'$0.49' : '¥100',
     ),
     PurchaseProductIds.supportSmall: (
       _screenshotStrings.smallTip,
-      _english ? r'$2.99' : '¥300',
+      _english ? r'$0.49' : '¥100',
     ),
     PurchaseProductIds.supportMedium: (
       _screenshotStrings.mediumTip,
-      _english ? r'$4.99' : '¥500',
+      _english ? r'$1.99' : '¥300',
     ),
     PurchaseProductIds.supportLarge: (
       _screenshotStrings.largeTip,
-      _english ? r'$9.99' : '¥1,000',
+      _english ? r'$5.99' : '¥1,000',
     ),
   };
 
