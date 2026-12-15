@@ -682,6 +682,7 @@ jobs:
           # loses the device.
           # The phone-only offline test runs here while the emulator is still alive
           # (tool/ci/android_offline_test.sh; the runner executes script lines one by one).
+          # The phone also opens a PDF through the real system picker (tool/ci/android_picker_test.sh, #257).
           script: >-
             status=0;
             mkdir -p "$RUNNER_TEMP/android-logs";
@@ -711,6 +712,7 @@ jobs:
             tar -xf - -C "$RUNNER_TEMP/screenshots" || echo "::warning::Android screenshots unavailable";
             fi;
             if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_offline_test.sh || status=$?; fi;
+            if [ "$status" -eq 0 ] && [ "${{ matrix.device }}" = phone ] && [ "${{ inputs.store_screenshots || false }}" != true ]; then bash ../tool/ci/android_picker_test.sh || status=$?; fi;
             exit "$status"
       - *prepare_store_images
       - if: always() && !inputs.store_screenshots
