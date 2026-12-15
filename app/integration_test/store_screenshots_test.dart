@@ -39,7 +39,8 @@ class _PurchasedStore implements PurchaseGateway {
       const StoreProductQuery(available: true);
 
   @override
-  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => true;
+  Future<TipVerification> verifyTip(StorePurchaseUpdate purchase) async =>
+      TipVerification.verified;
 
   @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async =>

@@ -357,18 +357,32 @@ class PurchaseController extends ChangeNotifier {
           update.status == StorePurchaseStatus.restored) {
         return;
       }
+      var revoked = false;
       if (paid && (tip || update.productId == PurchaseProductIds.removeAds)) {
-        if (tip &&
-            _completedThisRun.contains(update.transactionKey) &&
+        // StoreKit replays a finished transaction; requeueing it would block
+        // later purchases because the native lookup no longer finds it.
+        if (_completedThisRun.contains(update.transactionKey) &&
             !gateway.restoreListsAllOwned) {
+          // A later refund of a purchase finished this run still revokes it.
+          if (update.productId == PurchaseProductIds.removeAds) {
+            await _checkEntitlement(grantOwned: false);
+          }
           return;
         }
         _unfinished[update.transactionKey] = update;
-        if (!gateway.restoreListsAllOwned &&
-            tip &&
-            !await gateway.verifyTip(update)) {
-          _setMessage(PurchaseMessages.purchaseFailed);
-          return;
+        if (!gateway.restoreListsAllOwned && tip) {
+          final verification = await gateway.verifyTip(update);
+          if (verification == TipVerification.missing) {
+            // Not an unfinished verified transaction: either unverified, or
+            // finished earlier (e.g. a later refund update). There is nothing to
+            // deliver or finish, and keeping it queued would block the next tip.
+            _unfinished.remove(update.transactionKey);
+            if (update.productId == _purchaseSheetProduct) {
+              _setMessage(PurchaseMessages.purchaseFailed);
+            }
+            return;
+          }
+          revoked = verification == TipVerification.revoked;
         }
       }
       if (!gateway.restoreListsAllOwned &&
@@ -378,17 +392,53 @@ class PurchaseController extends ChangeNotifier {
         // A foreground check already in flight may predate this transaction.
         final wasOwned = _localSettings.adRemovalPurchased;
         final entitlement = await _checkEntitlement(grantOwned: false);
-        if (entitlement != AdRemovalEntitlement.owned) {
-          if (entitlement == AdRemovalEntitlement.revoked) {
-            _unfinished.remove(update.transactionKey);
-          }
-          if (!wasOwned || entitlement != AdRemovalEntitlement.revoked) {
+        if (_disposed) return;
+        // Only this transaction's own revocation may finish it without
+        // delivery; an older refund of the product must not consume a new
+        // payment. The product summary can be inconclusive (unknown) while the
+        // exact transaction is a verified refund, so ask about it directly.
+        // A failed revocation write leaves the grant saved; keep the
+        // transaction queued until the revocation is stored.
+        final verification = entitlement == AdRemovalEntitlement.owned
+            ? null
+            : await gateway.verifyTip(update);
+        if (_disposed) return;
+        final ownRefund = verification == TipVerification.revoked;
+        // This exact purchase is refunded and nothing verified grants ad
+        // removal, so clear a grant an inconclusive summary left in place.
+        if (ownRefund && _localSettings.adRemovalPurchased) {
+          final saved = await _saveSettings(
+            _localSettings.copyWith(adRemovalPurchased: false),
+          );
+          _setMessage(
+            saved
+                ? PurchaseMessages.adRemovalRevoked
+                : PurchaseMessages.settingsSaveFailed,
+          );
+        }
+        revoked = ownRefund && !_localSettings.adRemovalPurchased;
+        if (_disposed) return;
+        if (entitlement != AdRemovalEntitlement.owned && !revoked) {
+          // A refund of a transaction finished earlier (e.g. in a previous
+          // session) is no longer unfinished: nothing is left to finish, so
+          // drop it instead of blocking later purchases.
+          final settled =
+              entitlement == AdRemovalEntitlement.revoked &&
+              verification == TipVerification.missing;
+          if (settled) _unfinished.remove(update.transactionKey);
+          if (!settled || !wasOwned) {
             _setMessage(PurchaseMessages.purchaseFailed);
           }
           return;
         }
+        if (revoked &&
+            !wasOwned &&
+            !_completedThisRun.contains(update.transactionKey)) {
+          _setMessage(PurchaseMessages.purchaseFailed);
+        }
       }
-      if (!paid || !alreadyProcessed || entitlementNeedsApplying) {
+      if (!revoked &&
+          (!paid || !alreadyProcessed || entitlementNeedsApplying)) {
         if (!await _deliver(update)) {
           if (paid) _restoreFailed = true;
           return;
