@@ -373,7 +373,13 @@ class PurchaseController extends ChangeNotifier {
         if (!gateway.restoreListsAllOwned && tip) {
           final verification = await gateway.verifyTip(update);
           if (verification == TipVerification.missing) {
-            _setMessage(PurchaseMessages.purchaseFailed);
+            // Not an unfinished verified transaction: either unverified, or
+            // finished earlier (e.g. a later refund update). There is nothing to
+            // deliver or finish, and keeping it queued would block the next tip.
+            _unfinished.remove(update.transactionKey);
+            if (update.productId == _purchaseSheetProduct) {
+              _setMessage(PurchaseMessages.purchaseFailed);
+            }
             return;
           }
           revoked = verification == TipVerification.revoked;

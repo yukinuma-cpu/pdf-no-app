@@ -212,6 +212,25 @@ void main() {
     }
   }
 
+  test('a tip finished earlier does not block buying it again', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final gateway = _FakeGateway()
+      ..restoreListsAllOwned = false
+      ..tipVerification = TipVerification.missing;
+    final settings = _RecordingSettings();
+    final controller = await _controller(gateway, settings: settings);
+    addTearDown(controller.dispose);
+    addTearDown(gateway.close);
+    final sku = PurchaseProductIds.supportSmall;
+    gateway.emit(sku, StorePurchaseStatus.purchased, 'earlier');
+    await _drain();
+    expect(settings.deliveries, 0);
+    expect(gateway.completions, isEmpty);
+    expect(controller.message, isNot(PurchaseMessages.purchaseFailed));
+    await controller.purchase(sku);
+    expect(gateway.buyCalls, 1);
+  });
   test(
     'a verified tip update delivers and finishes the same ID once',
     () async {
