@@ -8,7 +8,8 @@ import 'package:pdf_no_app/platform/file_access.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  // System picker, grant revocation, and restart are manual device tests.
+  // The Android system picker is covered by SystemPickerTest (androidTest, #257).
+  // Grant revocation and restart are manual device tests.
   testWidgets('app-local original can be reopened and replaced', (
     tester,
   ) async {

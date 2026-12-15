@@ -61,6 +61,9 @@ internal class FileAccessChannel(
         const val MAX_INCOMING_DOCUMENTS = 20
         private const val INCOMING_PROVIDER_TIMEOUT_SECONDS = 300L
         private const val SHARED_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+        private const val OPEN_COPY_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        private const val OPEN_COPY_DIRECTORY = "open-copies"
+        private const val TAG = "FileAccess"
         private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
@@ -127,7 +130,8 @@ internal class FileAccessChannel(
     private val incomingChannel = MethodChannel(messenger, "pdfnoapp/incoming")
     private val pendingIncoming = mutableListOf<Map<String, Any?>>()
     private var incomingListening = false
-    private val descriptors = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    // Open read handles: a provider descriptor (zero-copy) or a private copy.
+    private val descriptors = ConcurrentHashMap<String, java.io.Closeable>()
     private val disposed = AtomicBoolean(false)
     private var pendingPicker: MethodChannel.Result? = null
     private var pendingScan: MethodChannel.Result? = null
@@ -136,6 +140,7 @@ internal class FileAccessChannel(
 
     init {
         io.execute(::cleanupSharedCache)
+        io.execute(::cleanupOpenCopies)
         channel.setMethodCallHandler(::handle)
         incomingChannel.setMethodCallHandler { call, result ->
             if (call.method != "takePending") {
@@ -207,6 +212,13 @@ internal class FileAccessChannel(
         }
     }
 
+    private fun cleanupOpenCopies() {
+        val cutoff = System.currentTimeMillis() - OPEN_COPY_MAX_AGE_MS
+        File(context.cacheDir, OPEN_COPY_DIRECTORY).listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) file.delete()
+        }
+    }
+
     fun dispose() {
         disposed.set(true)
         channel.setMethodCallHandler(null)
@@ -264,7 +276,7 @@ internal class FileAccessChannel(
                 if (uri.scheme == "file") {
                     FileInputStream(localDocument(uri)).use { }
                 } else {
-                    readableDescriptor(uri).close()
+                    providerDescriptor(uri).close()
                 }
                 true
             } catch (_: Exception) {
@@ -744,34 +756,77 @@ internal class FileAccessChannel(
         }
     }
 
-    private fun readableDescriptor(uri: Uri): ParcelFileDescriptor {
+    private fun providerDescriptor(uri: Uri): ParcelFileDescriptor {
         requireGrant(uri)
-        val descriptor = resolver.openFileDescriptor(uri, "r")
+        return resolver.openFileDescriptor(uri, "r")
             ?: throw IOException("Provider did not return a file descriptor")
-        try {
-            // PDFium requires random access and must be able to reopen this path.
-            FileInputStream(descriptorPath(descriptor)).use {
-                Os.lseek(it.fd, 0, OsConstants.SEEK_SET)
-            }
-            return descriptor
-        } catch (error: Exception) {
-            runCatching { descriptor.close() }
-            throw AccessError("not_seekable", "Provider does not expose a seekable PDF path")
+    }
+
+    /**
+     * PDFium opens documents by path, so the zero-copy route hands it
+     * /proc/self/fd/N. Re-opening that path is a new open() checked against this
+     * app's UID: on Android 11+ shared storage (FUSE) refuses it for files the
+     * app does not own, even though the URI grant made the provider's descriptor
+     * readable. Pipes from cloud providers cannot be re-opened either.
+     */
+    private fun reopenable(descriptor: ParcelFileDescriptor): Boolean = try {
+        FileInputStream(descriptorPath(descriptor)).use {
+            Os.lseek(it.fd, 0, OsConstants.SEEK_SET)
         }
+        true
+    } catch (error: Exception) {
+        Log.i(TAG, "Descriptor path re-open refused, copying: " + error.javaClass.simpleName +
+            ": " + error.message)
+        false
     }
 
     private fun descriptorPath(descriptor: ParcelFileDescriptor) = "/proc/self/fd/" + descriptor.fd
 
+    /** Copies through the provider descriptor itself; never re-opens it by path. */
+    private fun privateCopy(descriptor: ParcelFileDescriptor, handle: String): File {
+        val directory = File(context.cacheDir, OPEN_COPY_DIRECTORY).apply { mkdirs() }
+        val size = descriptor.statSize
+        if (size > 0 && size >= availableCacheBytes(directory)) {
+            throw AccessError("insufficient_storage", "Not enough space to open the PDF")
+        }
+        val target = File(directory, "$handle.pdf")
+        try {
+            FileInputStream(descriptor.fileDescriptor).use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output, 256 * 1024) }
+            }
+            if (target.length() == 0L) throw AccessError("not_seekable", "Provider returned no data")
+            return target
+        } catch (error: Exception) {
+            target.delete()
+            if (error is AccessError) throw error
+            if (availableCacheBytes(directory) <= 0) {
+                throw AccessError("insufficient_storage", "Not enough space to open the PDF")
+            }
+            Log.w(TAG, "Provider read failed: " + error.javaClass.simpleName + ": " + error.message)
+            throw AccessError("not_seekable", "Provider does not expose a readable PDF")
+        }
+    }
+
     private fun open(uri: Uri): Map<String, String> {
         val handle = UUID.randomUUID().toString()
-        val path = if (uri.scheme == "file") {
-            localDocument(uri).also { FileInputStream(it).use { } }.path
-        } else {
-            val descriptor = readableDescriptor(uri)
-            descriptors[handle] = descriptor
-            descriptorPath(descriptor)
+        if (uri.scheme == "file") {
+            val path = localDocument(uri).also { FileInputStream(it).use { } }.path
+            return mapOf("path" to path, "handleId" to handle)
         }
-        return mapOf("path" to path, "handleId" to handle)
+        val descriptor = providerDescriptor(uri)
+        try {
+            if (reopenable(descriptor)) {
+                descriptors[handle] = descriptor
+                return mapOf("path" to descriptorPath(descriptor), "handleId" to handle)
+            }
+            val copy = privateCopy(descriptor, handle)
+            runCatching { descriptor.close() }
+            descriptors[handle] = java.io.Closeable { copy.delete() }
+            return mapOf("path" to copy.path, "handleId" to handle)
+        } catch (error: Exception) {
+            runCatching { descriptor.close() }
+            throw error
+        }
     }
 
     private fun forget(uri: Uri) {
