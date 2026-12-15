@@ -1,0 +1,419 @@
+"""Unit tests for the render-correctness regression corpus tooling (Issue #262).
+
+Runs cleanly on both Windows (without Poppler/MuPDF/TeX/LibreOffice) and
+Ubuntu CI. Tests ink-grid/region metrics, reference cross-checking, preflight
+font-fact verification, staleness detection, Dart embedding, and (when optional
+Python libraries are installed) ReportLab / full-CFF / Office source builders.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from check_stale import check_stale, compare_manifests  # noqa: E402
+from corpus_spec import FIXTURE_BY_ID, GRID_COLS, GRID_ROWS  # noqa: E402
+from embed_corpus import embed_corpus  # noqa: E402
+from ink_metrics import (  # noqa: E402
+    average_grids,
+    compare_app_render,
+    compare_references,
+    compute_ink_grid,
+    compute_region_ink,
+)
+from preflight import (  # noqa: E402
+    extract_cid_ordering_from_object_text,
+    inspect_pdf_pure_python_fallback,
+    parse_pdffonts_output,
+    verify_fixture,
+)
+
+
+def _draw_synthetic_page(*, blank_cjk: bool = False) -> tuple[Image.Image, list[dict]]:
+    """Create a synthetic A4-ratio image with a coloured band, CJK block, Latin block, and image."""
+    w, h = 480, 680
+    img = Image.new("RGB", (w, h), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+
+    # Coloured header band (#DCE8F8)
+    band_rgb = [220, 232, 248]
+    draw.rectangle([24, 24, w - 24, 110], fill=tuple(band_rgb))
+    # Title (simulating CJK text on coloured band)
+    if not blank_cjk:
+        for x in range(44, 340, 22):
+            draw.rectangle([x, 42, x + 14, 68], fill=(15, 23, 42))
+    # Latin subtitle on coloured band (always rendered)
+    for x in range(44, 300, 14):
+        draw.rectangle([x, 80, x + 8, 96], fill=(15, 23, 42))
+
+    # CJK body lines on white background
+    if not blank_cjk:
+        for y in (160, 195, 230):
+            for x in range(44, 420, 18):
+                draw.rectangle([x, y, x + 12, y + 14], fill=(20, 20, 20))
+
+    # Latin body line on white background (always rendered)
+    for x in range(44, 380, 14):
+        draw.rectangle([x, 300, x + 8, 314], fill=(20, 20, 20))
+
+    # Embedded raster formula graphic (always rendered)
+    draw.rectangle([44, 360, 400, 460], outline=(30, 58, 138), width=4)
+    draw.line([(80, 410), (360, 410)], fill=(15, 23, 42), width=6)
+
+    regions = [
+        {
+            "name": "header_band_bg",
+            "script": "graphic",
+            "font": None,
+            "bbox": [24 / w, 24 / h, (w - 24) / w, 110 / h],
+            "background_rgb": [255, 255, 255],
+        },
+        {
+            "name": "title_ja",
+            "script": "ja",
+            "font": "HeiseiKakuGo-W5",
+            "bbox": [40 / w, 38 / h, 350 / w, 74 / h],
+            "background_rgb": band_rgb,
+        },
+        {
+            "name": "subtitle_latin",
+            "script": "en",
+            "font": "Helvetica",
+            "bbox": [40 / w, 76 / h, 310 / w, 100 / h],
+            "background_rgb": band_rgb,
+        },
+        {
+            "name": "body_ja_1",
+            "script": "ja",
+            "font": "HeiseiKakuGo-W5",
+            "bbox": [40 / w, 155 / h, 430 / w, 250 / h],
+            "background_rgb": [255, 255, 255],
+        },
+        {
+            "name": "body_latin",
+            "script": "en",
+            "font": "Helvetica",
+            "bbox": [40 / w, 295 / h, 390 / w, 320 / h],
+            "background_rgb": [255, 255, 255],
+        },
+        {
+            "name": "formula_image",
+            "script": "graphic",
+            "font": None,
+            "bbox": [44 / w, 360 / h, 400 / w, 460 / h],
+            "background_rgb": [255, 255, 255],
+        },
+    ]
+    return img, regions
+
+
+class InkMetricsTest(unittest.TestCase):
+    def test_grid_shape_and_cjk_blanking_caught(self) -> None:
+        ref_img, reg_defs = _draw_synthetic_page(blank_cjk=False)
+        grid = compute_ink_grid(ref_img)
+        self.assertEqual(len(grid), GRID_ROWS)
+        self.assertEqual(len(grid[0]), GRID_COLS)
+
+        regions = []
+        for r in reg_defs:
+            ink = compute_region_ink(ref_img, r["bbox"], background_rgb=r["background_rgb"])
+            regions.append({**r, "ref_ink": ink, "poppler_ink": ink, "mupdf_ink": ink})
+
+        manifest_page = {"grid": grid, "regions": regions}
+
+        # Intact render passes completely.
+        self.assertEqual(compare_app_render(ref_img, manifest_page), [])
+
+        # Blanked CJK render (even with coloured band, Latin, and formula intact) fails!
+        blanked_img, _ = _draw_synthetic_page(blank_cjk=True)
+        failures = compare_app_render(blanked_img, manifest_page)
+        self.assertTrue(failures, "Expected failures when CJK regions are blanked")
+        joined = "\n".join(failures)
+        # Must catch BOTH the title on the coloured band AND the body on white!
+        self.assertIn("region(title_ja)", joined)
+        self.assertIn("region(body_ja_1)", joined)
+        self.assertNotIn("region(body_latin)", joined)
+        self.assertNotIn("region(formula_image)", joined)
+
+    def test_empty_tile_garbage_caught(self) -> None:
+        ref_img, _ = _draw_synthetic_page(blank_cjk=False)
+        manifest_page = {"grid": compute_ink_grid(ref_img), "regions": []}
+
+        corrupted = ref_img.copy()
+        draw = ImageDraw.Draw(corrupted)
+        # Paint a dark artifact in the empty bottom area of the page
+        draw.rectangle([100, 560, 320, 640], fill=(0, 0, 0))
+        failures = compare_app_render(corrupted, manifest_page)
+        self.assertTrue(any(f.startswith("empty_tile(") for f in failures), failures)
+
+    def test_reference_cross_check_fails_when_engines_disagree(self) -> None:
+        pop_img, reg_defs = _draw_synthetic_page(blank_cjk=False)
+        mu_img_ok = pop_img.copy()
+        mu_img_blank, _ = _draw_synthetic_page(blank_cjk=True)
+
+        pop_grid = compute_ink_grid(pop_img)
+        mu_grid_ok = compute_ink_grid(mu_img_ok)
+        mu_grid_blank = compute_ink_grid(mu_img_blank)
+
+        reg_ok = [
+            {
+                "name": r["name"],
+                "poppler_ink": compute_region_ink(pop_img, r["bbox"], background_rgb=r["background_rgb"]),
+                "mupdf_ink": compute_region_ink(mu_img_ok, r["bbox"], background_rgb=r["background_rgb"]),
+            }
+            for r in reg_defs
+        ]
+        _, ok_errs = compare_references(
+            pop_img.size, mu_img_ok.size, pop_grid, mu_grid_ok, reg_ok, "non_embedded_cid"
+        )
+        self.assertEqual(ok_errs, [])
+
+        reg_bad = [
+            {
+                "name": r["name"],
+                "poppler_ink": compute_region_ink(pop_img, r["bbox"], background_rgb=r["background_rgb"]),
+                "mupdf_ink": compute_region_ink(mu_img_blank, r["bbox"], background_rgb=r["background_rgb"]),
+            }
+            for r in reg_defs
+        ]
+        _, bad_errs = compare_references(
+            pop_img.size, mu_img_blank.size, pop_grid, mu_grid_blank, reg_bad, "non_embedded_cid"
+        )
+        self.assertTrue(bad_errs, "Expected cross-check failure when MuPDF misses CJK text")
+
+
+class PreflightParsingTest(unittest.TestCase):
+    def test_parse_pdffonts_and_verify_facts(self) -> None:
+        sample = (
+            "name                                 type              encoding         emb sub uni object ID\n"
+            "------------------------------------ ----------------- ---------------- --- --- --- ---------\n"
+            "HeiseiKakuGo-W5                      CID Type 0        UniJIS-UCS2-H    no  no  no       4  0\n"
+            "Helvetica                            Type 1            WinAnsi          no  no  no       2  0\n"
+            "ABCDEF+NotoSansCJKjp-Regular         CID Type 0C       Identity-H       yes yes yes     12  0\n"
+        )
+        fonts = parse_pdffonts_output(sample)
+        self.assertEqual(len(fonts), 3)
+        self.assertEqual(fonts[0]["name"], "HeiseiKakuGo-W5")
+        self.assertFalse(fonts[0]["emb"])
+        self.assertEqual(fonts[0]["encoding"], "UniJIS-UCS2-H")
+        self.assertTrue(fonts[2]["emb"])
+        self.assertTrue(fonts[2]["sub"])
+        self.assertTrue(fonts[2]["uni"])
+
+    def test_extract_cid_ordering(self) -> None:
+        self.assertEqual(
+            extract_cid_ordering_from_object_text("/CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) >>"),
+            "Japan1",
+        )
+        self.assertEqual(
+            extract_cid_ordering_from_object_text("/Ordering (CNS1) /Registry (Adobe)"),
+            "CNS1",
+        )
+
+    def test_preflight_catches_unexpected_embedding_or_missing_vertical(self) -> None:
+        spec = FIXTURE_BY_ID["cid_ja_vertical"]
+        with tempfile.TemporaryDirectory() as tmp:
+            dummy = Path(tmp) / "cid_ja_vertical.pdf"
+            dummy.write_bytes(b"%PDF-1.4\n%%EOF\n")
+            wrong_info = {
+                "page_count": 1,
+                "width_pt": 595.28,
+                "height_pt": 841.89,
+                "fonts": [
+                    {
+                        "name": "HeiseiMin-W3",
+                        "type": "CID Type 0",
+                        "encoding": "UniJIS-UCS2-H",  # Wrong: horizontal instead of vertical
+                        "emb": False,
+                        "sub": False,
+                        "uni": False,
+                        "cid_ordering": "Japan1",
+                        "vertical": False,
+                    },
+                    {
+                        "name": "Helvetica",
+                        "type": "Type 1",
+                        "encoding": "WinAnsi",
+                        "emb": False,
+                        "sub": False,
+                        "uni": False,
+                        "cid_ordering": None,
+                        "vertical": False,
+                    },
+                ],
+            }
+            errors = verify_fixture(spec, dummy, wrong_info)
+            self.assertTrue(errors, "Expected vertical encoding mismatch to fail preflight")
+
+
+class StaleCheckAndEmbedTest(unittest.TestCase):
+    def _sample_manifest(self) -> dict:
+        grid = [[0.0 for _ in range(GRID_COLS)] for _ in range(GRID_ROWS)]
+        grid[2][3] = 0.12
+        return {
+            "schema_version": 1,
+            "dpi": 150,
+            "grid": {"cols": GRID_COLS, "rows": GRID_ROWS},
+            "ink_metric": {
+                "color_space": "sRGB",
+                "alpha_composite_rgb": [255, 255, 255],
+                "ink_delta_threshold": 24,
+            },
+            "recommended_comparator_defaults": {"active_tile_threshold": 0.025},
+            "fixtures": [
+                {
+                    "id": "cid_ja_report",
+                    "file": "cid_ja_report.pdf",
+                    "source": "generated",
+                    "category": "reportlab_cid",
+                    "expects_cjk_fallback": True,
+                    "commit_eligible": True,
+                    "byte_size": 100,
+                    "sha256": "abc",
+                    "fonts": [
+                        {
+                            "name": "AAAAAA+NotoSansCJKjp-Regular",
+                            "type": "CID Type 0C",
+                            "encoding": "Identity-H",
+                            "emb": True,
+                            "sub": True,
+                            "uni": True,
+                            "cid_ordering": "Identity",
+                            "vertical": False,
+                        }
+                    ],
+                    "pages": [
+                        {
+                            "page_number": 1,
+                            "width_pt": 595.28,
+                            "height_pt": 841.89,
+                            "ref_width_px": 1240,
+                            "ref_height_px": 1754,
+                            "grid": grid,
+                            "regions": [
+                                {
+                                    "name": "title_ja",
+                                    "bbox": [0.1, 0.1, 0.8, 0.2],
+                                    "background_rgb": [255, 255, 255],
+                                    "ref_ink": 0.08,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+
+    def test_compare_manifests_tolerates_subset_tag_and_catches_drift(self) -> None:
+        m1 = self._sample_manifest()
+        m2 = copy.deepcopy(m1)
+        # Subset tag letters changed (AAAAAA+ -> BBBBBB+) -> still equivalent
+        m2["fixtures"][0]["fonts"][0]["name"] = "BBBBBB+NotoSansCJKjp-Regular"
+        self.assertEqual(compare_manifests(m1, m2), [])
+
+        # Grid drift above tolerance -> fails
+        m3 = copy.deepcopy(m1)
+        m3["fixtures"][0]["pages"][0]["grid"][2][3] = 0.25
+        diffs = compare_manifests(m1, m3, grid_tol=0.015)
+        self.assertTrue(any("ink grid drifted" in d for d in diffs), diffs)
+
+        # Font emb drift -> fails
+        m4 = copy.deepcopy(m1)
+        m4["fixtures"][0]["fonts"][0]["emb"] = False
+        diffs = compare_manifests(m1, m4)
+        self.assertTrue(any("font facts drifted" in d for d in diffs), diffs)
+
+    def test_check_stale_ci_artifact_mode_vs_committed_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            gen = base / "gen"
+            gen.mkdir()
+            (gen / "manifest.json").write_text(json.dumps(self._sample_manifest()), encoding="utf-8")
+
+            # No committed files -> passes in CI-artifact mode, fails with --require-committed
+            ok, _ = check_stale(gen, base / "manifest.json", base / "generated", require_committed=False)
+            self.assertTrue(ok)
+            ok_req, _ = check_stale(gen, base / "manifest.json", base / "generated", require_committed=True)
+            self.assertFalse(ok_req)
+
+    def test_embed_corpus_writes_valid_dart_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "pdfs").mkdir()
+            (base / "pdfs" / "cid_ja_report.pdf").write_bytes(b"%PDF-1.4\nhello\n%%EOF\n")
+            (base / "manifest.json").write_text(json.dumps(self._sample_manifest()), encoding="utf-8")
+            dart_out = base / "render_corpus_data.g.dart"
+            included = embed_corpus(base, dart_out)
+            self.assertEqual(included, ["cid_ja_report"])
+            text = dart_out.read_text(encoding="utf-8")
+            self.assertIn("const String renderCorpusManifestBase64 =", text)
+            self.assertIn("'cid_ja_report':", text)
+            expected_b64 = base64.b64encode(b"%PDF-1.4\nhello\n%%EOF\n").decode("ascii")
+            self.assertIn(expected_b64, text)
+
+
+class LocalGeneratorsSmokeTest(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("reportlab") is not None, "reportlab not installed")
+    def test_reportlab_cid_generators_and_fallback_preflight(self) -> None:
+        from generators.reportlab_cid import generate_reportlab_cid
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            regions = generate_reportlab_cid(out)
+            self.assertEqual(len(regions), 6)
+            for fid in regions:
+                spec = FIXTURE_BY_ID[fid]
+                pdf_path = out / spec.file
+                self.assertTrue(pdf_path.is_file())
+                info = inspect_pdf_pure_python_fallback(pdf_path)
+                errors = verify_fixture(spec, pdf_path, info)
+                self.assertEqual(errors, [], f"Preflight failed for {fid}: {errors}")
+
+    @unittest.skipUnless(importlib.util.find_spec("fontTools") is not None, "fontTools not installed")
+    def test_embedded_full_ja_generator_and_fallback_preflight(self) -> None:
+        from generators.embedded_cjk import DEFAULT_FULL_OTF, generate_embedded_full_ja
+
+        if not DEFAULT_FULL_OTF.is_file():
+            self.skipTest("Bundled NotoSansJP-Regular.otf not present")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            regions = generate_embedded_full_ja(out)
+            self.assertIn("embedded_full_ja", regions)
+            spec = FIXTURE_BY_ID["embedded_full_ja"]
+            pdf_path = out / spec.file
+            self.assertTrue(pdf_path.is_file())
+            info = inspect_pdf_pure_python_fallback(pdf_path)
+            errors = verify_fixture(spec, pdf_path, info)
+            self.assertEqual(errors, [], f"Preflight failed for embedded_full_ja: {errors}")
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("docx") is not None and importlib.util.find_spec("openpyxl") is not None,
+        "python-docx / openpyxl not installed",
+    )
+    def test_office_source_builders(self) -> None:
+        from generators.office_libreoffice import build_synthetic_docx, build_synthetic_xlsx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            docx_path = out / "test.docx"
+            xlsx_path = out / "test.xlsx"
+            build_synthetic_docx(docx_path)
+            build_synthetic_xlsx(xlsx_path)
+            self.assertGreater(docx_path.stat().st_size, 1000)
+            self.assertGreater(xlsx_path.stat().st_size, 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

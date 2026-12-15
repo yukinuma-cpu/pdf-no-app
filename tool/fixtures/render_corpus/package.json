@@ -1,0 +1,8 @@
+{
+  "name": "pdf-render-corpus",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.52.0"
+  }
+}
