@@ -25,7 +25,8 @@ concurrency:
 jobs:
   corpus:
     name: Generate & verify render corpus
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.52 Chromium does not support newer Ubuntu images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
