@@ -393,10 +393,11 @@ class PurchaseController extends ChangeNotifier {
         // exact transaction is a verified refund, so ask about it directly.
         // A failed revocation write leaves the grant saved; keep the
         // transaction queued until the revocation is stored.
-        final ownRefund =
-            entitlement != AdRemovalEntitlement.owned &&
-            await gateway.verifyTip(update) == TipVerification.revoked;
+        final verification = entitlement == AdRemovalEntitlement.owned
+            ? null
+            : await gateway.verifyTip(update);
         if (_disposed) return;
+        final ownRefund = verification == TipVerification.revoked;
         // This exact purchase is refunded and nothing verified grants ad
         // removal, so clear a grant an inconclusive summary left in place.
         if (ownRefund && _localSettings.adRemovalPurchased) {
@@ -411,13 +412,23 @@ class PurchaseController extends ChangeNotifier {
         }
         revoked = ownRefund && !_localSettings.adRemovalPurchased;
         if (_disposed) return;
-        if (entitlement != AdRemovalEntitlement.owned) {
-          if (!revoked ||
-              (!wasOwned &&
-                  !_completedThisRun.contains(update.transactionKey))) {
+        if (entitlement != AdRemovalEntitlement.owned && !revoked) {
+          // A refund of a transaction finished earlier (e.g. in a previous
+          // session) is no longer unfinished: nothing is left to finish, so
+          // drop it instead of blocking later purchases.
+          final settled =
+              entitlement == AdRemovalEntitlement.revoked &&
+              verification == TipVerification.missing;
+          if (settled) _unfinished.remove(update.transactionKey);
+          if (!settled || !wasOwned) {
             _setMessage(PurchaseMessages.purchaseFailed);
           }
-          if (!revoked) return;
+          return;
+        }
+        if (revoked &&
+            !wasOwned &&
+            !_completedThisRun.contains(update.transactionKey)) {
+          _setMessage(PurchaseMessages.purchaseFailed);
         }
       }
       if (!revoked &&

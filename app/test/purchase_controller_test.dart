@@ -370,6 +370,33 @@ void main() {
     expect(gateway.completions, ['key:paid']);
   });
 
+  test(
+    'a refund of a purchase finished earlier does not block repurchase',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final gateway = _FakeGateway()
+        ..restoreListsAllOwned = false
+        ..tipVerification = TipVerification.missing;
+      final settings = _RecordingSettings()
+        ..purchaseSettings = PurchaseSettings(adRemovalPurchased: true);
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      gateway.entitlement = AdRemovalEntitlement.revoked;
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.purchased,
+        'earlier',
+      );
+      await _drain();
+      expect(settings.purchaseSettings.adRemovalPurchased, isFalse);
+      expect(controller.message, PurchaseMessages.adRemovalRevoked);
+      expect(gateway.completions, isEmpty);
+      await controller.purchase(PurchaseProductIds.removeAds);
+      expect(gateway.buyCalls, 1);
+    },
+  );
   test('a refund clears a saved grant when the summary is unknown', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
