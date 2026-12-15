@@ -8,6 +8,12 @@
 >
 > D-017 は現ブランチの `docs/DECISIONS.md` に見当たらず、本資料では内容を推定していません。
 
+> **2026-12-15 確定事項**
+> - 初回リリースはフランスと中国本土で配信しない（App Store Connect に設定済み）。
+> - `ITSAppUsesNonExemptEncryption = false`。業界標準の暗号のみを使い、フランスで配信しないため、提出する書類はない。
+> - 米国の年次自己分類報告は不要。15 CFR 740.17(e)(3) の対象は、マスマーケット暗号のコンポーネントなどに限られる。
+> - 根拠は [docs/changes/export-compliance-key.md](../changes/export-compliance-key.md)。以下の本文は 2026-12-12 時点の下書き。
+
 # 暗号化の輸出申告 技術資料（下書き）
 
 ## 1. 対象と確認済みの暗号機能
