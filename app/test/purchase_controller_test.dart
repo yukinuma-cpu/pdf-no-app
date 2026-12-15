@@ -370,6 +370,29 @@ void main() {
     expect(gateway.completions, ['key:paid']);
   });
 
+  test('a refund clears a saved grant when the summary is unknown', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final gateway = _FakeGateway()
+      ..restoreListsAllOwned = false
+      ..tipVerification = TipVerification.revoked;
+    final settings = _RecordingSettings()
+      ..purchaseSettings = PurchaseSettings(adRemovalPurchased: true);
+    final controller = await _controller(gateway, settings: settings);
+    addTearDown(controller.dispose);
+    addTearDown(gateway.close);
+    gateway.entitlement = AdRemovalEntitlement.unknown;
+    gateway.emit(
+      PurchaseProductIds.removeAds,
+      StorePurchaseStatus.purchased,
+      'refunded',
+    );
+    await _drain();
+    expect(settings.purchaseSettings.adRemovalPurchased, isFalse);
+    expect(controller.isAdRemovalPurchased, isFalse);
+    expect(gateway.completions, ['key:refunded']);
+    expect(settings.deliveries, 0);
+  });
   test(
     'a refunded ad removal settles even when the summary is unknown',
     () async {

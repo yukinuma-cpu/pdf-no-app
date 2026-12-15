@@ -393,10 +393,23 @@ class PurchaseController extends ChangeNotifier {
         // exact transaction is a verified refund, so ask about it directly.
         // A failed revocation write leaves the grant saved; keep the
         // transaction queued until the revocation is stored.
-        revoked =
+        final ownRefund =
             entitlement != AdRemovalEntitlement.owned &&
-            !_localSettings.adRemovalPurchased &&
             await gateway.verifyTip(update) == TipVerification.revoked;
+        if (_disposed) return;
+        // This exact purchase is refunded and nothing verified grants ad
+        // removal, so clear a grant an inconclusive summary left in place.
+        if (ownRefund && _localSettings.adRemovalPurchased) {
+          final saved = await _saveSettings(
+            _localSettings.copyWith(adRemovalPurchased: false),
+          );
+          _setMessage(
+            saved
+                ? PurchaseMessages.adRemovalRevoked
+                : PurchaseMessages.settingsSaveFailed,
+          );
+        }
+        revoked = ownRefund && !_localSettings.adRemovalPurchased;
         if (_disposed) return;
         if (entitlement != AdRemovalEntitlement.owned) {
           if (!revoked ||
