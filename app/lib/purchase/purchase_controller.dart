@@ -53,14 +53,19 @@ class PurchaseController extends ChangeNotifier {
   bool get loadingProducts => _loadingProducts;
   bool _settingsLoaded = false;
   bool _restoreInProgress = false;
+  bool _silentOwnedQuery = false;
   bool _restoreSawAds = false;
   bool _restoreFailed = false;
-  bool _userRequestedRestore = false;
+  bool _reconcileBeforePurchase = false;
   bool _disposed = false;
   PurchaseMessages? _message;
   PurchaseMessages? get message => _message;
-  final _purchasing = <String>{};
+  String? _purchaseSheetProduct;
+  bool _preparingPurchase = false;
+  final _pendingProducts = <String>{};
   final _completedThisRun = <String>{};
+  final _consumedThisRun = <String>{};
+  final _unfinished = <String, StorePurchaseUpdate>{};
   StreamSubscription<StorePurchaseUpdate>? _subscription;
   Future<void> _eventQueue = Future<void>.value();
   final _settingsReady = Completer<void>();
@@ -95,19 +100,27 @@ class PurchaseController extends ChangeNotifier {
 
   Future<AdRemovalEntitlement>? _entitlementCheck;
 
-  /// Re-reads the store's ad-removal entitlement (iOS) and applies a refund or
-  /// revocation. Never asks for a sign-in. Concurrent calls share one check.
-  /// Call when the app returns to the foreground.
+  /// Retries outstanding purchases on resume and reconciles ownership using
+  /// the silent Play purchase query or the local StoreKit entitlement.
   Future<AdRemovalEntitlement> refreshEntitlement() {
-    if (_disposed || gateway.restoreListsAllOwned) {
+    if (_disposed) {
       return Future.value(AdRemovalEntitlement.unknown);
     }
-    return _entitlementCheck ??= _checkEntitlement().whenComplete(
-      () => _entitlementCheck = null,
-    );
+    if (gateway.restoreListsAllOwned) {
+      return _restore(
+        userRequested: false,
+        silent: true,
+      ).then((_) => AdRemovalEntitlement.unknown);
+    }
+    return _entitlementCheck ??= _serialize(() async {
+      await _retryPaid();
+      return _checkEntitlement();
+    }).whenComplete(() => _entitlementCheck = null);
   }
 
-  Future<AdRemovalEntitlement> _checkEntitlement() async {
+  Future<AdRemovalEntitlement> _checkEntitlement({
+    bool grantOwned = true,
+  }) async {
     await _settingsReady.future;
     if (!_settingsLoaded) return AdRemovalEntitlement.unknown;
     final AdRemovalEntitlement result;
@@ -119,14 +132,29 @@ class PurchaseController extends ChangeNotifier {
     }
     if (_disposed) return result;
     final owned = _localSettings.adRemovalPurchased;
-    if (result == AdRemovalEntitlement.owned && !owned) {
-      await _saveSettings(_localSettings.copyWith(adRemovalPurchased: true));
+    if (result == AdRemovalEntitlement.owned &&
+        !owned &&
+        grantOwned &&
+        !_unfinished.values.any(
+          (update) => update.productId == PurchaseProductIds.removeAds,
+        )) {
+      final saved = await _saveSettings(
+        _localSettings.copyWith(adRemovalPurchased: true),
+      );
+      if (!saved) {
+        _setMessage(PurchaseMessages.adRemovalSaveFailed);
+        return AdRemovalEntitlement.unknown;
+      }
       _notify();
     } else if (result == AdRemovalEntitlement.revoked && owned) {
       final saved = await _saveSettings(
         _localSettings.copyWith(adRemovalPurchased: false),
       );
-      if (saved) _setMessage(PurchaseMessages.adRemovalRevoked);
+      if (!saved) {
+        _setMessage(PurchaseMessages.settingsSaveFailed);
+        return AdRemovalEntitlement.unknown;
+      }
+      _setMessage(PurchaseMessages.adRemovalRevoked);
     }
     return result;
   }
@@ -162,7 +190,9 @@ class PurchaseController extends ChangeNotifier {
       _productsAvailable &&
       !_productQueryFailed &&
       _products.containsKey(productId) &&
-      _purchasing.isEmpty &&
+      !_preparingPurchase &&
+      _purchaseSheetProduct == null &&
+      !_pendingProducts.contains(productId) &&
       !(productId == PurchaseProductIds.removeAds && isAdRemovalPurchased);
 
   PurchaseMessages unavailableReason(String productId) {
@@ -177,20 +207,34 @@ class PurchaseController extends ChangeNotifier {
   }
 
   Future<void> purchase(String productId) async {
-    if (!canPurchase(productId) || !_purchasing.add(productId)) return;
-    _setMessage(PurchaseMessages.connectingToStore);
+    if (!canPurchase(productId)) return;
     try {
+      _preparingPurchase = true;
+      _notify();
+      if (_reconcileBeforePurchase) {
+        _reconcileBeforePurchase = false;
+        await refreshEntitlement();
+      }
+      final finished = await _serialize(() => _retryPaid(productId));
+      _preparingPurchase = false;
+      if (!finished || !canPurchase(productId)) {
+        _notify();
+        return;
+      }
+      _purchaseSheetProduct = productId;
+      _setMessage(PurchaseMessages.connectingToStore);
       final launched = await gateway.buy(
         productId: productId,
         consumable: PurchaseProductIds.support.contains(productId),
       );
       if (!launched) {
-        _purchasing.remove(productId);
+        if (_purchaseSheetProduct == productId) _purchaseSheetProduct = null;
         _setMessage(PurchaseMessages.purchaseLaunchFailed);
       }
     } catch (error, stack) {
       debugPrint('purchase launch failed: $error\n$stack');
-      _purchasing.remove(productId);
+      _preparingPurchase = false;
+      if (_purchaseSheetProduct == productId) _purchaseSheetProduct = null;
       _setMessage(PurchaseMessages.purchaseFailed);
     }
     _notify();
@@ -198,21 +242,30 @@ class PurchaseController extends ChangeNotifier {
 
   Future<void> restorePurchases() => _restore(userRequested: true);
 
-  Future<void> _restore({required bool userRequested}) async {
+  Future<void> _restore({
+    required bool userRequested,
+    bool silent = false,
+  }) async {
     await _settingsReady.future;
-    if (_restoreInProgress) return;
+    if (_disposed || !_settingsLoaded || _restoreInProgress) return;
     _restoreInProgress = true;
+    _silentOwnedQuery = silent;
     _restoreSawAds = false;
     _restoreFailed = false;
-    _userRequestedRestore = userRequested;
     if (userRequested) _setMessage(PurchaseMessages.checkingPurchases);
     try {
+      if (gateway.restoreListsAllOwned) {
+        await _serialize(() => _retryPaid());
+      }
       final result = await gateway.restorePurchases();
       await Future<void>.delayed(Duration.zero);
       await _eventQueue;
       if (result.canceled) {
         if (userRequested) _setMessage(PurchaseMessages.restoreCanceled);
         return;
+      }
+      if (!gateway.restoreListsAllOwned) {
+        await _serialize(() => _retryPaid());
       }
       if (!result.succeeded || _restoreFailed) {
         if (userRequested) _setMessage(PurchaseMessages.restoreFailed);
@@ -221,10 +274,11 @@ class PurchaseController extends ChangeNotifier {
       if (!gateway.restoreListsAllOwned) {
         // A foreground check started before sync can still be in flight.
         await _entitlementCheck;
-        final entitlement = await refreshEntitlement();
+        final entitlement = await _serialize(() => _checkEntitlement());
         if (userRequested) {
           _setMessage(switch (entitlement) {
-            AdRemovalEntitlement.owned when _localSettings.adRemovalPurchased =>
+            AdRemovalEntitlement.owned || AdRemovalEntitlement.notFound
+                when _localSettings.adRemovalPurchased =>
               PurchaseMessages.adRemovalActive,
             AdRemovalEntitlement.revoked || AdRemovalEntitlement.notFound =>
               PurchaseMessages.noAdRemovalToRestore,
@@ -233,41 +287,45 @@ class PurchaseController extends ChangeNotifier {
         }
         return;
       }
-      if (_restoreSawAds) {
-        if (userRequested) _setMessage(PurchaseMessages.adRemovalRestored);
-        return;
-      }
-      final next = _localSettings.copyWith(adRemovalPurchased: false);
-      final saved = await _saveSettings(next);
-      if (userRequested) {
-        _setMessage(
-          saved
-              ? PurchaseMessages.tipsCannotBeRestored
-              : PurchaseMessages.settingsSaveFailed,
+      final message = await _serialize(() async {
+        if (_restoreFailed) return PurchaseMessages.restoreFailed;
+        if (_restoreSawAds) return PurchaseMessages.adRemovalRestored;
+        final saved = await _saveSettings(
+          _localSettings.copyWith(adRemovalPurchased: false),
         );
-      }
+        return saved
+            ? PurchaseMessages.tipsCannotBeRestored
+            : PurchaseMessages.settingsSaveFailed;
+      });
+      if (userRequested) _setMessage(message);
     } catch (error, stack) {
       debugPrint('purchase restore failed: $error\n$stack');
       if (userRequested) _setMessage(PurchaseMessages.restoreFailed);
     } finally {
+      _silentOwnedQuery = false;
       _restoreInProgress = false;
-      _userRequestedRestore = false;
       _notify();
     }
   }
 
-  void _enqueue(StorePurchaseUpdate update) {
-    _eventQueue = _eventQueue.then((_) => _handleUpdate(update)).catchError((
-      Object error,
-      StackTrace stack,
-    ) {
-      _streamError(error, stack);
-    });
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _eventQueue.then((_) => operation());
+    _eventQueue = result.then<void>((_) {}, onError: _streamError);
+    return result;
   }
 
-  Future<void> _handleUpdate(StorePurchaseUpdate update) async {
+  void _enqueue(StorePurchaseUpdate update) {
+    _serialize(() => _handleUpdate(update));
+  }
+
+  Future<void> _handleUpdate(
+    StorePurchaseUpdate update, {
+    bool retry = false,
+  }) async {
     await _settingsReady.future;
-    if (update.status == StorePurchaseStatus.restored &&
+    if (!retry &&
+        (update.status == StorePurchaseStatus.restored ||
+            update.status == StorePurchaseStatus.purchased) &&
         update.productId == PurchaseProductIds.removeAds &&
         _restoreInProgress) {
       _restoreSawAds = true;
@@ -281,100 +339,138 @@ class PurchaseController extends ChangeNotifier {
         _localSettings.processedTransactionIds.contains(
           update.persistentTransactionId,
         );
-    final restoredEntitlementNeedsApplying =
-        update.status == StorePurchaseStatus.restored &&
+    final entitlementNeedsApplying =
         update.productId == PurchaseProductIds.removeAds &&
         !_localSettings.adRemovalPurchased;
     try {
-      if (!alreadyProcessed || restoredEntitlementNeedsApplying) {
-        await _deliver(update);
+      if (!_settingsLoaded) {
+        _restoreFailed = true;
+        _setMessage(PurchaseMessages.settingsLoadFailed);
+        return;
       }
+      final paid =
+          update.status == StorePurchaseStatus.purchased ||
+          update.status == StorePurchaseStatus.restored;
+      final tip = PurchaseProductIds.support.contains(update.productId);
+      if (!gateway.restoreListsAllOwned &&
+          tip &&
+          update.status == StorePurchaseStatus.restored) {
+        return;
+      }
+      if (paid && (tip || update.productId == PurchaseProductIds.removeAds)) {
+        if (tip &&
+            _completedThisRun.contains(update.transactionKey) &&
+            !gateway.restoreListsAllOwned) {
+          return;
+        }
+        _unfinished[update.transactionKey] = update;
+        if (!gateway.restoreListsAllOwned &&
+            tip &&
+            !await gateway.verifyTip(update)) {
+          _setMessage(PurchaseMessages.purchaseFailed);
+          return;
+        }
+      }
+      if (!gateway.restoreListsAllOwned &&
+          update.productId == PurchaseProductIds.removeAds &&
+          paid) {
+        // StoreKit can report an unverified direct purchase as purchased.
+        // A foreground check already in flight may predate this transaction.
+        final wasOwned = _localSettings.adRemovalPurchased;
+        final entitlement = await _checkEntitlement(grantOwned: false);
+        if (entitlement != AdRemovalEntitlement.owned) {
+          if (entitlement == AdRemovalEntitlement.revoked) {
+            _unfinished.remove(update.transactionKey);
+          }
+          if (!wasOwned || entitlement != AdRemovalEntitlement.revoked) {
+            _setMessage(PurchaseMessages.purchaseFailed);
+          }
+          return;
+        }
+      }
+      if (!paid || !alreadyProcessed || entitlementNeedsApplying) {
+        if (!await _deliver(update)) {
+          if (paid) _restoreFailed = true;
+          return;
+        }
+      }
+      if (gateway.restoreListsAllOwned &&
+          paid &&
+          PurchaseProductIds.support.contains(update.productId) &&
+          !update.autoConsumeFailed) {
+        if (!_consumedThisRun.contains(update.transactionKey)) {
+          await gateway.consumePurchase(update);
+          _consumedThisRun.add(update.transactionKey);
+        }
+      } else if (update.pendingCompletePurchase) {
+        if (!_completedThisRun.contains(update.transactionKey)) {
+          await gateway.completePurchase(update);
+          _completedThisRun.add(update.transactionKey);
+        }
+      }
+      if (paid) _unfinished.remove(update.transactionKey);
     } catch (error, stack) {
+      _restoreFailed = true;
       debugPrint('purchase delivery failed: $error\n$stack');
       _setMessage(PurchaseMessages.purchaseFailed);
     } finally {
-      if (update.status != StorePurchaseStatus.pending) {
-        if (update.productId.isEmpty ||
-            update.status == StorePurchaseStatus.canceled ||
-            update.status == StorePurchaseStatus.error) {
-          _purchasing.clear();
-        } else {
-          _purchasing.remove(update.productId);
-        }
+      if (!retry &&
+          (update.productId == _purchaseSheetProduct ||
+              update.productId.isEmpty)) {
+        _purchaseSheetProduct = null;
       }
-      if (update.productId == PurchaseProductIds.removeAds &&
-          !gateway.restoreListsAllOwned &&
-          !_restoreInProgress &&
-          (update.status == StorePurchaseStatus.purchased ||
-              update.status == StorePurchaseStatus.restored)) {
-        unawaited(refreshEntitlement());
-      }
-      final consumeLeftoverSupport =
-          gateway.restoreListsAllOwned &&
-          update.status == StorePurchaseStatus.restored &&
-          PurchaseProductIds.support.contains(update.productId);
-      if (consumeLeftoverSupport &&
-          !_completedThisRun.contains(update.transactionKey)) {
-        try {
-          await gateway.consumePurchase(update);
-          _completedThisRun.add(update.transactionKey);
-        } catch (error, stack) {
-          // Retried at the next launch's purchase query.
-          debugPrint('support consumption failed: $error\n$stack');
-        }
-      } else if (update.pendingCompletePurchase &&
-          !_completedThisRun.contains(update.transactionKey)) {
-        try {
-          await gateway.completePurchase(update);
-          _completedThisRun.add(update.transactionKey);
-        } catch (error, stack) {
-          debugPrint('purchase completion failed: $error\n$stack');
-          _setMessage(PurchaseMessages.purchaseFailed);
-        }
+      if (!retry && update.status != StorePurchaseStatus.pending) {
+        _pendingProducts.remove(update.productId);
       }
       _notify();
     }
   }
 
-  Future<void> _deliver(StorePurchaseUpdate update) async {
+  Future<bool> _retryPaid([String? productId]) async {
+    var finished = true;
+    for (final update in _unfinished.values.toList()) {
+      if (productId != null && update.productId != productId) continue;
+      await _handleUpdate(update, retry: true);
+      if (_unfinished.containsKey(update.transactionKey)) finished = false;
+    }
+    return finished;
+  }
+
+  Future<bool> _deliver(StorePurchaseUpdate update) async {
     switch (update.status) {
       case StorePurchaseStatus.pending:
-        _purchasing.add(update.productId);
+        _pendingProducts.add(update.productId);
         _setMessage(PurchaseMessages.pending);
-        return;
+        return false;
       case StorePurchaseStatus.canceled:
         _setMessage(PurchaseMessages.canceled);
-        return;
+        return true;
       case StorePurchaseStatus.error:
         _setMessage(PurchaseMessages.purchaseFailed);
-        return;
+        return true;
       case StorePurchaseStatus.purchased:
       case StorePurchaseStatus.restored:
-        await _deliverCompleted(update);
+        return _deliverCompleted(update);
     }
   }
 
-  Future<void> _deliverCompleted(StorePurchaseUpdate update) async {
-    if (update.status == StorePurchaseStatus.restored &&
-        update.productId != PurchaseProductIds.removeAds &&
-        !gateway.restoreListsAllOwned) {
-      if (_userRequestedRestore) {
-        _setMessage(PurchaseMessages.tipRestoreUnsupported);
-      }
-      return;
-    }
+  Future<bool> _deliverCompleted(StorePurchaseUpdate update) async {
     // On Google Play a restored support payment is one that was paid but never
     // consumed (it completed after a restart, or consumption failed). It is
     // thanked once here and consumed in _handleUpdate so it can be bought again.
     if (update.productId != PurchaseProductIds.removeAds &&
         !PurchaseProductIds.support.contains(update.productId)) {
       _setMessage(PurchaseMessages.purchaseFailed);
-      return;
+      return false;
     }
 
-    final nextIds = {..._localSettings.processedTransactionIds};
-    if (update.persistentTransactionId case final id?) nextIds.add(id);
     final isAdRemoval = update.productId == PurchaseProductIds.removeAds;
+    final id = update.persistentTransactionId;
+    if (!isAdRemoval && id == null) {
+      _setMessage(PurchaseMessages.purchaseSaveFailed);
+      return false;
+    }
+    final nextIds = {..._localSettings.processedTransactionIds, ?id};
     final next = _localSettings.copyWith(
       adRemovalPurchased: isAdRemoval
           ? true
@@ -388,7 +484,7 @@ class PurchaseController extends ChangeNotifier {
             ? PurchaseMessages.adRemovalSaveFailed
             : PurchaseMessages.purchaseSaveFailed,
       );
-      return;
+      return false;
     }
     if (isAdRemoval) {
       _setMessage(
@@ -399,13 +495,14 @@ class PurchaseController extends ChangeNotifier {
     } else {
       _setMessage(PurchaseMessages.thankYou);
     }
+    return true;
   }
 
   Future<bool> _saveSettings(PurchaseSettings next) async {
-    _localSettings = next;
-    if (!_disposed) _adsRemoved.value = next.adRemovalPurchased;
     try {
       await settings.savePurchaseSettings(next);
+      _localSettings = next;
+      if (!_disposed) _adsRemoved.value = next.adRemovalPurchased;
       _settingsLoaded = true;
       return true;
     } catch (error, stack) {
@@ -415,12 +512,15 @@ class PurchaseController extends ChangeNotifier {
   }
 
   void _streamError(Object error, StackTrace stack) {
+    _purchaseSheetProduct = null;
+    _reconcileBeforePurchase = true;
     debugPrint('purchase stream failed: $error\n$stack');
     if (_restoreInProgress) _restoreFailed = true;
     _setMessage(PurchaseMessages.purchaseFailed);
   }
 
   void _setMessage(PurchaseMessages message) {
+    if (_silentOwnedQuery) return;
     _message = message;
     _notify();
   }

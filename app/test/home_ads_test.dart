@@ -56,11 +56,16 @@ class _PurchaseGateway implements PurchaseGateway {
   @override
   Future<void> consumePurchase(StorePurchaseUpdate purchase) async {}
 
+  var entitlement = AdRemovalEntitlement.unknown;
+
   @override
-  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async =>
-      AdRemovalEntitlement.unknown;
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => true;
+
+  @override
+  Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async => entitlement;
 
   void completeAdRemoval() {
+    entitlement = AdRemovalEntitlement.owned;
     updates.add(
       const StorePurchaseUpdate(
         productId: PurchaseProductIds.removeAds,

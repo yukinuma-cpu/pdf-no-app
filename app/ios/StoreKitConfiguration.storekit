@@ -3,7 +3,7 @@
   "nonRenewingSubscriptions": [],
   "products": [
     {
-      "displayPrice": "0.99",
+      "displayPrice": "100",
       "familyShareable": false,
       "internalID": "10000001",
       "localizations": [
@@ -23,7 +23,7 @@
       "type": "NonConsumable"
     },
     {
-      "displayPrice": "0.99",
+      "displayPrice": "100",
       "familyShareable": false,
       "internalID": "10000002",
       "localizations": [
@@ -38,12 +38,12 @@
           "locale": "ja_JP"
         }
       ],
-      "productID": "support_small",
+      "productID": "tip_small",
       "referenceName": "Test Support Small",
       "type": "Consumable"
     },
     {
-      "displayPrice": "2.99",
+      "displayPrice": "300",
       "familyShareable": false,
       "internalID": "10000003",
       "localizations": [
@@ -58,12 +58,12 @@
           "locale": "ja_JP"
         }
       ],
-      "productID": "support_medium",
+      "productID": "tip_medium",
       "referenceName": "Test Support Medium",
       "type": "Consumable"
     },
     {
-      "displayPrice": "4.99",
+      "displayPrice": "1000",
       "familyShareable": false,
       "internalID": "10000004",
       "localizations": [
@@ -78,7 +78,7 @@
           "locale": "ja_JP"
         }
       ],
-      "productID": "support_large",
+      "productID": "tip_large",
       "referenceName": "Test Support Large",
       "type": "Consumable"
     }
