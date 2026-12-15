@@ -377,6 +377,78 @@ void main() {
       return (controller, gateway);
     }
 
+    for (final (name, initiallyOwned, entitlement, expected) in [
+      (
+        'unverified new purchase leaves ads enabled',
+        false,
+        AdRemovalEntitlement.unknown,
+        false,
+      ),
+      (
+        'verified purchase grants ad removal',
+        false,
+        AdRemovalEntitlement.owned,
+        true,
+      ),
+      (
+        'transient unknown keeps an existing verified grant',
+        true,
+        AdRemovalEntitlement.unknown,
+        true,
+      ),
+    ]) {
+      test(name, () async {
+        final settings = InMemorySettingsStore();
+        final (controller, gateway) = await start(
+          owned: initiallyOwned,
+          entitlement: initiallyOwned
+              ? AdRemovalEntitlement.owned
+              : AdRemovalEntitlement.notFound,
+          settings: settings,
+        );
+        final observed = <bool>[];
+        controller.adsRemoved.addListener(
+          () => observed.add(controller.adsRemoved.value),
+        );
+        gateway.entitlement = entitlement;
+        gateway.emit(
+          PurchaseProductIds.removeAds,
+          StorePurchaseStatus.purchased,
+          'ad',
+        );
+        await _drain();
+
+        expect(controller.isAdRemovalPurchased, expected);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          expected,
+        );
+        expect(observed, everyElement(expected));
+      });
+    }
+
+    test('a pending tip disables only that product', () async {
+      final (controller, gateway) = await start(
+        owned: false,
+        entitlement: AdRemovalEntitlement.notFound,
+      );
+      final tip = PurchaseProductIds.supportSmall;
+      await controller.purchase(tip);
+      expect(controller.canPurchase(PurchaseProductIds.removeAds), isFalse);
+      gateway.emit(tip, StorePurchaseStatus.pending, 'tip', complete: false);
+      await _drain();
+      expect(controller.canPurchase(tip), isFalse);
+      expect(controller.canPurchase(PurchaseProductIds.removeAds), isTrue);
+      expect(controller.canPurchase(PurchaseProductIds.supportMedium), isTrue);
+
+      await controller.purchase(PurchaseProductIds.removeAds);
+      gateway.emit('', StorePurchaseStatus.canceled, 'cancel');
+      await _drain();
+      expect(controller.canPurchase(tip), isFalse);
+      gateway.emit(tip, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(controller.canPurchase(tip), isTrue);
+    });
     test('a refund reported at launch removes the entitlement', () async {
       final settings = InMemorySettingsStore();
       final (controller, _) = await start(

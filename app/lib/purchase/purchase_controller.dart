@@ -59,7 +59,8 @@ class PurchaseController extends ChangeNotifier {
   bool _disposed = false;
   PurchaseMessages? _message;
   PurchaseMessages? get message => _message;
-  final _purchasing = <String>{};
+  String? _purchaseSheetProduct;
+  final _pendingProducts = <String>{};
   final _completedThisRun = <String>{};
   StreamSubscription<StorePurchaseUpdate>? _subscription;
   Future<void> _eventQueue = Future<void>.value();
@@ -162,7 +163,8 @@ class PurchaseController extends ChangeNotifier {
       _productsAvailable &&
       !_productQueryFailed &&
       _products.containsKey(productId) &&
-      _purchasing.isEmpty &&
+      _purchaseSheetProduct == null &&
+      !_pendingProducts.contains(productId) &&
       !(productId == PurchaseProductIds.removeAds && isAdRemovalPurchased);
 
   PurchaseMessages unavailableReason(String productId) {
@@ -177,7 +179,8 @@ class PurchaseController extends ChangeNotifier {
   }
 
   Future<void> purchase(String productId) async {
-    if (!canPurchase(productId) || !_purchasing.add(productId)) return;
+    if (!canPurchase(productId)) return;
+    _purchaseSheetProduct = productId;
     _setMessage(PurchaseMessages.connectingToStore);
     try {
       final launched = await gateway.buy(
@@ -185,12 +188,12 @@ class PurchaseController extends ChangeNotifier {
         consumable: PurchaseProductIds.support.contains(productId),
       );
       if (!launched) {
-        _purchasing.remove(productId);
+        if (_purchaseSheetProduct == productId) _purchaseSheetProduct = null;
         _setMessage(PurchaseMessages.purchaseLaunchFailed);
       }
     } catch (error, stack) {
       debugPrint('purchase launch failed: $error\n$stack');
-      _purchasing.remove(productId);
+      if (_purchaseSheetProduct == productId) _purchaseSheetProduct = null;
       _setMessage(PurchaseMessages.purchaseFailed);
     }
     _notify();
@@ -286,6 +289,22 @@ class PurchaseController extends ChangeNotifier {
         update.productId == PurchaseProductIds.removeAds &&
         !_localSettings.adRemovalPurchased;
     try {
+      if (!gateway.restoreListsAllOwned &&
+          update.productId == PurchaseProductIds.removeAds &&
+          (update.status == StorePurchaseStatus.purchased ||
+              update.status == StorePurchaseStatus.restored)) {
+        // StoreKit can report an unverified direct purchase as purchased.
+        // A foreground check already in flight may predate this transaction.
+        await _entitlementCheck;
+        final wasOwned = _localSettings.adRemovalPurchased;
+        final entitlement = await refreshEntitlement();
+        if (entitlement != AdRemovalEntitlement.owned) {
+          if (!wasOwned || entitlement != AdRemovalEntitlement.revoked) {
+            _setMessage(PurchaseMessages.purchaseFailed);
+          }
+          return;
+        }
+      }
       if (!alreadyProcessed || restoredEntitlementNeedsApplying) {
         await _deliver(update);
       }
@@ -293,21 +312,12 @@ class PurchaseController extends ChangeNotifier {
       debugPrint('purchase delivery failed: $error\n$stack');
       _setMessage(PurchaseMessages.purchaseFailed);
     } finally {
-      if (update.status != StorePurchaseStatus.pending) {
-        if (update.productId.isEmpty ||
-            update.status == StorePurchaseStatus.canceled ||
-            update.status == StorePurchaseStatus.error) {
-          _purchasing.clear();
-        } else {
-          _purchasing.remove(update.productId);
-        }
+      if (update.productId == _purchaseSheetProduct ||
+          update.productId.isEmpty) {
+        _purchaseSheetProduct = null;
       }
-      if (update.productId == PurchaseProductIds.removeAds &&
-          !gateway.restoreListsAllOwned &&
-          !_restoreInProgress &&
-          (update.status == StorePurchaseStatus.purchased ||
-              update.status == StorePurchaseStatus.restored)) {
-        unawaited(refreshEntitlement());
+      if (update.status != StorePurchaseStatus.pending) {
+        _pendingProducts.remove(update.productId);
       }
       final consumeLeftoverSupport =
           gateway.restoreListsAllOwned &&
@@ -339,7 +349,7 @@ class PurchaseController extends ChangeNotifier {
   Future<void> _deliver(StorePurchaseUpdate update) async {
     switch (update.status) {
       case StorePurchaseStatus.pending:
-        _purchasing.add(update.productId);
+        _pendingProducts.add(update.productId);
         _setMessage(PurchaseMessages.pending);
         return;
       case StorePurchaseStatus.canceled:
