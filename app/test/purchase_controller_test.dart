@@ -12,6 +12,21 @@ import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 
+class _RecordingSettings extends InMemorySettingsStore {
+  bool fail = false;
+  int deliveries = 0;
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) async {
+    if (fail) throw StateError('write failed');
+    if (settings.processedTransactionIds.length >
+        purchaseSettings.processedTransactionIds.length) {
+      deliveries++;
+    }
+    await super.savePurchaseSettings(settings);
+  }
+}
+
 class _FakeGateway implements PurchaseGateway {
   @override
   bool restoreListsAllOwned = true;
@@ -32,6 +47,8 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> Function()? onRestore;
   final purchases = <String>[];
   final completions = <String>[];
+  bool failCompletion = false;
+  String? ownedTip;
   var buyCalls = 0;
 
   @override
@@ -55,6 +72,7 @@ class _FakeGateway implements PurchaseGateway {
     required bool consumable,
   }) async {
     buyCalls++;
+    if (ownedTip == productId) return false;
     purchases.add('$productId:$consumable');
     return true;
   }
@@ -68,6 +86,10 @@ class _FakeGateway implements PurchaseGateway {
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completions.add(purchase.transactionKey);
+    if (failCompletion) throw StateError('finish failed');
+    if (!restoreListsAllOwned && ownedTip == purchase.productId) {
+      ownedTip = null;
+    }
   }
 
   final consumptions = <String>[];
@@ -77,6 +99,7 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
     if (failConsumption) throw StateError('consume failed');
     consumptions.add(purchase.transactionKey);
+    if (ownedTip == purchase.productId) ownedTip = null;
   }
 
   void emit(
@@ -84,6 +107,7 @@ class _FakeGateway implements PurchaseGateway {
     StorePurchaseStatus status,
     String transactionId, {
     bool complete = true,
+    bool autoConsumeFailed = false,
   }) {
     updates.add(
       StorePurchaseUpdate(
@@ -92,6 +116,7 @@ class _FakeGateway implements PurchaseGateway {
         transactionKey: 'key:$transactionId',
         persistentTransactionId: 'purchase:$transactionId',
         pendingCompletePurchase: complete,
+        autoConsumeFailed: autoConsumeFailed,
       ),
     );
   }
@@ -115,6 +140,148 @@ Future<void> _drain() => Future<void>.delayed(const Duration(milliseconds: 1));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final adRemoval in [true, false]) {
+      test(
+        '$platform failed write replays once (ad removal: $adRemoval)',
+        () async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final play = platform == TargetPlatform.android;
+          final gateway = _FakeGateway()..restoreListsAllOwned = play;
+          final settings = _RecordingSettings();
+          final controller = await _controller(gateway, settings: settings);
+          addTearDown(controller.dispose);
+          addTearDown(gateway.close);
+          final sku = adRemoval
+              ? PurchaseProductIds.removeAds
+              : PurchaseProductIds.supportSmall;
+          gateway.entitlement = AdRemovalEntitlement.owned;
+          settings.fail = true;
+          gateway.emit(sku, StorePurchaseStatus.purchased, 'paid');
+          await _drain();
+          expect(
+            controller.message,
+            adRemoval
+                ? PurchaseMessages.adRemovalSaveFailed
+                : PurchaseMessages.purchaseSaveFailed,
+          );
+          expect(controller.isAdRemovalPurchased, isFalse);
+          expect(settings.purchaseSettings.processedTransactionIds, isEmpty);
+          expect(gateway.completions, isEmpty);
+          expect(gateway.consumptions, isEmpty);
+
+          settings.fail = false;
+          gateway.emit(sku, StorePurchaseStatus.purchased, 'paid');
+          gateway.emit(sku, StorePurchaseStatus.purchased, 'paid');
+          await _drain();
+          expect(settings.deliveries, 1);
+          expect(settings.purchaseSettings.processedTransactionIds, {
+            'purchase:paid',
+          });
+          expect(controller.isAdRemovalPurchased, adRemoval);
+          expect(
+            controller.message,
+            adRemoval
+                ? PurchaseMessages.adRemovalEnabled
+                : PurchaseMessages.thankYou,
+          );
+          expect(
+            gateway.completions,
+            play && !adRemoval ? isEmpty : ['key:paid'],
+          );
+          expect(
+            gateway.consumptions,
+            play && !adRemoval ? ['key:paid'] : isEmpty,
+          );
+        },
+      );
+    }
+  }
+
+  for (final retry in ['repurchase', 'foreground', 'replay']) {
+    test('StoreKit retries finish on $retry without thanking twice', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final gateway = _FakeGateway()..restoreListsAllOwned = false;
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final sku = PurchaseProductIds.supportSmall;
+      await controller.purchase(sku);
+      gateway.failCompletion = true;
+      gateway.ownedTip = sku;
+      gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(controller.message, PurchaseMessages.purchaseFailed);
+      expect(settings.deliveries, 1);
+      var repeatedThanks = false;
+      controller.addListener(() {
+        if (controller.message == PurchaseMessages.thankYou) {
+          repeatedThanks = true;
+        }
+      });
+      gateway.failCompletion = false;
+      if (retry == 'foreground') await controller.refreshEntitlement();
+      if (retry == 'replay') {
+        gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+        await _drain();
+      }
+      if (retry != 'repurchase') expect(gateway.completions.length, 2);
+      await controller.purchase(sku);
+      expect(gateway.completions, ['key:tip', 'key:tip']);
+      expect(gateway.buyCalls, 2);
+      expect(gateway.purchases, ['$sku:true', '$sku:true']);
+      expect(settings.deliveries, 1);
+      expect(repeatedThanks, isFalse);
+    });
+  }
+
+  test(
+    'Play consumes an acknowledged auto-consume failure on restore',
+    () async {
+      final gateway = _FakeGateway();
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final sku = PurchaseProductIds.supportSmall;
+      await controller.purchase(sku);
+      gateway.ownedTip = sku;
+      gateway.emit(
+        sku,
+        StorePurchaseStatus.purchased,
+        'tip',
+        autoConsumeFailed: true,
+      );
+      await _drain();
+      expect(controller.message, PurchaseMessages.thankYou);
+      expect(gateway.completions, ['key:tip']);
+      expect(gateway.consumptions, isEmpty);
+      var repeatedThanks = false;
+      controller.addListener(() {
+        if (controller.message == PurchaseMessages.thankYou) {
+          repeatedThanks = true;
+        }
+      });
+      gateway.restoreResult = const StoreRestoreResult.success();
+      gateway.onRestore = () async => gateway.emit(
+        sku,
+        StorePurchaseStatus.restored,
+        'tip',
+        complete: false,
+      );
+      await controller.restorePurchases();
+      expect(gateway.consumptions, ['key:tip']);
+      expect(repeatedThanks, isFalse);
+      expect(settings.deliveries, 1);
+      await controller.purchase(sku);
+      expect(gateway.buyCalls, 2);
+      expect(gateway.purchases, ['$sku:true', '$sku:true']);
+    },
+  );
 
   test('iOS uses App Store tip IDs and buys tips as consumables', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -288,7 +455,7 @@ void main() {
       );
       await _drain();
       expect(controller.message, PurchaseMessages.thankYou);
-      expect(gateway.completions, ['key:tip-1']);
+      expect(gateway.consumptions, ['key:tip-1']);
       expect(controller.isAdRemovalPurchased, isFalse);
 
       await controller.purchase(PurchaseProductIds.supportSmall);
@@ -299,7 +466,7 @@ void main() {
       );
       await _drain();
       expect(gateway.purchases, ['support_small:true', 'support_small:true']);
-      expect(gateway.completions, ['key:tip-1', 'key:tip-2']);
+      expect(gateway.consumptions, ['key:tip-1', 'key:tip-2']);
       expect((await settings.loadPurchaseSettings()).processedTransactionIds, {
         'purchase:tip-1',
         'purchase:tip-2',
@@ -761,7 +928,7 @@ void main() {
       );
       await _drain();
       expect(controller.message, isNull);
-      expect(gateway.completions, ['key:old-tip']);
+      expect(gateway.consumptions, ['key:old-tip']);
     },
   );
 
