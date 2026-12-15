@@ -102,6 +102,9 @@ class _OfflineStore implements PurchaseGateway {
       throw UnimplementedError();
 
   @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => true;
+
+  @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() =>
       throw UnimplementedError();
 }

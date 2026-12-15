@@ -2,21 +2,34 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:in_app_purchase/in_app_purchase.dart' as iap;
 import 'package:in_app_purchase_android/billing_client_wrappers.dart'
-    show BillingResponse, PurchaseStateWrapper;
+    show BillingResponse, BillingResultWrapper, PurchaseStateWrapper;
 import 'package:in_app_purchase_android/in_app_purchase_android.dart'
-    show GooglePlayPurchaseDetails, InAppPurchaseAndroidPlatformAddition;
+    show
+        kConsumptionFailedErrorCode,
+        GooglePlayPurchaseDetails,
+        InAppPurchaseAndroidPlatformAddition;
 
-// These are test placeholders. The owner must replace them with registered
-// App Store Connect and Google Play Console product IDs before release.
+// App Store Connect uses tip_* and Google Play Console uses support_*.
+// Both stores use remove_ads for ad removal.
 abstract final class PurchaseProductIds {
   static const removeAds = 'remove_ads';
-  static const supportSmall = 'support_small';
-  static const supportMedium = 'support_medium';
-  static const supportLarge = 'support_large';
+  static String get supportSmall => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_small'
+      : 'support_small';
+  static String get supportMedium => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_medium'
+      : 'support_medium';
+  static String get supportLarge => defaultTargetPlatform == TargetPlatform.iOS
+      ? 'tip_large'
+      : 'support_large';
 
-  static const all = {removeAds, supportSmall, supportMedium, supportLarge};
+  static Set<String> get all => {removeAds, ...support};
 
-  static const support = [supportSmall, supportMedium, supportLarge];
+  static List<String> get support => [
+    supportSmall,
+    supportMedium,
+    supportLarge,
+  ];
 }
 
 enum StorePurchaseStatus { purchased, restored, pending, canceled, error }
@@ -40,6 +53,7 @@ class StorePurchaseUpdate {
     required this.transactionKey,
     required this.pendingCompletePurchase,
     this.persistentTransactionId,
+    this.autoConsumeFailed = false,
     this.errorMessage,
   });
 
@@ -48,6 +62,7 @@ class StorePurchaseUpdate {
   final String transactionKey;
   final String? persistentTransactionId;
   final bool pendingCompletePurchase;
+  final bool autoConsumeFailed;
   final String? errorMessage;
 }
 
@@ -87,6 +102,8 @@ abstract interface class PurchaseGateway {
   Future<bool> buy({required String productId, required bool consumable});
 
   Future<StoreRestoreResult> restorePurchases();
+
+  Future<bool> verifyTip(StorePurchaseUpdate purchase);
 
   Future<void> completePurchase(StorePurchaseUpdate purchase);
 
@@ -141,7 +158,6 @@ class StorePurchaseGateway implements PurchaseGateway {
   final _products = <String, iap.ProductDetails>{};
   final _pendingCompletion = <String, iap.PurchaseDetails>{};
   final _playPurchases = <String, GooglePlayPurchaseDetails>{};
-  final _completed = <String>{};
   var _unknownTransactionNumber = 0;
 
   @override
@@ -167,10 +183,20 @@ class StorePurchaseGateway implements PurchaseGateway {
     if (purchase.pendingCompletePurchase && !playPending) {
       _pendingCompletion[key] = purchase;
     }
+    final autoConsumeFailed =
+        purchase is GooglePlayPurchaseDetails &&
+        purchase.billingClientPurchase.purchaseState ==
+            PurchaseStateWrapper.purchased &&
+        purchase.status == iap.PurchaseStatus.error &&
+        purchase.error?.code == kConsumptionFailedErrorCode &&
+        PurchaseProductIds.support.contains(purchase.productID);
     return StorePurchaseUpdate(
+      autoConsumeFailed: autoConsumeFailed,
       productId: purchase.productID,
       status: playPending
           ? StorePurchaseStatus.pending
+          : autoConsumeFailed
+          ? StorePurchaseStatus.purchased
           : switch (purchase.status) {
               iap.PurchaseStatus.purchased => StorePurchaseStatus.purchased,
               iap.PurchaseStatus.restored => StorePurchaseStatus.restored,
@@ -221,7 +247,10 @@ class StorePurchaseGateway implements PurchaseGateway {
     }
     final parameter = iap.PurchaseParam(productDetails: product);
     return consumable
-        ? _store.buyConsumable(purchaseParam: parameter, autoConsume: true)
+        ? _store.buyConsumable(
+            purchaseParam: parameter,
+            autoConsume: !restoreListsAllOwned,
+          )
         : _store.buyNonConsumable(purchaseParam: parameter);
   }
 
@@ -246,21 +275,53 @@ class StorePurchaseGateway implements PurchaseGateway {
     }
   }
 
+  Future<bool> _tipTransaction(
+    String method,
+    StorePurchaseUpdate purchase,
+  ) async {
+    final id = _pendingCompletion[purchase.transactionKey]?.purchaseID;
+    if (id == null) return false;
+    return await _entitlements.invokeMethod<bool>(method, {
+          'productId': purchase.productId,
+          'transactionId': id,
+        }) ==
+        true;
+  }
+
+  @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) =>
+      _tipTransaction('verifyTip', purchase);
+
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
-    if (_completed.contains(purchase.transactionKey)) return;
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        PurchaseProductIds.support.contains(purchase.productId) &&
+        purchase.status == StorePurchaseStatus.purchased) {
+      if (!await _tipTransaction('finishTip', purchase)) {
+        throw StateError('Verified tip is unavailable for completion');
+      }
+      _pendingCompletion.remove(purchase.transactionKey);
+      return;
+    }
     final details = _pendingCompletion[purchase.transactionKey];
     if (details == null) {
       throw StateError('Purchase completion details are unavailable');
     }
-    await _store.completePurchase(details);
-    _completed.add(purchase.transactionKey);
+    final completion = _store.completePurchase(details);
+    // The facade forwards Play's billing result as a Future<void>.
+    if (completion is Future<BillingResultWrapper>) {
+      final result = await completion;
+      if (result.responseCode != BillingResponse.ok) {
+        throw StateError('completePurchase failed: ${result.responseCode}');
+      }
+    } else {
+      await completion;
+    }
     _pendingCompletion.remove(purchase.transactionKey);
   }
 
   @override
   Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
-    if (_completed.contains(purchase.transactionKey)) return;
     final details = _playPurchases[purchase.transactionKey];
     if (details == null) {
       throw StateError('Only Google Play purchases can be consumed here');
@@ -272,7 +333,6 @@ class StorePurchaseGateway implements PurchaseGateway {
       throw StateError('consumePurchase failed: ${result.responseCode}');
     }
     // Consuming also acknowledges the purchase.
-    _completed.add(purchase.transactionKey);
     _pendingCompletion.remove(purchase.transactionKey);
     _playPurchases.remove(purchase.transactionKey);
   }

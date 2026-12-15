@@ -3,7 +3,7 @@
 ## CI
 
 - `flutter.yml` の `ios` ジョブは、iOS 17 以降の iPhone シミュレータで既存の保存復旧テストと `StoreKitRefundTests` を同じ `xcodebuild test` で実行する。購入・返金それぞれの反映待ちは約 10 秒までとする。
-- `RunnerTests/StoreKitRefund.storekit` は XCTest 専用。広告削除 `remove_ads`（非消費型）と応援（小）`support_small`（消費型）を含む。価格は仮値で、App Store Connect の本番設定とは独立している。
+- `RunnerTests/StoreKitRefund.storekit` は XCTest 専用。広告削除 `remove_ads`（非消費型）と iOS の応援（小）`tip_small`（消費型）を含む。価格は仮値で、App Store Connect の本番設定とは独立している。
 - XCTest は `SKTestSession` で広告削除を購入・返金し、起動時と復帰時に共通の StoreKit 2 照会で、有効な権利から検証済みの取り消しに変わることを確認する。取引情報が空の場合は、取り消しを返さないことを確認する。
 - `analyze-test` の `purchase_controller_test.dart` は起動時の照会と復帰時に使う再照会をテストする。返金後に保存済みの権利が解除され、取引情報が空の場合や検証失敗・通信エラーを模擬した場合は維持されることを確認する。
 - 日付、コミット、各テストの成否と所要時間は Actions の実行に残る。失敗時も `ios-native-test-results` に生成済みの `ios-native.xcresult` と `xctest.log` を保存する。シミュレータの機種・OS は XCTest のログで確認する。

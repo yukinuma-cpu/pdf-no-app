@@ -28,7 +28,7 @@
           "locale": "en_US"
         }
       ],
-      "productID": "support_small",
+      "productID": "tip_small",
       "referenceName": "Test Support Small",
       "type": "Consumable"
     }

@@ -12,12 +12,31 @@ import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 
+class _RecordingSettings extends InMemorySettingsStore {
+  bool fail = false;
+  int deliveries = 0;
+
+  @override
+  Future<void> savePurchaseSettings(PurchaseSettings settings) async {
+    if (fail) throw StateError('write failed');
+    if (settings.processedTransactionIds.length >
+        purchaseSettings.processedTransactionIds.length) {
+      deliveries++;
+    }
+    await super.savePurchaseSettings(settings);
+  }
+}
+
 class _FakeGateway implements PurchaseGateway {
   @override
   bool restoreListsAllOwned = true;
   AdRemovalEntitlement entitlement = AdRemovalEntitlement.unknown;
   int entitlementChecks = 0;
   Future<void> Function()? onEntitlementCheck;
+
+  bool verifiedTip = true;
+  @override
+  Future<bool> verifyTip(StorePurchaseUpdate purchase) async => verifiedTip;
 
   @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
@@ -32,6 +51,8 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> Function()? onRestore;
   final purchases = <String>[];
   final completions = <String>[];
+  bool failCompletion = false;
+  String? ownedTip;
   var buyCalls = 0;
 
   @override
@@ -55,6 +76,7 @@ class _FakeGateway implements PurchaseGateway {
     required bool consumable,
   }) async {
     buyCalls++;
+    if (ownedTip == productId) return false;
     purchases.add('$productId:$consumable');
     return true;
   }
@@ -68,6 +90,10 @@ class _FakeGateway implements PurchaseGateway {
   @override
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completions.add(purchase.transactionKey);
+    if (failCompletion) throw StateError('finish failed');
+    if (!restoreListsAllOwned && ownedTip == purchase.productId) {
+      ownedTip = null;
+    }
   }
 
   final consumptions = <String>[];
@@ -77,6 +103,7 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> consumePurchase(StorePurchaseUpdate purchase) async {
     if (failConsumption) throw StateError('consume failed');
     consumptions.add(purchase.transactionKey);
+    if (ownedTip == purchase.productId) ownedTip = null;
   }
 
   void emit(
@@ -84,6 +111,7 @@ class _FakeGateway implements PurchaseGateway {
     StorePurchaseStatus status,
     String transactionId, {
     bool complete = true,
+    bool autoConsumeFailed = false,
   }) {
     updates.add(
       StorePurchaseUpdate(
@@ -92,6 +120,7 @@ class _FakeGateway implements PurchaseGateway {
         transactionKey: 'key:$transactionId',
         persistentTransactionId: 'purchase:$transactionId',
         pendingCompletePurchase: complete,
+        autoConsumeFailed: autoConsumeFailed,
       ),
     );
   }
@@ -115,6 +144,248 @@ Future<void> _drain() => Future<void>.delayed(const Duration(milliseconds: 1));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final adRemoval in [true, false]) {
+      test(
+        '$platform failed write recovers on resume (ad removal: $adRemoval)',
+        () async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          final play = platform == TargetPlatform.android;
+          final gateway = _FakeGateway()..restoreListsAllOwned = play;
+          final settings = _RecordingSettings();
+          final controller = await _controller(gateway, settings: settings);
+          addTearDown(controller.dispose);
+          addTearDown(gateway.close);
+          final sku = adRemoval
+              ? PurchaseProductIds.removeAds
+              : PurchaseProductIds.supportSmall;
+          gateway.entitlement = adRemoval
+              ? AdRemovalEntitlement.owned
+              : AdRemovalEntitlement.notFound;
+          settings.fail = true;
+          gateway.emit(sku, StorePurchaseStatus.purchased, 'paid');
+          await _drain();
+          expect(
+            controller.message,
+            adRemoval
+                ? PurchaseMessages.adRemovalSaveFailed
+                : PurchaseMessages.purchaseSaveFailed,
+          );
+          expect(controller.isAdRemovalPurchased, isFalse);
+          expect(settings.purchaseSettings.processedTransactionIds, isEmpty);
+          expect(gateway.completions, isEmpty);
+          expect(gateway.consumptions, isEmpty);
+
+          settings.fail = false;
+          await controller.refreshEntitlement();
+          expect(settings.deliveries, 1);
+          expect(settings.purchaseSettings.processedTransactionIds, {
+            'purchase:paid',
+          });
+          expect(controller.isAdRemovalPurchased, adRemoval);
+          if (!play) {
+            expect(
+              controller.message,
+              adRemoval
+                  ? PurchaseMessages.adRemovalEnabled
+                  : PurchaseMessages.thankYou,
+            );
+          }
+          expect(
+            gateway.completions,
+            play && !adRemoval ? isEmpty : ['key:paid'],
+          );
+          expect(
+            gateway.consumptions,
+            play && !adRemoval ? ['key:paid'] : isEmpty,
+          );
+        },
+      );
+    }
+  }
+
+  test(
+    'a verified tip update delivers and finishes the same ID once',
+    () async {
+      final gateway = _FakeGateway()
+        ..restoreListsAllOwned = false
+        ..verifiedTip = false;
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final sku = PurchaseProductIds.supportSmall;
+      gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(settings.deliveries, 0);
+      expect(gateway.completions, isEmpty);
+      gateway.verifiedTip = true;
+      gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+      gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(settings.deliveries, 1);
+      expect(gateway.completions, ['key:tip']);
+    },
+  );
+
+  test(
+    'Play retries acknowledgement and queries owned purchases on resume',
+    () async {
+      final gateway = _FakeGateway()..failCompletion = true;
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.purchased,
+        'ads',
+      );
+      await _drain();
+      gateway.failCompletion = false;
+      var queries = 0;
+      gateway.onRestore = () async => queries++;
+      await controller.refreshEntitlement();
+      expect(queries, 1);
+      expect(gateway.completions, ['key:ads', 'key:ads']);
+      expect(settings.deliveries, 1);
+    },
+  );
+
+  test(
+    'stream error releases the sheet and preserves pending products',
+    () async {
+      final gateway = _FakeGateway();
+      final controller = await _controller(gateway);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final pending = PurchaseProductIds.supportSmall;
+      gateway.emit(
+        pending,
+        StorePurchaseStatus.pending,
+        'pending',
+        complete: false,
+      );
+      await _drain();
+      await controller.purchase(PurchaseProductIds.removeAds);
+      gateway.updates.addError(StateError('stream failed'));
+      expect(controller.canPurchase(pending), isFalse);
+      expect(controller.canPurchase(PurchaseProductIds.supportMedium), isTrue);
+      var queries = 0;
+      gateway.onRestore = () async => queries++;
+      await controller.purchase(PurchaseProductIds.supportMedium);
+      expect(queries, 1);
+    },
+  );
+
+  for (final retry in ['repurchase', 'foreground', 'replay']) {
+    test('StoreKit retries finish on $retry without thanking twice', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final gateway = _FakeGateway()..restoreListsAllOwned = false;
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final sku = PurchaseProductIds.supportSmall;
+      await controller.purchase(sku);
+      gateway.failCompletion = true;
+      gateway.ownedTip = sku;
+      gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(controller.message, PurchaseMessages.purchaseFailed);
+      expect(settings.deliveries, 1);
+      var repeatedThanks = false;
+      controller.addListener(() {
+        if (controller.message == PurchaseMessages.thankYou) {
+          repeatedThanks = true;
+        }
+      });
+      gateway.failCompletion = false;
+      if (retry == 'foreground') await controller.refreshEntitlement();
+      if (retry == 'replay') {
+        gateway.emit(sku, StorePurchaseStatus.purchased, 'tip');
+        await _drain();
+      }
+      if (retry != 'repurchase') expect(gateway.completions.length, 2);
+      await controller.purchase(sku);
+      expect(gateway.completions, ['key:tip', 'key:tip']);
+      expect(gateway.buyCalls, 2);
+      expect(gateway.purchases, ['$sku:true', '$sku:true']);
+      expect(settings.deliveries, 1);
+      expect(repeatedThanks, isFalse);
+    });
+  }
+
+  test(
+    'Play consumes an acknowledged auto-consume failure on restore',
+    () async {
+      final gateway = _FakeGateway();
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      final sku = PurchaseProductIds.supportSmall;
+      await controller.purchase(sku);
+      gateway.ownedTip = sku;
+      gateway.emit(
+        sku,
+        StorePurchaseStatus.purchased,
+        'tip',
+        autoConsumeFailed: true,
+      );
+      await _drain();
+      expect(controller.message, PurchaseMessages.thankYou);
+      expect(gateway.completions, ['key:tip']);
+      expect(gateway.consumptions, isEmpty);
+      var repeatedThanks = false;
+      controller.addListener(() {
+        if (controller.message == PurchaseMessages.thankYou) {
+          repeatedThanks = true;
+        }
+      });
+      gateway.restoreResult = const StoreRestoreResult.success();
+      gateway.onRestore = () async => gateway.emit(
+        sku,
+        StorePurchaseStatus.restored,
+        'tip',
+        complete: false,
+      );
+      await controller.restorePurchases();
+      expect(gateway.consumptions, ['key:tip']);
+      expect(repeatedThanks, isFalse);
+      expect(settings.deliveries, 1);
+      await controller.purchase(sku);
+      expect(gateway.buyCalls, 2);
+      expect(gateway.purchases, ['$sku:true', '$sku:true']);
+    },
+  );
+
+  test('iOS uses App Store tip IDs and buys tips as consumables', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const tips = ['tip_small', 'tip_medium', 'tip_large'];
+    expect(PurchaseProductIds.support, tips);
+    expect(PurchaseProductIds.all, {'remove_ads', ...tips});
+
+    final gateway = _FakeGateway()..restoreListsAllOwned = false;
+    addTearDown(gateway.close);
+    final controller = await _controller(gateway);
+    addTearDown(controller.dispose);
+
+    await controller.purchase(PurchaseProductIds.supportSmall);
+    expect(gateway.purchases, ['tip_small:true']);
+  });
+
+  test('Android keeps the existing Google Play product IDs', () {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const tips = ['support_small', 'support_medium', 'support_large'];
+    expect(PurchaseProductIds.support, tips);
+    expect(PurchaseProductIds.all, {'remove_ads', ...tips});
+  });
 
   test(
     'iOS gateway maps native sync success, cancellation and failure',
@@ -264,7 +535,7 @@ void main() {
       );
       await _drain();
       expect(controller.message, PurchaseMessages.thankYou);
-      expect(gateway.completions, ['key:tip-1']);
+      expect(gateway.consumptions, ['key:tip-1']);
       expect(controller.isAdRemovalPurchased, isFalse);
 
       await controller.purchase(PurchaseProductIds.supportSmall);
@@ -275,7 +546,7 @@ void main() {
       );
       await _drain();
       expect(gateway.purchases, ['support_small:true', 'support_small:true']);
-      expect(gateway.completions, ['key:tip-1', 'key:tip-2']);
+      expect(gateway.consumptions, ['key:tip-1', 'key:tip-2']);
       expect((await settings.loadPurchaseSettings()).processedTransactionIds, {
         'purchase:tip-1',
         'purchase:tip-2',
@@ -353,6 +624,78 @@ void main() {
       return (controller, gateway);
     }
 
+    for (final (name, initiallyOwned, entitlement, expected) in [
+      (
+        'unverified new purchase leaves ads enabled',
+        false,
+        AdRemovalEntitlement.unknown,
+        false,
+      ),
+      (
+        'verified purchase grants ad removal',
+        false,
+        AdRemovalEntitlement.owned,
+        true,
+      ),
+      (
+        'transient unknown keeps an existing verified grant',
+        true,
+        AdRemovalEntitlement.unknown,
+        true,
+      ),
+    ]) {
+      test(name, () async {
+        final settings = InMemorySettingsStore();
+        final (controller, gateway) = await start(
+          owned: initiallyOwned,
+          entitlement: initiallyOwned
+              ? AdRemovalEntitlement.owned
+              : AdRemovalEntitlement.notFound,
+          settings: settings,
+        );
+        final observed = <bool>[];
+        controller.adsRemoved.addListener(
+          () => observed.add(controller.adsRemoved.value),
+        );
+        gateway.entitlement = entitlement;
+        gateway.emit(
+          PurchaseProductIds.removeAds,
+          StorePurchaseStatus.purchased,
+          'ad',
+        );
+        await _drain();
+
+        expect(controller.isAdRemovalPurchased, expected);
+        expect(
+          (await settings.loadPurchaseSettings()).adRemovalPurchased,
+          expected,
+        );
+        expect(observed, everyElement(expected));
+      });
+    }
+
+    test('a pending tip disables only that product', () async {
+      final (controller, gateway) = await start(
+        owned: false,
+        entitlement: AdRemovalEntitlement.notFound,
+      );
+      final tip = PurchaseProductIds.supportSmall;
+      await controller.purchase(tip);
+      expect(controller.canPurchase(PurchaseProductIds.removeAds), isFalse);
+      gateway.emit(tip, StorePurchaseStatus.pending, 'tip', complete: false);
+      await _drain();
+      expect(controller.canPurchase(tip), isFalse);
+      expect(controller.canPurchase(PurchaseProductIds.removeAds), isTrue);
+      expect(controller.canPurchase(PurchaseProductIds.supportMedium), isTrue);
+
+      await controller.purchase(PurchaseProductIds.removeAds);
+      gateway.emit('', StorePurchaseStatus.canceled, 'cancel');
+      await _drain();
+      expect(controller.canPurchase(tip), isFalse);
+      gateway.emit(tip, StorePurchaseStatus.purchased, 'tip');
+      await _drain();
+      expect(controller.canPurchase(tip), isTrue);
+    });
     test('a refund reported at launch removes the entitlement', () async {
       final settings = InMemorySettingsStore();
       final (controller, _) = await start(
@@ -415,6 +758,64 @@ void main() {
         gateway.entitlement = AdRemovalEntitlement.unknown;
         await controller.restorePurchases();
         expect(controller.message, PurchaseMessages.restoreFailed);
+      },
+    );
+
+    test('Restore retries an unknown paid entitlement after sync', () async {
+      final (controller, gateway) = await start(
+        owned: false,
+        entitlement: AdRemovalEntitlement.unknown,
+      );
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.purchased,
+        'ads',
+      );
+      await _drain();
+      expect(gateway.completions, isEmpty);
+      gateway.restoreResult = const StoreRestoreResult.success();
+      gateway.entitlement = AdRemovalEntitlement.owned;
+      await controller.restorePurchases();
+      expect(controller.isAdRemovalPurchased, isTrue);
+      expect(gateway.completions, ['key:ads']);
+    });
+
+    test('Restore preserves a saved grant on notFound and reports a failed revocation write', () async {
+      final settings = _RecordingSettings();
+      final (controller, gateway) = await start(
+        owned: true,
+        entitlement: AdRemovalEntitlement.notFound,
+        settings: settings,
+      );
+      gateway.restoreResult = const StoreRestoreResult.success();
+      await controller.restorePurchases();
+      expect(controller.message, PurchaseMessages.adRemovalActive);
+      expect(controller.isAdRemovalPurchased, isTrue);
+      gateway.entitlement = AdRemovalEntitlement.revoked;
+      settings.fail = true;
+      await controller.restorePurchases();
+      expect(controller.message, PurchaseMessages.restoreFailed);
+      expect(controller.isAdRemovalPurchased, isTrue);
+    });
+
+    test(
+      'a restored consumable does not suppress the entitlement check',
+      () async {
+        final (controller, gateway) = await start(
+          owned: false,
+          entitlement: AdRemovalEntitlement.notFound,
+        );
+        gateway.restoreResult = const StoreRestoreResult.success();
+        gateway.entitlement = AdRemovalEntitlement.owned;
+        gateway.onRestore = () async => gateway.emit(
+          PurchaseProductIds.supportSmall,
+          StorePurchaseStatus.restored,
+          'tip',
+        );
+        await controller.restorePurchases();
+        expect(controller.message, PurchaseMessages.adRemovalActive);
+        expect(controller.isAdRemovalPurchased, isTrue);
+        expect(gateway.completions, isEmpty);
       },
     );
 
@@ -665,7 +1066,7 @@ void main() {
       );
       await _drain();
       expect(controller.message, isNull);
-      expect(gateway.completions, ['key:old-tip']);
+      expect(gateway.consumptions, ['key:old-tip']);
     },
   );
 
@@ -745,7 +1146,7 @@ void main() {
       },
     );
 
-    test('a failed consumption is retried on a later report', () async {
+    test('a failed consumption is retried on resume', () async {
       final gateway = _FakeGateway()..failConsumption = true;
       final controller = await _controller(gateway);
       addTearDown(() async {
@@ -761,12 +1162,7 @@ void main() {
       await _drain();
       expect(gateway.consumptions, isEmpty);
       gateway.failConsumption = false;
-      gateway.emit(
-        PurchaseProductIds.supportLarge,
-        StorePurchaseStatus.restored,
-        'stuck-tip',
-      );
-      await _drain();
+      await controller.refreshEntitlement();
       expect(gateway.consumptions, ['key:stuck-tip']);
     });
 
