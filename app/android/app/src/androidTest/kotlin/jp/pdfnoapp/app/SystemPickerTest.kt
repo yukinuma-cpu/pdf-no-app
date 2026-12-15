@@ -64,15 +64,26 @@ class SystemPickerTest {
         }
 
         val notSeekable = ".*Save the PDF to your device and choose it again.*|.*PDFを端末に保存してから.*"
-        // The viewer shows the page counter and a tab titled with the file name.
-        val opened = ".*(\\b1\\s*/\\s*1\\b|" + Pattern.quote(fileName.removeSuffix(".pdf")) + ").*"
-        val deadline = System.currentTimeMillis() + 45_000
+        // A tab titled with the file name shows the document was accepted; the
+        // page counts only once PDFium has rendered it, which the test PDF makes
+        // visible as a pure blue square no app UI uses.
+        val opened = ".*" + Pattern.quote(fileName.removeSuffix(".pdf")) + ".*"
+        val deadline = System.currentTimeMillis() + 60_000
+        var tabShown = false
+        var bluePixels = 0
         while (System.currentTimeMillis() < deadline) {
             if (label(notSeekable) != null) fail("App reported not_seekable for a picked PDF", "not-seekable")
-            if (label(opened) != null) return
+            tabShown = tabShown || label(opened) != null
+            if (tabShown) {
+                bluePixels = renderedPagePixels()
+                if (bluePixels >= MIN_RENDERED_PIXELS) return
+            }
             Thread.sleep(500)
         }
-        fail("Picked PDF did not open in the viewer", "not-opened")
+        fail(
+            "Picked PDF was not rendered (tab shown: $tabShown, page pixels: $bluePixels)",
+            "not-rendered",
+        )
     }
 
     private fun findInDownloads(picker: Pattern): UiObject2? {
@@ -88,6 +99,26 @@ class SystemPickerTest {
         device.wait(Until.findObject(By.pkg(picker).focused(true)), 5_000)?.text = fileName
         device.pressEnter()
         return device.wait(Until.findObject(file), 15_000)
+    }
+
+    /** Pure blue pixels on screen, sampled on a 4-pixel grid. */
+    private fun renderedPagePixels(): Int {
+        val screen = instrumentation.uiAutomation.takeScreenshot() ?: return 0
+        try {
+            var count = 0
+            for (y in 0 until screen.height step 4) {
+                for (x in 0 until screen.width step 4) {
+                    val pixel = screen.getPixel(x, y)
+                    val red = (pixel shr 16) and 0xff
+                    val green = (pixel shr 8) and 0xff
+                    val blue = pixel and 0xff
+                    if (blue >= 230 && red <= 30 && green <= 30) count++
+                }
+            }
+            return count
+        } finally {
+            screen.recycle()
+        }
     }
 
     /** Flutter exposes labels as text or as content descriptions depending on the widget. */
@@ -138,7 +169,10 @@ class SystemPickerTest {
     }
 
     private companion object {
-        const val CONTENT = "0 0 1 rg 50 50 200 200 re f"
+        // A blue square covering most of the page, so the rendered page is visible.
+        const val CONTENT = "0 0 1 rg 30 30 240 240 re f"
+        // About 1% of a 1080x1920 screen at the 4-pixel sampling grid.
+        const val MIN_RENDERED_PIXELS = 1_200
     }
 
     private fun onePagePdf(): ByteArray {
