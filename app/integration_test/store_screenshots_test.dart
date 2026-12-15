@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -22,6 +23,7 @@ import 'package:pdf_no_app/purchase/purchase_controller.dart';
 import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 import 'package:pdf_no_app/src/rust/api/annotation_api.dart';
 import 'package:pdf_no_app/ui/app.dart';
+import 'package:pdf_no_app/workspace/workspace.dart' as ws;
 import 'package:pdf_no_app/workspace/workspace_store.dart';
 import 'package:pdfrx/pdfrx.dart';
 
@@ -62,7 +64,12 @@ class _UnexpectedAds implements AdsGateway {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<PickedImage> _drawPage(String title, Color accent, int page) async {
+Future<PickedImage> _drawPage(
+  String title,
+  Color accent,
+  int page, {
+  required bool plan,
+}) async {
   const width = 840;
   const height = 1188;
   final recorder = ui.PictureRecorder();
@@ -87,58 +94,103 @@ Future<PickedImage> _drawPage(String title, Color accent, int page) async {
   const paper = Color(0xfffaf8f1);
   const ink = Color(0xff162e38);
   rectangle(0, 0, 840, 1188, paper);
-  rectangle(0, 0, 840, 325, ink);
+  rectangle(0, 0, 840, 325, plan ? const Color(0xfff3dfb9) : ink);
+  final headingColor = plan ? ink : paper;
   rectangle(68, 66, 56, 8, accent);
-  text(_english ? 'Riverside Field Notes' : '水辺の観察ノート', 68, 100, 27, paper);
-  text(title, 68, 153, 68, paper);
-  const sections = _english
-      ? [
-          'Survey overview',
-          'Sites and observations',
-          'Next survey',
-          'River habitats',
-          'Plants along the bank',
-          'Waterbird sightings',
-          'Field sketches',
-          'Survey summary',
-        ]
-      : [
-          '調査の概要',
-          '観察地点と記録',
-          '次回の調査',
-          '川の環境',
-          '川岸の草花',
-          '水鳥の観察',
-          '野外スケッチ',
-          '調査のまとめ',
-        ];
-  text(sections[page], 68, 254, 26, paper);
   text(
-    _english
-        ? 'We walked along the river to record seasonal changes in wildflowers and waterbirds.'
-        : '川沿いを歩き、季節ごとの草花と\n水鳥の変化を記録しました。',
+    _english ? 'Riverside Field Notes' : '水辺の観察ノート',
     68,
-    384,
-    32,
-    ink,
+    100,
+    27,
+    headingColor,
   );
-  text(_english ? 'Sightings by site' : '観察地点別の記録数', 68, 540, 29, ink);
-  const sites = _english
-      ? ['Upstream', 'Midstream', 'River mouth']
-      : ['上流', '中流', '河口'];
-  final barStart = _english ? 232.0 : 180.0;
-  for (var site = 0; site < sites.length; site++) {
-    final y = 623.0 + site * 77;
-    final count = 8 + 4 * ((page + site) % 3);
-    text(sites[site], 68, y - 4, 25, ink);
-    rectangle(barStart, y, count * 27.0, 28, accent);
+  text(title, 68, 153, 68, headingColor);
+  if (plan) {
+    const stops = _english
+        ? ['North bridge', 'Bird hide', 'River mouth']
+        : ['北の橋', '野鳥観察小屋', '河口'];
+    if (page == 1) {
+      text(_english ? 'Route map' : '観察ルート', 68, 254, 26, ink);
+      rectangle(68, 384, 704, 558, const Color(0xffe7ebd9));
+      final river = Path()
+        ..moveTo(490, 384)
+        ..cubicTo(412, 538, 235, 539, 282, 664)
+        ..cubicTo(330, 773, 570, 786, 530, 942);
+      canvas.drawPath(
+        river,
+        Paint()
+          ..color = const Color(0xff7db8c5)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 64,
+      );
+      const markers = [Offset(480, 455), Offset(327, 665), Offset(556, 864)];
+      for (var i = 0; i < stops.length; i++) {
+        final marker = markers[i];
+        canvas.drawCircle(marker, 13, Paint()..color = ink);
+        text(stops[i], marker.dx + 25, marker.dy - 18, 28, ink);
+      }
+    } else {
+      text(_english ? 'Survey schedule' : '調査日程', 68, 254, 26, ink);
+      rectangle(68, 384, 704, 76, accent);
+      text(_english ? 'Time' : '時刻', 94, 402, 30, ink);
+      text(_english ? 'Survey stop' : '観察地点', 300, 402, 30, ink);
+      for (var i = 0; i < stops.length; i++) {
+        final y = 460.0 + 120 * i;
+        rectangle(68, y, 704, 119, const Color(0xfff5ecdb));
+        text('0${7 + i}:30', 94, y + 36, 32, ink);
+        text(stops[i], 300, y + 36, 32, ink);
+      }
+    }
+  } else {
+    const sections = _english
+        ? [
+            'Survey overview',
+            'Sites and observations',
+            'Next survey',
+            'River habitats',
+            'Plants along the bank',
+            'Waterbird sightings',
+            'Field sketches',
+            'Survey summary',
+          ]
+        : [
+            '調査の概要',
+            '観察地点と記録',
+            '次回の調査',
+            '川の環境',
+            '川岸の草花',
+            '水鳥の観察',
+            '野外スケッチ',
+            '調査のまとめ',
+          ];
+    text(sections[page], 68, 254, 26, headingColor);
     text(
-      _english ? '$count' : '$count 件',
-      barStart + 16 + count * 27.0,
-      y - 4,
-      24,
+      _english
+          ? 'We walked along the river to record seasonal changes in wildflowers and waterbirds.'
+          : '川沿いを歩き、季節ごとの草花と\n水鳥の変化を記録しました。',
+      68,
+      384,
+      32,
       ink,
     );
+    text(_english ? 'Sightings by site' : '観察地点別の記録数', 68, 540, 29, ink);
+    const sites = _english
+        ? ['Upstream', 'Midstream', 'River mouth']
+        : ['上流', '中流', '河口'];
+    final barStart = _english ? 232.0 : 180.0;
+    for (var site = 0; site < sites.length; site++) {
+      final y = 623.0 + site * 77;
+      final count = 8 + 4 * ((page + site) % 3);
+      text(sites[site], 68, y - 4, 25, ink);
+      rectangle(barStart, y, count * 27.0, 28, accent);
+      text(
+        _english ? '$count' : '$count 件',
+        barStart + 16 + count * 27.0,
+        y - 4,
+        24,
+        ink,
+      );
+    }
   }
   rectangle(68, 1010, 704, 2, accent);
   text(
@@ -164,16 +216,22 @@ Future<PickedImage> _drawPage(String title, Color accent, int page) async {
   }
 }
 
-Future<void> _saveAnnotatedCopy(File source, File output) async {
+Future<void> _saveAnnotatedCopy(
+  File source,
+  File output, {
+  bool closeUp = false,
+}) async {
   // A4: canvas coordinates above map to the PDF's bottom-left point space.
-  const followUp = _english
-      ? 'Survey the river mouth next time'
-      : '次回は河口の観察地点を追加';
-  const annotations = [
+  final followUp = closeUp
+      ? (_english ? 'Next stop: river mouth' : '次回は河口へ')
+      : (_english ? 'Survey the river mouth next time' : '次回は河口の観察地点を追加');
+  final annotations = [
     AnnotationDto(
       id: '',
       page: 0,
-      rect: RectDto(x1: 527, y1: 514, x2: 550, y2: 537),
+      rect: closeUp
+          ? const RectDto(x1: 475, y1: 502, x2: 507, y2: 534)
+          : const RectDto(x1: 527, y1: 514, x2: 550, y2: 537),
       opacity: 1,
       contents: _english ? 'Add a photo of the survey site' : '観察地点の写真を追加',
       subtype: AnnotationSubtype.text,
@@ -188,7 +246,7 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
       page: 0,
       rect: RectDto(x1: 47, y1: 531, x2: 412, y2: 554),
       color: ColorDto(r: 1, g: 0.83, b: 0.25),
-      opacity: 0.45,
+      opacity: closeUp ? 0.6 : 0.45,
       contents: _english ? 'Survey overview' : '観察の概要',
       subtype: AnnotationSubtype.highlight,
       quadPoints: [
@@ -208,7 +266,9 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
     AnnotationDto(
       id: '',
       page: 0,
-      rect: RectDto(x1: 47, y1: 156, x2: 510, y2: 185),
+      rect: closeUp
+          ? const RectDto(x1: 47, y1: 210, x2: 485, y2: 260)
+          : const RectDto(x1: 47, y1: 156, x2: 510, y2: 185),
       opacity: 1,
       contents: followUp,
       subtype: AnnotationSubtype.freeText,
@@ -216,7 +276,7 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
       strokes: [],
       borderWidth: 0,
       text: followUp,
-      fontSize: 19,
+      fontSize: closeUp ? 32 : 19,
       textColor: ColorDto(r: 0.1, g: 0.25, b: 0.6),
     ),
     AnnotationDto(
@@ -236,7 +296,7 @@ Future<void> _saveAnnotatedCopy(File source, File output) async {
           PointDto(x: 300, y: 363),
         ],
       ],
-      borderWidth: 4,
+      borderWidth: closeUp ? 8 : 4,
       fontSize: 0,
     ),
   ];
@@ -312,17 +372,26 @@ void main() {
     await _seedHistory(history);
     final now = DateTime(2026, 6, 15, 10);
     final selection = <PickedDocument>[];
-    for (final (title, accent, pageCount) in const [
+    late final PickedDocument annotationCloseUp;
+    for (final (title, name, accent, pageCount, plan) in const [
       (
         _english ? 'Spring Field Notes' : '春の観察記録',
+        _english ? 'Notes.pdf' : '観察.pdf',
         Color(0xff5bb59c),
         _organizerPageCount,
+        false,
       ),
-      (_english ? 'Summer Survey Plan' : '夏の観察計画', Color(0xffefa95c), 3),
+      (
+        _english ? 'Summer Survey Plan' : '夏の観察計画',
+        _english ? 'Plan.pdf' : '計画.pdf',
+        Color(0xffefa95c),
+        3,
+        true,
+      ),
     ]) {
       final images = [
         for (var page = 0; page < pageCount; page++)
-          await _drawPage(title, accent, page),
+          await _drawPage(title, accent, page, plan: plan),
       ];
       final bytes = (await encodeImagePdf(
         images,
@@ -333,15 +402,20 @@ void main() {
       ))!;
       final source = await File('${directory.path}/$title.pdf')
           .writeAsBytes(bytes);
-      final annotationSuffix = _english ? 'annotated' : '注釈';
-      final file = File('${directory.path}/$title-$annotationSuffix.pdf');
-      await _saveAnnotatedCopy(source, file);
+      final file = plan ? source : File('${directory.path}/annotated-$name');
+      if (!plan) {
+        await _saveAnnotatedCopy(source, file);
+        final closeUp = File('${directory.path}/close-up-$name');
+        await _saveAnnotatedCopy(source, closeUp, closeUp: true);
+        access.files[closeUp.path] = await closeUp.readAsBytes();
+        annotationCloseUp = PickedDocument(
+          documentKey: closeUp.uri.toString(),
+          displayName: name,
+        );
+      }
       access.files[file.path] = await file.readAsBytes();
       selection.add(
-        PickedDocument(
-          documentKey: file.uri.toString(),
-          displayName: '$title.pdf',
-        ),
+        PickedDocument(documentKey: file.uri.toString(), displayName: name),
       );
     }
 
@@ -535,15 +609,6 @@ void main() {
     await tap(tester, resume);
     await waitForViewers(1);
     expect(find.byType(InputChip), findsNWidgets(2));
-    Future<void> workspaceAction(String label) async {
-      await chooseMenuItem(
-        tester,
-        find.byTooltip(_screenshotStrings.workspaceActions),
-        label,
-      );
-      await settle(tester);
-    }
-
     Future<void> showPage(PdfViewerController controller, int page) async {
       await controller.goToPage(pageNumber: page, duration: Duration.zero);
       expect(
@@ -556,22 +621,81 @@ void main() {
       );
     }
 
-    await workspaceAction(_screenshotStrings.splitSideBySide);
+    await chooseMenuItem(
+      tester,
+      find.byTooltip(_screenshotStrings.workspaceActions),
+      _screenshotStrings.splitSideBySide,
+    );
     await waitForViewers(2);
     expect(
       tester.getRect(viewers.at(0)).right,
       lessThan(tester.getRect(viewers.at(1)).left),
     );
-    await showPage(controllers().last, 3);
+    final notes = find.widgetWithText(InputChip, selection.first.displayName);
+    await tap(tester, notes.hitTestable());
+    expect(
+      await pumpUntil(tester, 'Notes on the left and Plan on the right', () {
+        final panes = controllers();
+        return panes.length == 2 &&
+            panes.first.pageCount == _organizerPageCount &&
+            panes.last.pageCount == 3;
+      }),
+      isTrue,
+    );
+    expect(tester.widget<InputChip>(notes).selected, isTrue);
+    final selectedPlan = find.byWidgetPredicate(
+      (widget) =>
+          widget is InputChip &&
+          widget.selected &&
+          widget.label is Text &&
+          (widget.label as Text).data == selection.last.displayName,
+    );
+    expect(selectedPlan, findsOneWidget);
+    final [left, right] = controllers();
+    await showPage(left, 1);
+    await showPage(right, 3);
     await capture('02-split');
 
-    await workspaceAction(_screenshotStrings.openFloatingWindow);
-    await waitForViewers(3);
-    await workspaceAction(_screenshotStrings.openFloatingWindow);
-    await waitForViewers(4);
-    await showPage(controllers().last, 2);
-    await capture('03-floating');
+    final paneBounds = tester
+        .getRect(viewers.first)
+        .expandToInclude(tester.getRect(viewers.last));
+    WorkspaceSnapshot? splitSnapshot;
+    expect(
+      await pumpUntil(tester, 'save the comparison panes', () async {
+        final saved = await store.load();
+        final root = saved?.workspace.root;
+        if (root is! ws.Split) return false;
+        final first = root.first as ws.TabGroup;
+        final second = root.second as ws.TabGroup;
+        if (first.active?.documentKey != selection.first.documentKey ||
+            second.active?.page != 2) {
+          return false;
+        }
+        splitSnapshot = saved;
+        return true;
+      }),
+      isTrue,
+    );
+    final comparison = splitSnapshot!;
+    final width = paneBounds.width;
+    final height = paneBounds.height;
+    final windowWidth = width * (width >= 600 ? 0.43 : 0.64);
+    final floatingWorkspace = comparison.workspace.addFloating(
+      selection.last.documentKey,
+      ws.counterIdGen('screenshot-float-'),
+      x: (width - windowWidth) * 0.60,
+      y: height * 0.36,
+      width: windowWidth,
+      height: math.min(height * 0.60, windowWidth * 1.42 + 96),
+    );
+    final floatingStore = JsonWorkspaceStore(
+      File('${directory.path}/floating-workspace.json'),
+    );
+    await floatingStore.save(
+      WorkspaceSnapshot(floatingWorkspace, comparison.names),
+    );
 
+    // Capture history before resuming the floating workspace adds more opens.
     await tester.binding.handlePopRoute();
     await waitFor(
       tester,
@@ -611,6 +735,29 @@ void main() {
     await capture('04-history');
 
     await unmount();
+    await tester.pumpWidget(app(workspaceStore: floatingStore));
+    final resumeFloating = find
+        .text(_screenshotStrings.resumeTabs(floatingWorkspace.allViews.length))
+        .hitTestable();
+    await waitFor(tester, resumeFloating);
+    await tap(tester, resumeFloating);
+    await waitForViewers(3);
+    expect(find.byTooltip(_screenshotStrings.minimizeWindow), findsOneWidget);
+    final [underlyingNotes, underlyingPlan, reference] = controllers();
+    expect(underlyingNotes.pageCount, _organizerPageCount);
+    expect(reference.document, same(underlyingPlan.document));
+    expect(
+      await pumpUntil(
+        tester,
+        'restore the underlying split pages',
+        () => underlyingNotes.pageNumber == 1 && underlyingPlan.pageNumber == 3,
+      ),
+      isTrue,
+    );
+    await showPage(reference, 2);
+    await capture('03-floating');
+
+    await unmount();
     await tester.pumpWidget(app());
     await openPdfs([selection.first]);
     await chooseMenuItem(
@@ -633,15 +780,46 @@ void main() {
     await settings.saveDisplaySettings(
       const DisplaySettings(
         theme: AppTheme.dark,
-        pageLayout: PageLayoutMode.spread,
+        pageLayout: PageLayoutMode.single,
       ),
     );
     await tester.pumpWidget(app());
-    await openPdfs([selection.first]);
+    await openPdfs([annotationCloseUp]);
     expect(Theme.of(tester.element(viewers)).brightness, Brightness.dark);
-    final pages = controllers().single.layout.pageLayouts;
-    expect(pages[0].top, pages[1].top);
-    expect(pages[0].left, lessThan(pages[1].left));
+    final controller = controllers().single;
+    final pages = controller.layout.pageLayouts;
+    final page = pages.first;
+    expect(pages[1].top, greaterThanOrEqualTo(page.bottom));
+    // Frame the PDF-space annotation bounds, converted to top-left coordinates.
+    final annotations = Rect.fromLTRB(
+      page.left + 47,
+      page.bottom - 554,
+      page.left + 507,
+      page.bottom - 210,
+    );
+    final frame = annotations.inflate(22);
+    final viewport = tester.getSize(viewers);
+    final zoom = math.max(
+      viewport.height / page.height,
+      math.min(viewport.width / frame.width, viewport.height / frame.height),
+    );
+    final visibleSize = viewport / zoom;
+    await controller.goToPosition(
+      documentOffset: Offset(
+        annotations.center.dx - visibleSize.width / 2,
+        (annotations.center.dy - visibleSize.height / 2)
+            .clamp(
+              page.top,
+              math.max(page.top, page.bottom - visibleSize.height),
+            )
+            .toDouble(),
+      ),
+      zoom: zoom,
+    );
+    await settle(tester);
+    expect(controller.pageNumber, 1);
+    expect(controller.visibleRect.contains(annotations.topLeft), isTrue);
+    expect(controller.visibleRect.contains(annotations.bottomRight), isTrue);
     await capture('06-annotations');
     expect(adGateway.requests, 0);
     await unmount();
