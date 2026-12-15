@@ -359,8 +359,9 @@ class PurchaseController extends ChangeNotifier {
       }
       var revoked = false;
       if (paid && (tip || update.productId == PurchaseProductIds.removeAds)) {
-        if (tip &&
-            _completedThisRun.contains(update.transactionKey) &&
+        // StoreKit replays a finished transaction; requeueing it would block
+        // later purchases because the native lookup no longer finds it.
+        if (_completedThisRun.contains(update.transactionKey) &&
             !gateway.restoreListsAllOwned) {
           return;
         }
@@ -383,9 +384,11 @@ class PurchaseController extends ChangeNotifier {
         final entitlement = await _checkEntitlement(grantOwned: false);
         if (_disposed) return;
         // Only this transaction's own revocation may finish it without
-        // delivery; an older refund of the product must not consume a new payment.
+        // delivery; an older refund of the product must not consume a new
+        // payment. The product summary can be inconclusive (unknown) while the
+        // exact transaction is a verified refund, so ask about it directly.
         revoked =
-            entitlement == AdRemovalEntitlement.revoked &&
+            entitlement != AdRemovalEntitlement.owned &&
             await gateway.verifyTip(update) == TipVerification.revoked;
         if (_disposed) return;
         if (entitlement != AdRemovalEntitlement.owned) {

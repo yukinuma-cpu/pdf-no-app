@@ -35,9 +35,13 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> Function()? onEntitlementCheck;
 
   TipVerification tipVerification = TipVerification.verified;
+  // Like Transaction.unfinished: a finished transaction is no longer found.
+  final finished = <String>{};
   @override
   Future<TipVerification> verifyTip(StorePurchaseUpdate purchase) async =>
-      tipVerification;
+      finished.contains(purchase.transactionKey)
+      ? TipVerification.missing
+      : tipVerification;
 
   @override
   Future<AdRemovalEntitlement> checkAdRemovalEntitlement() async {
@@ -92,6 +96,7 @@ class _FakeGateway implements PurchaseGateway {
   Future<void> completePurchase(StorePurchaseUpdate purchase) async {
     completions.add(purchase.transactionKey);
     if (failCompletion) throw StateError('finish failed');
+    finished.add(purchase.transactionKey);
     if (!restoreListsAllOwned && ownedTip == purchase.productId) {
       ownedTip = null;
     }
@@ -336,6 +341,39 @@ void main() {
     );
   }
 
+  test(
+    'a refunded ad removal settles even when the summary is unknown',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final gateway = _FakeGateway()
+        ..restoreListsAllOwned = false
+        ..tipVerification = TipVerification.revoked;
+      final settings = _RecordingSettings();
+      final controller = await _controller(gateway, settings: settings);
+      addTearDown(controller.dispose);
+      addTearDown(gateway.close);
+      gateway.entitlement = AdRemovalEntitlement.unknown;
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.purchased,
+        'refunded',
+      );
+      await _drain();
+      expect(gateway.completions, ['key:refunded']);
+      expect(settings.deliveries, 0);
+      expect(controller.isAdRemovalPurchased, isFalse);
+      gateway.emit(
+        PurchaseProductIds.removeAds,
+        StorePurchaseStatus.purchased,
+        'refunded',
+      );
+      await _drain();
+      expect(gateway.completions, ['key:refunded']);
+      await controller.purchase(PurchaseProductIds.removeAds);
+      expect(gateway.buyCalls, 1);
+    },
+  );
   test('an older ad-removal refund does not finish a new payment', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
