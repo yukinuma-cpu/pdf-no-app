@@ -106,12 +106,20 @@ def compare_color_grids(
     mupdf: Sequence[int],
     base_tolerance: float,
     reference_gain: float,
+    skip: Sequence[int] = (),
 ) -> list[TileMismatch]:
-    """Tiles whose colour differs from both references beyond tolerance."""
+    """Tiles whose colour differs from both references beyond tolerance.
+
+    Tiles listed in ``skip`` (text in fonts the PDF does not embed, see
+    ``substituted_text_tiles``) are left to the ink and glyph checks.
+    """
     if not (len(app) == len(poppler) == len(mupdf)):
         raise ValueError("grid sizes differ")
+    skipped = set(skip)
     mismatches: list[TileMismatch] = []
     for i in range(0, len(app), 3):
+        if i // 3 in skipped:
+            continue
         a = app[i : i + 3]
         p = poppler[i : i + 3]
         m = mupdf[i : i + 3]
@@ -127,6 +135,81 @@ def compare_color_grids(
                 TileMismatch(tile // cols, tile % cols, diff, tolerance, tuple(a), tuple(ref))
             )
     return mismatches
+
+
+def parse_stext_font_boxes(xml_text: str, font_names: set[str]) -> dict[int, list[list[float]]]:
+    """Normalized boxes of the characters drawn in ``font_names``, per page.
+
+    ``xml_text`` is ``mutool draw -F stext`` output; a subset prefix
+    (``ABCDEF+``) is ignored on both sides.
+    """
+    import re
+    import xml.etree.ElementTree as ET
+
+    def base(name: str) -> str:
+        return re.sub(r"^[A-Z]{6}\+", "", name)
+
+    wanted = {base(n) for n in font_names}
+    xml_text = re.sub(
+        r"&#(x0*(?:[0-8bcef]|1[0-9a-f])|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));", "", xml_text, flags=re.I
+    )
+    root = ET.fromstring(xml_text)
+    pages: dict[int, list[list[float]]] = {}
+    for index, page in enumerate(root.iter("page"), start=1):
+        pw = float(page.get("width", "0"))
+        ph = float(page.get("height", "0"))
+        boxes: list[list[float]] = []
+        if pw > 0 and ph > 0:
+            for font in page.iter("font"):
+                if base(font.get("name", "")) not in wanted:
+                    continue
+                for ch in font.iter("char"):
+                    coords = ch.get("quad") or ch.get("bbox")
+                    if not coords or ch.get("c", "").isspace():
+                        continue
+                    nums = [float(v) for v in coords.split()]
+                    xs, ys = nums[0::2], nums[1::2]
+                    boxes.append([min(xs) / pw, min(ys) / ph, max(xs) / pw, max(ys) / ph])
+        pages[index] = boxes
+    return pages
+
+
+def substituted_text_tiles(
+    width_px: int,
+    height_px: int,
+    tile_px: int,
+    boxes: Sequence[Sequence[float]],
+    crop: tuple[int, int, int, int] | None = None,
+    margin_px: int = 2,
+) -> list[int]:
+    """Indices of the tiles of a ``width_px`` x ``height_px`` page (or of its
+    ``crop``) that any character box touches.
+
+    Text in a font the PDF does not embed is drawn with whatever font the
+    viewer substitutes, so its weight and shape differ legitimately between
+    viewers. Its presence is checked per character elsewhere; the colour check
+    leaves those tiles out instead of widening the tolerance everywhere.
+    """
+    x0c, y0c, x1c, y1c = crop if crop else (0, 0, width_px, height_px)
+    xs = tile_edges(x1c - x0c, tile_px)
+    ys = tile_edges(y1c - y0c, tile_px)
+    cols = len(xs) - 1
+    out: set[int] = set()
+    for b in boxes:
+        bx0 = b[0] * width_px - x0c - margin_px
+        by0 = b[1] * height_px - y0c - margin_px
+        bx1 = b[2] * width_px - x0c + margin_px
+        by1 = b[3] * height_px - y0c + margin_px
+        if bx1 <= 0 or by1 <= 0 or bx0 >= x1c - x0c or by0 >= y1c - y0c:
+            continue
+        for r in range(len(ys) - 1):
+            if ys[r + 1] <= by0 or ys[r] >= by1:
+                continue
+            for c in range(cols):
+                if xs[c + 1] <= bx0 or xs[c] >= bx1:
+                    continue
+                out.add(r * cols + c)
+    return sorted(out)
 
 
 def zoom_pixel_box(width_px: int, height_px: int, bbox: Sequence[float]) -> tuple[int, int, int, int]:

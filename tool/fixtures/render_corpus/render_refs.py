@@ -56,6 +56,8 @@ from fidelity_metrics import (  # noqa: E402
     color_grid,
     encode_grid,
     zoom_pixel_box,
+    parse_stext_font_boxes,
+    substituted_text_tiles,
 )
 from preflight import inspect_pdf  # noqa: E402
 
@@ -128,9 +130,15 @@ def measure_fidelity(
     mu_img: Image.Image,
     zoom_defs: list[dict[str, Any]],
     dpi: int,
+    substituted_boxes: list[list[float]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Per-tile mean colours of the page and of its magnified regions (fidelity_metrics)."""
+    """Per-tile mean colours of the page and of its magnified regions (fidelity_metrics).
+
+    ``substituted_boxes`` are the characters in fonts the PDF does not embed;
+    their tiles are listed as ``skip`` (see ``substituted_text_tiles``).
+    """
     errors: list[str] = []
+    boxes = substituted_boxes or []
     rows, cols, pop_grid = color_grid(pop_img, FIDELITY_TILE_PX)
     mu_rgb = mu_img if mu_img.size == pop_img.size else mu_img.resize(pop_img.size, Image.BILINEAR)
     _, _, mu_grid = color_grid(mu_rgb, FIDELITY_TILE_PX)
@@ -142,6 +150,9 @@ def measure_fidelity(
         "mupdf": encode_grid(mu_grid),
         "zoom": [],
     }
+    skip = substituted_text_tiles(pop_img.width, pop_img.height, FIDELITY_TILE_PX, boxes)
+    if skip:
+        fidelity["skip"] = skip
     if zoom_defs:
         zoom_dpi = dpi * ZOOM_SCALE
         zpop_path, zmu_path = render_page_pair(pdf_path, work, page_number, zoom_dpi)
@@ -157,8 +168,10 @@ def measure_fidelity(
                 box = zoom_pixel_box(full_w, full_h, zdef["bbox"])
                 zrows, zcols, zp = color_grid(zpop.crop(box), ZOOM_TILE_PX)
                 _, _, zm = color_grid(zmu.crop(box), ZOOM_TILE_PX)
+                zskip = substituted_text_tiles(full_w, full_h, ZOOM_TILE_PX, boxes, crop=box)
                 fidelity["zoom"].append(
                     {
+                        **({"skip": zskip} if zskip else {}),
                         "name": zdef["name"],
                         "bbox": zdef["bbox"],
                         "full_px": [full_w, full_h],
@@ -291,6 +304,15 @@ def _process_pdf(
             )
         page_total = min(len(pop_pngs), len(mu_pngs))
         char_boxes = extract_char_boxes(pdf_path, work)
+        substituted_fonts = {f["name"] for f in fonts if not f.get("emb", True)}
+        substituted_by_page = (
+            parse_stext_font_boxes(
+                (work / "chars.stext.xml").read_text(encoding="utf-8", errors="replace"),
+                substituted_fonts,
+            )
+            if fidelity and substituted_fonts
+            else {}
+        )
 
         for idx in range(page_total):
             page_num = idx + 1
@@ -345,6 +367,7 @@ def _process_pdf(
                         mu_img.convert("RGB"),
                         (zoom_defs_by_page or {}).get(page_num, []),
                         dpi,
+                        substituted_by_page.get(page_num, []),
                     )
                     errors.extend(f"{fixture_id} p.{page_num}: {err}" for err in fid_errors)
 

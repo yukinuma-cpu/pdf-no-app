@@ -91,6 +91,9 @@ def _compare_fidelity(
         if (r["rows"], r["cols"]) != (c["rows"], c["cols"]):
             out.append(f"{fid} p.{pnum} {label}: colour grid shape differs")
             continue
+        if r.get("skip", []) != c.get("skip", []):
+            out.append(f"{fid} p.{pnum} {label}: tiles of substituted-font text changed")
+            continue
         drift = max(_max_color_drift(r[k], c[k]) for k in ("poppler", "mupdf"))
         if drift > color_tol:
             out.append(f"{fid} p.{pnum} {label}: reference colours drifted by {drift} > {color_tol}")

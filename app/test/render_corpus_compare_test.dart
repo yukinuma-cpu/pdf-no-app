@@ -199,6 +199,26 @@ void main() {
       expect(failures.first, contains('tile(0,0)'));
     });
 
+    test('tiles of substituted-font text are skipped', () {
+      final entry = <String, dynamic>{
+        'name': 'r',
+        'tile_px': 24,
+        'rows': 1,
+        'cols': 2,
+        'poppler': 'ffffff000000',
+        'mupdf': 'ffffff000000',
+        'skip': [1],
+      };
+      const metric = {'zoom_base_tolerance': 32, 'zoom_reference_gain': 1.0};
+      final white = RgbImage(
+        48,
+        24,
+        Uint8List(48 * 24 * 3)..fillRange(0, 48 * 24 * 3, 255),
+      );
+      expect(compareZoomFidelity(white, entry, metric), isEmpty);
+      entry['skip'] = <int>[];
+      expect(compareZoomFidelity(white, entry, metric), hasLength(1));
+    });
     test('reference disagreement widens the tolerance', () {
       expect(
         compareColorGrid(

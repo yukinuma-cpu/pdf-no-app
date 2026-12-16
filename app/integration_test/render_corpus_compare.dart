@@ -282,6 +282,7 @@ List<String> compareColorGrid(
   List<int> mupdf, {
   required double baseTolerance,
   required double referenceGain,
+  Set<int> skip = const {},
 }) {
   if (app.length != poppler.length || app.length != mupdf.length) {
     return [
@@ -295,6 +296,8 @@ List<String> compareColorGrid(
   final failures = <String>[];
   var count = 0;
   for (var i = 0; i < app.length; i += 3) {
+    // Text in fonts the PDF does not embed: checked per character instead.
+    if (skip.contains(i ~/ 3)) continue;
     final tolerance =
         baseTolerance + referenceGain * maxDiff(poppler, mupdf, i);
     final toP = maxDiff(app, poppler, i);
@@ -338,6 +341,7 @@ List<String> comparePageFidelity(
     decodeHexGrid(fidelity['mupdf'] as String),
     baseTolerance: (metric['fidelity_base_tolerance'] as num).toDouble(),
     referenceGain: (metric['fidelity_reference_gain'] as num).toDouble(),
+    skip: _skipTiles(fidelity),
   );
 }
 
@@ -362,5 +366,9 @@ List<String> compareZoomFidelity(
     decodeHexGrid(zoom['mupdf'] as String),
     baseTolerance: (metric['zoom_base_tolerance'] as num).toDouble(),
     referenceGain: (metric['zoom_reference_gain'] as num).toDouble(),
+    skip: _skipTiles(zoom),
   );
 }
+
+Set<int> _skipTiles(Map<String, dynamic> entry) =>
+    ((entry['skip'] as List?) ?? const []).cast<int>().toSet();

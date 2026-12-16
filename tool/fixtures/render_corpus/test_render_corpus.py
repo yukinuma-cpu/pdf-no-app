@@ -32,6 +32,8 @@ from fidelity_metrics import (  # noqa: E402
     compare_color_grids,
     decode_grid,
     encode_grid,
+    parse_stext_font_boxes,
+    substituted_text_tiles,
     tile_edges,
     zoom_pixel_box,
 )
@@ -354,6 +356,26 @@ class FidelityMetricsTest(unittest.TestCase):
     def test_zoom_pixel_box_stays_in_page(self) -> None:
         self.assertEqual(zoom_pixel_box(1000, 2000, [0.1, 0.2, 0.3, 0.4]), (100, 400, 300, 800))
         self.assertEqual(zoom_pixel_box(1000, 2000, [0.9995, 0.9995, 1.0, 1.0]), (999, 1999, 1000, 2000))
+
+    def test_substituted_font_text_is_skipped(self) -> None:
+        xml = (
+            '<document><page width="100" height="100"><block><line>'
+            '<font name="ABCDEF+Embedded"><char quad="0 0 10 0 0 10 10 10" c="A"/></font>'
+            '<font name="Noto-Sans-JP"><char quad="50 50 60 50 50 60 60 60" c="1"/>'
+            '<char quad="60 50 64 50 60 60 64 60" c=" "/></font>'
+            "</line></block></page></document>"
+        )
+        boxes = parse_stext_font_boxes(xml, {"Noto-Sans-JP"})
+        self.assertEqual(boxes, {1: [[0.5, 0.5, 0.6, 0.6]]})
+        # 100 px page, 25 px tiles: the box 50..60 (+2 margin) touches tiles (1,1) and (2,2) corners.
+        self.assertEqual(substituted_text_tiles(100, 100, 25, boxes[1], margin_px=0), [10])
+        self.assertEqual(substituted_text_tiles(100, 100, 25, boxes[1]), [5, 6, 9, 10])
+        # Inside a crop the indices are the crop's own tiles.
+        self.assertEqual(substituted_text_tiles(100, 100, 25, boxes[1], crop=(50, 50, 100, 100), margin_px=0), [0])
+        self.assertEqual(substituted_text_tiles(100, 100, 25, boxes[1], crop=(0, 0, 40, 40)), [])
+        # A skipped tile never fails; the others still do.
+        self.assertEqual(compare_color_grids(2, [0, 0, 0, 0, 0, 0], [255] * 6, [255] * 6, 28, 1.0, skip=[0, 1]), [])
+        self.assertEqual(len(compare_color_grids(2, [0, 0, 0, 0, 0, 0], [255] * 6, [255] * 6, 28, 1.0, skip=[0])), 1)
 
     def test_stale_check_flags_colour_drift(self) -> None:
         page = {

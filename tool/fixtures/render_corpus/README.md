@@ -287,6 +287,12 @@ fixtures whose fonts are all embedded (`fidelity=True` in `corpus_spec.py`,
   (`zoom_scale` 4), with `full_px` (page size at that scale), `box_px` (the
   region in it) and the same two colour grids.
 
+Text in a font the PDF does not embed (for example the chart digits of an
+Excel export whose font Excel did not embed) is drawn with whatever font each
+viewer substitutes, so its weight differs legitimately (a thin face in one
+viewer, a regular one in another). The tiles such characters touch (MuPDF
+`stext` boxes, 2 px margin) are listed as `skip` and left to the ink and
+per-character checks above; the colour of everything else is still compared.
 An app tile passes when its colour is within `base + gain × |Poppler − MuPDF|`
 (max channel) of either reference: the base absorbs anti-aliasing and
 resampling, and where the two independent viewers disagree the tolerance widens
