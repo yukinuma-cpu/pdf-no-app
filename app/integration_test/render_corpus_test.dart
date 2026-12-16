@@ -116,6 +116,17 @@ void main() {
         final fidelity = page['fidelity'] as Map<String, dynamic>?;
         var zooms = 0;
         if (fidelity != null) {
+          final inkRows = page['grid'] as List;
+          final kept = dropInvisibleInkLoss(
+            failures,
+            image,
+            inkRows.length,
+            (inkRows.first as List).length,
+            fidelity,
+          );
+          failures
+            ..clear()
+            ..addAll(kept);
           failures.addAll(comparePageFidelity(image, fidelity, fidelityMetric));
           for (final zoom
               in (fidelity['zoom'] as List).cast<Map<String, dynamic>>()) {

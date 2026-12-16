@@ -219,6 +219,40 @@ void main() {
       entry['skip'] = <int>[];
       expect(compareZoomFidelity(white, entry, metric), hasLength(1));
     });
+    test('ink loss counts only when the tile colour changes visibly', () {
+      // 48x48 page, one horizontal 1 px line at y=10 across the left tile.
+      RgbImage withLine(int grey) {
+        final rgb = Uint8List(48 * 48 * 3)..fillRange(0, 48 * 48 * 3, 255);
+        for (var x = 0; x < 24; x++) {
+          rgb.fillRange((10 * 48 + x) * 3, (10 * 48 + x) * 3 + 3, grey);
+        }
+        return RgbImage(48, 48, rgb);
+      }
+
+      String hex(RgbImage img) => colorGrid(
+        img,
+        24,
+      ).rgb.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+      final white = withLine(255);
+      Map<String, dynamic> fidelityOf(RgbImage ref) => {
+        'tile_px': 24,
+        'rows': 2,
+        'cols': 2,
+        'poppler': hex(ref),
+        'mupdf': hex(ref),
+      };
+      const failure = ['tile(0,0): app=0.0000 < 0.0125', 'glyph(x)'];
+      // A faint grey gridline (#e0) lost: mean colour moves by ~1.
+      expect(
+        dropInvisibleInkLoss(failure, white, 2, 2, fidelityOf(withLine(224))),
+        ['glyph(x)'],
+      );
+      // A black line lost: mean colour moves by ~11, the failure stays.
+      expect(
+        dropInvisibleInkLoss(failure, white, 2, 2, fidelityOf(withLine(0))),
+        failure,
+      );
+    });
     test('reference disagreement widens the tolerance', () {
       expect(
         compareColorGrid(

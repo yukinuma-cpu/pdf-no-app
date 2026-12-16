@@ -293,6 +293,12 @@ viewer substitutes, so its weight differs legitimately (a thin face in one
 viewer, a regular one in another). The tiles such characters touch (MuPDF
 `stext` boxes, 2 px margin) are listed as `skip` and left to the ink and
 per-character checks above; the colour of everything else is still compared.
+On these pages the ink-tile check above is also cross-checked against colour:
+an ink-tile failure counts only if the tile's mean colour moved by at least 4
+from both references (`dropInvisibleInkLoss` in the Dart comparator). Faint
+lines near the ink threshold (light-grey spreadsheet gridlines, #e0–#e3) flip
+between viewers through anti-aliasing alone and move the tile colour by ~1,
+whereas a missing 1 px black line in a 24 px tile moves it by ~10.
 An app tile passes when its colour is within `base + gain × |Poppler − MuPDF|`
 (max channel) of either reference: the base absorbs anti-aliasing and
 resampling, and where the two independent viewers disagree the tolerance widens

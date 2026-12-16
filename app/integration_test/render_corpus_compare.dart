@@ -372,3 +372,81 @@ List<String> compareZoomFidelity(
 
 Set<int> _skipTiles(Map<String, dynamic> entry) =>
     ((entry['skip'] as List?) ?? const []).cast<int>().toSet();
+
+/// On pages with colour data, keeps an ink-tile failure (`tile(r,c): ...` from
+/// [compareWithReference]) only when the tile's colour changed visibly too.
+///
+/// The ink metric counts pixels darker than a fixed threshold, so faint lines
+/// near it (light-grey spreadsheet gridlines) flip between viewers through
+/// anti-aliasing alone. Lost ink that matters changes the tile's mean colour:
+/// a missing 1 px black line in a 24 px tile moves it by ~10, a faint gridline
+/// by ~1. Text is checked per character by [compareGlyphs] in any case.
+List<String> dropInvisibleInkLoss(
+  List<String> failures,
+  RgbImage app,
+  int inkRows,
+  int inkCols,
+  Map<String, dynamic> fidelity, {
+  int minColourChange = 4,
+}) {
+  final tilePx = fidelity['tile_px'] as int;
+  final grid = colorGrid(app, tilePx);
+  if (grid.rows != fidelity['rows'] || grid.cols != fidelity['cols']) {
+    return failures;
+  }
+  final refs = [
+    decodeHexGrid(fidelity['poppler'] as String),
+    decodeHexGrid(fidelity['mupdf'] as String),
+  ];
+  final xs = tileEdges(app.width, tilePx);
+  final ys = tileEdges(app.height, tilePx);
+  // Mean colour of the colour tiles whose centres lie in ink tile (r, c),
+  // app against the nearer reference (largest channel difference).
+  int colourChange(int r, int c) {
+    final x0 = (c * app.width / inkCols).floor();
+    final x1 = ((c + 1) * app.width / inkCols).floor();
+    final y0 = (r * app.height / inkRows).floor();
+    final y1 = ((r + 1) * app.height / inkRows).floor();
+    final sums = List.filled(9, 0);
+    var n = 0;
+    for (var gr = 0; gr < grid.rows; gr++) {
+      final cy = (ys[gr] + ys[gr + 1]) ~/ 2;
+      if (cy < y0 || cy >= y1) continue;
+      for (var gc = 0; gc < grid.cols; gc++) {
+        final cx = (xs[gc] + xs[gc + 1]) ~/ 2;
+        if (cx < x0 || cx >= x1) continue;
+        final i = (gr * grid.cols + gc) * 3;
+        for (var k = 0; k < 3; k++) {
+          sums[k] += grid.rgb[i + k];
+          sums[3 + k] += refs[0][i + k];
+          sums[6 + k] += refs[1][i + k];
+        }
+        n++;
+      }
+    }
+    if (n == 0) return minColourChange; // no colour tile inside: keep it
+    var best = 1 << 30;
+    for (final ref in [3, 6]) {
+      var worst = 0;
+      for (var k = 0; k < 3; k++) {
+        final d = ((sums[k] - sums[ref + k]) / n).abs().round();
+        if (d > worst) worst = d;
+      }
+      if (worst < best) best = worst;
+    }
+    return best;
+  }
+
+  final pattern = RegExp(r'^tile\((\d+),(\d+)\)');
+  return [
+    for (final failure in failures)
+      if (pattern.firstMatch(failure) case final m?)
+        if (colourChange(int.parse(m.group(1)!), int.parse(m.group(2)!)) >=
+            minColourChange)
+          failure
+        else
+          ...const <String>[]
+      else
+        failure,
+  ];
+}
