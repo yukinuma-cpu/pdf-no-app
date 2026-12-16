@@ -346,7 +346,13 @@ class IosCjkFontResolver implements PdfFontResolver {
         final available =
             await _channel.invokeMethod<bool>('hasFont', {'name': name}) ??
             false;
-        if (!available) continue;
+        if (!available) {
+          final info = await _channel.invokeMethod<String>('fontInfo', {
+            'name': name,
+          });
+          _logOnce('System font $name not usable: $info');
+          continue;
+        }
         return PdfFontResolution(
           targetFace: query.face,
           resolvedFace: name,

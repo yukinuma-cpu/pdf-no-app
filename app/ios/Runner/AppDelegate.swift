@@ -1393,6 +1393,12 @@ enum SystemFonts {
       result(font(named: name).flatMap(fileURL)?.path)
     case "hasFont":
       result(font(named: name) != nil)
+    case "fontInfo":
+      // Why a candidate was not used, for the [fonts] log.
+      let raw = CTFontCreateWithName(name as CFString, 12, nil)
+      let actual = CTFontCopyPostScriptName(raw) as String
+      let url = (CTFontCopyAttribute(raw, kCTFontURLAttribute) as? URL)?.lastPathComponent ?? "-"
+      result("actual=\(actual) file=\(url) tables=\(tableTags(raw).joined(separator: ","))")
     case "fontData":
       DispatchQueue.global(qos: .userInitiated).async {
         let data = SystemFonts.font(named: name).flatMap(SystemFonts.sfntData)
@@ -1412,6 +1418,14 @@ enum SystemFonts {
     let font = CTFontCreateWithName(name as CFString, 12, nil)
     let actual = CTFontCopyPostScriptName(font) as String
     return actual == name && hasDrawableOutlines(font) ? font : nil
+  }
+
+  private static func tableTags(_ font: CTFont) -> [String] {
+    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return [] }
+    return (0..<CFArrayGetCount(tagArray)).map { index in
+      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
+      return String(bytes: [UInt8(tag >> 24), UInt8((tag >> 16) & 0xff), UInt8((tag >> 8) & 0xff), UInt8(tag & 0xff)], encoding: .ascii) ?? "?"
+    }
   }
 
   private static func hasDrawableOutlines(_ font: CTFont) -> Bool {
