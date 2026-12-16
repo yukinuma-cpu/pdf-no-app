@@ -30,6 +30,23 @@ class MainActivity : FlutterActivity() {
             "jp.pdfnoapp.app/reader_system_ui",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
+                if (call.method == "setGestureExclusion") {
+                    // Edge strips that open the reader's side menus. Android
+                    // caps the excluded height per edge (200dp).
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        val rects = (call.arguments as? List<*>).orEmpty().mapNotNull { item ->
+                            val values = (item as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
+                            if (values == null || values.size != 4) {
+                                null
+                            } else {
+                                android.graphics.Rect(values[0], values[1], values[2], values[3])
+                            }
+                        }
+                        window.decorView.systemGestureExclusionRects = rects
+                    }
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
                 val immersive = call.arguments as? Boolean
                 if (call.method != "setImmersive" || immersive == null) {
                     result.notImplemented()

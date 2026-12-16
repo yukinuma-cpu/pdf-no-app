@@ -1490,5 +1490,10 @@
     }
   },
   "openTabs": "Open tabs ({count})",
-  "tabGroupLabel": "Window {number}"
+  "tabGroupLabel": "Window {number}",
+  "tabWindowFocused": "Selected",
+  "tabWindowFloating": "Floating",
+  "openPdfInWindow": "Open PDFs in window {number}",
+  "moveTab": "Move to another window",
+  "moveTabToWindow": "Move to window {number}"
 }

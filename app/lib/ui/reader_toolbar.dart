@@ -81,6 +81,7 @@ class ReaderToolbar extends StatefulWidget {
     this.settings,
     this.onToolbarLayoutChanged,
     this.onOrganize,
+    this.onThumbnails,
   });
 
   final ReaderActions reader;
@@ -100,6 +101,10 @@ class ReaderToolbar extends StatefulWidget {
   final SettingsStore? settings;
   final ValueChanged<ReaderToolbarLayout>? onToolbarLayoutChanged;
   final VoidCallback? onOrganize;
+
+  /// Shows the page thumbnails elsewhere (the workspace's side menu)
+  /// instead of the bottom sheet.
+  final VoidCallback? onThumbnails;
 
   @override
   State<ReaderToolbar> createState() => _ReaderToolbarState();
@@ -349,7 +354,10 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
   }
 
   void _thumbnails() {
-    final current = _reader.page;
+    if (widget.onThumbnails case final show?) {
+      show();
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -357,51 +365,11 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.75,
         child: SafeArea(
-          child: GridView.builder(
-            key: const Key('reader-thumbnails'),
-            padding: const EdgeInsets.all(12),
-            scrollCacheExtent: const ScrollCacheExtent.pixels(0),
-            addAutomaticKeepAlives: false,
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 144,
-              mainAxisExtent: 152,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-            ),
-            itemCount: _reader.pageCount,
-            itemBuilder: (context, index) {
-              final page = index + 1;
-              final selected = page == current;
-              return Semantics(
-                selected: selected,
-                button: true,
-                label: l10n.readerPageNumber(page),
-                child: Material(
-                  color: selected
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : Theme.of(context).colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.pop(context);
-                      _reader.goToPage(page);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: ExcludeSemantics(
-                              child: _reader.thumbnail(page),
-                            ),
-                          ),
-                          ExcludeSemantics(child: Text(l10n.plainCount(page))),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
+          child: ReaderThumbnailGrid(
+            reader: _reader,
+            onSelected: (page) {
+              Navigator.pop(context);
+              _reader.goToPage(page);
             },
           ),
         ),
@@ -971,6 +939,66 @@ class _PageJumpDialogState extends State<_PageJumpDialog> {
         ),
         FilledButton(onPressed: _submit, child: Text(l10n.go)),
       ],
+    );
+  }
+}
+
+/// Page thumbnails of [reader]; the current page is selected.
+class ReaderThumbnailGrid extends StatelessWidget {
+  const ReaderThumbnailGrid({
+    super.key,
+    required this.reader,
+    required this.onSelected,
+  });
+
+  final ReaderActions reader;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final current = reader.page;
+    return GridView.builder(
+      key: const Key('reader-thumbnails'),
+      padding: const EdgeInsets.all(12),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+      addAutomaticKeepAlives: false,
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 144,
+        mainAxisExtent: 152,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
+      itemCount: reader.pageCount,
+      itemBuilder: (context, index) {
+        final page = index + 1;
+        final selected = page == current;
+        return Semantics(
+          selected: selected,
+          button: true,
+          label: l10n.readerPageNumber(page),
+          child: Material(
+            color: selected
+                ? Theme.of(context).colorScheme.primaryContainer
+                : Theme.of(context).colorScheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: () => onSelected(page),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: ExcludeSemantics(child: reader.thumbnail(page)),
+                    ),
+                    ExcludeSemantics(child: Text(l10n.plainCount(page))),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
