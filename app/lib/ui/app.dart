@@ -1228,6 +1228,33 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   bool _refreshPending = false;
   AppLifecycleListener? _lifecycle;
 
+  // Home stays mounted under the workspace and other pushed routes. A banner
+  // left loaded there keeps refreshing and reporting impressions while nobody
+  // can see it, so it only exists while the home route is on screen.
+  ValueListenable<TickerModeData>? _visible;
+  bool get _isVisible => _visible?.value.enabled ?? true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.getValuesNotifier(context);
+    if (identical(visible, _visible)) return;
+    _visible?.removeListener(_onVisibilityChanged);
+    _visible = visible..addListener(_onVisibilityChanged);
+  }
+
+  void _onVisibilityChanged() {
+    // The notifier changes while the navigator rebuilds; act after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_isVisible) {
+        if (_banner == null) unawaited(_loadBanner());
+      } else {
+        _clearBanner();
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1282,6 +1309,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
 
   Future<void> _loadBanner() async {
     if (_loading ||
+        !_isVisible ||
         _reservedHeight <= 0 ||
         !widget.controller.adsReady.value ||
         !widget.controller.canRequestAds.value) {
@@ -1291,6 +1319,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     try {
       final banner = await widget.controller.loadAdaptiveBanner(widget.width);
       if (!mounted ||
+          !_isVisible ||
           widget.controller.purchases.adsRemoved.value ||
           !widget.controller.adsReady.value ||
           !widget.controller.canRequestAds.value) {
@@ -1321,6 +1350,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
   @override
   void dispose() {
     _lifecycle?.dispose();
+    _visible?.removeListener(_onVisibilityChanged);
     widget.controller.adsReady.removeListener(_onAdsReadyChanged);
     _banner?.dispose();
     super.dispose();
