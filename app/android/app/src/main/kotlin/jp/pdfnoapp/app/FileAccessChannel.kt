@@ -764,7 +764,7 @@ internal class FileAccessChannel(
                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
         } catch (cancelled: android.os.OperationCanceledException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             null
         }?.takeIf { it.isNotBlank() } ?: return null
         val extension = runCatching { resolver.getType(uri) }.getOrNull()
