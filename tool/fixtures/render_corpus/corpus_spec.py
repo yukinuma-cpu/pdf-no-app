@@ -484,7 +484,8 @@ FIXTURES: tuple[FixtureSpec, ...] = (
                 name_pattern=r"^[A-Z]{6}\+Noto(Serif|Sans)CJKjp",
                 emb=True,
                 sub=True,
-                encoding="UniJIS-UTF16-H",
+                # dvipdfmx re-encodes fonts mapped through the font cmap as Identity-H.
+                encoding="Identity-H",
                 vertical=False,
             ),
         ),
@@ -506,18 +507,19 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         reference_tolerance="non_embedded_cid",
         expected_fonts=(
             FontExpectation(
-                name_pattern=r"^Ryumin-Light$",
+                # dvipdfmx writes the CMap-converted font as "<name>-Identity-H".
+                name_pattern=r"^Ryumin-Light(-Identity-H)?$",
                 emb=False,
                 sub=False,
-                encoding="UniJIS-UTF16-H",
+                encoding="Identity-H",
                 cid_ordering="Japan1",
                 vertical=False,
             ),
             FontExpectation(
-                name_pattern=r"^GothicBBB-Medium$",
+                name_pattern=r"^GothicBBB-Medium(-Identity-H)?$",
                 emb=False,
                 sub=False,
-                encoding="UniJIS-UTF16-H",
+                encoding="Identity-H",
                 cid_ordering="Japan1",
                 vertical=False,
             ),
@@ -589,7 +591,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         ),
         expects_cjk_fallback=False,
         commit_eligible=True,
-        max_bytes=DEFAULT_MAX_COMMIT_BYTES,
+        max_bytes=512 * 1024,  # five CJK subsets from Chromium
         page_count=1,
         reference_tolerance="embedded",
         expected_fonts=(
