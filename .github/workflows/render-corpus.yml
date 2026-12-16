@@ -69,6 +69,7 @@ jobs:
             python3-pil \
             python3-fonttools \
             python3-gi \
+            python3-gi-cairo \
             python3-cairo \
             gir1.2-pango-1.0 \
             gir1.2-pangocairo-1.0
