@@ -290,8 +290,12 @@ class AndroidCjkFontResolver implements PdfFontResolver {
     PdfFontResolveContext context,
   ) {
     final request = classifyCjkFont(query);
+    _logOnce(
+      'Missing font ${query.face} (charset ${query.charset.name}) -> ${request ?? 'left to PDFium'}',
+    );
     if (request == null) return null;
     final path = pickAndroidCjkFontFile(request, _exists);
+    if (path != null) _logOnce('Substituting $path for ${query.face}');
     if (path == null) {
       _logOnce('No CJK system font found for ${query.face}');
       return null;
@@ -398,6 +402,9 @@ PdfFontManagerAssociation attachPdfFonts(PdfDocument document) =>
     document.associateFontManager(
       appPdfFontManager,
       onLoadComplete: (result) {
+        for (final font in result.loaded) {
+          _logOnce('Registered ${font.targetFace} from ${font.source}');
+        }
         for (final failure in result.failed) {
           _logOnce(
             'Font load failed for ${failure.query.face}: ${failure.error}',
