@@ -1390,6 +1390,33 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
   int get hashCode => Object.hash(mode, bindingDirection);
 }
 
+final _linkPaint = Paint()
+  ..color = Colors.blue.withAlpha(50)
+  ..style = PaintingStyle.fill;
+
+/// Tints only links the viewer can follow (a URL or a page destination).
+///
+/// pdfrx also reports annotations that merely carry a comment, such as
+/// highlights and sticky notes, as links. Tinting those paints blue over the
+/// annotation's own colour, so a saved yellow highlight looked green.
+@visibleForTesting
+void paintNavigableLinks(
+  Canvas canvas,
+  Rect pageRect,
+  PdfPage page,
+  List<PdfLink> links,
+) {
+  for (final link in links) {
+    if (link.url == null && link.dest == null) continue;
+    for (final rect in link.rects) {
+      canvas.drawRect(
+        rect.toRectInDocument(page: page, pageRect: pageRect),
+        _linkPaint,
+      );
+    }
+  }
+}
+
 class _DocumentViewState extends State<_DocumentView> {
   AppLocalizations get l10n => AppLocalizations.of(context);
 
@@ -1435,7 +1462,10 @@ class _DocumentViewState extends State<_DocumentView> {
         );
       }
     },
-    linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _openLink),
+    linkHandlerParams: PdfLinkHandlerParams(
+      onLinkTap: _openLink,
+      customPainter: paintNavigableLinks,
+    ),
     pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
   );
   bool _restoring = true;
