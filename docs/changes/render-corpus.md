@@ -4,3 +4,4 @@
 
 ## REAL_DEVICE
 - 実機（ADB）で文字単位の判定（`glyph_check.py`）を使い、修正前の APK で日本語・中国語・韓国語の文字欠落が検出され、修正後は全文字が「あり」と判定されることを確認する。代替フォントの太さの差は、フォント別のインク比として別に記録する。
+- 結合テスト（Android / iOS の両方）に `render_corpus_test` を追加。Poppler・MuPDF の参照画像と比べ、アプリの PDFium と OS のフォントによる描画を文字単位で照合する。参照データ `app/integration_test/render_corpus_data.g.dart` は render-corpus ワークフローの成果物から作る（PDF と参照値は同じ実行の出力。1 MiB を超えるフィクスチャは含めない）。
