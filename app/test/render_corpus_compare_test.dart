@@ -12,7 +12,41 @@ const defaults = <String, dynamic>{
   'empty_tile_neighbor_guard': 0.01,
   'active_region_threshold': 0.005,
   'min_region_ink_ratio': 0.40,
+  'glyph_min_ref_ink': 0.05,
+  'glyph_min_share': 0.20,
+  'glyph_ink_delta': 48,
 };
+
+/// Six square outlines in a row; [stroke] sets the weight, [blank] leaves one out.
+RgbImage glyphLine({int stroke = 3, int? blank}) {
+  const w = 400, h = 100;
+  final rgb = Uint8List(w * h * 3)..fillRange(0, w * h * 3, 255);
+  void dot(int x, int y) =>
+      rgb.fillRange((y * w + x) * 3, (y * w + x) * 3 + 3, 0);
+  for (var i = 0; i < 6; i++) {
+    if (i == blank) continue;
+    final x0 = 24 + i * 60, y0 = 34, x1 = 56 + i * 60, y1 = 66;
+    for (var y = y0; y < y1; y++) {
+      for (var x = x0; x < x1; x++) {
+        final edge =
+            x < x0 + stroke ||
+            x >= x1 - stroke ||
+            y < y0 + stroke ||
+            y >= y1 - stroke;
+        if (edge) dot(x, y);
+      }
+    }
+  }
+  return RgbImage(w, h, rgb);
+}
+
+List<List<Object>> glyphRefs(RgbImage ref) => [
+  for (var i = 0; i < 6; i++)
+    () {
+      final box = [(20 + i * 60) / 400, 0.3, (60 + i * 60) / 400, 0.7];
+      return <Object>['字', ...box, glyphInk(ref, box)];
+    }(),
+];
 
 /// 40x40 white page; a dark "text" block and a light-blue band with dark text.
 RgbImage page({bool blankText = false, bool blankBandText = false}) {
@@ -51,6 +85,19 @@ Map<String, dynamic> manifestPage(RgbImage ref) => {
 void main() {
   final ref = manifestPage(page());
 
+  group('glyph presence', () {
+    final refs = glyphRefs(glyphLine());
+
+    test('a lighter substitute font passes', () {
+      expect(compareGlyphs(glyphLine(stroke: 1), refs, defaults), isEmpty);
+    });
+
+    test('one missing character fails', () {
+      final failures = compareGlyphs(glyphLine(blank: 2), refs, defaults);
+      expect(failures, hasLength(1));
+      expect(failures.single, startsWith('glyph(字 at 0.350'));
+    });
+  });
   test('an intact render passes', () {
     expect(compareWithReference(page(), ref, defaults), isEmpty);
   });

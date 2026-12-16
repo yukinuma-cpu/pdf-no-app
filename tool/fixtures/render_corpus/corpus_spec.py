@@ -27,6 +27,14 @@ RECOMMENDED_COMPARATOR_DEFAULTS = {
     "empty_tile_neighbor_guard": 0.01,
     "active_region_threshold": 0.005,
     "min_region_ink_ratio": 0.40,
+    # Per-character presence (see ink_metrics.glyph_ink). A substitute font
+    # that is lighter or shaped differently keeps well over 20% of the
+    # reference ink inside each character box; a character that is not drawn
+    # keeps ~0%. Tiles and regions cannot tell one missing character in a
+    # line apart from a lighter weight; this check can.
+    "glyph_min_ref_ink": 0.05,
+    "glyph_min_share": 0.20,
+    "glyph_ink_delta": 48,
 }
 
 # Reference cross-check profiles (Poppler vs MuPDF)

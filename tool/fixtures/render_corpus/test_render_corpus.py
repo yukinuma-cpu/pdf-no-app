@@ -32,6 +32,8 @@ from ink_metrics import (  # noqa: E402
     compare_references,
     compute_ink_grid,
     compute_region_ink,
+    glyph_ink,
+    parse_stext_chars,
 )
 from preflight import (  # noqa: E402
     extract_cid_ordering_from_object_text,
@@ -192,6 +194,55 @@ class InkMetricsTest(unittest.TestCase):
             pop_img.size, mu_img_blank.size, pop_grid, mu_grid_blank, reg_bad, "non_embedded_cid"
         )
         self.assertTrue(bad_errs, "Expected cross-check failure when MuPDF misses CJK text")
+
+
+def _glyph_line(
+    blank_index: int | None = None, stroke: int = 3, band: tuple[int, int, int] | None = None
+) -> tuple[Image.Image, list[list[float]]]:
+    """Six box-shaped "characters" in a row; optionally one left undrawn."""
+    img = Image.new("RGB", (400, 100), band or (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    boxes = []
+    for i in range(6):
+        x0, y0, x1, y1 = 20 + i * 60, 30, 60 + i * 60, 70
+        boxes.append([x0 / 400, y0 / 100, x1 / 400, y1 / 100])
+        if i != blank_index:
+            draw.rectangle([x0 + 4, y0 + 4, x1 - 4, y1 - 4], outline=(0, 0, 0), width=stroke)
+    return img, boxes
+
+
+class GlyphPresenceTest(unittest.TestCase):
+    def _page(self, ref: Image.Image, boxes: list[list[float]]) -> dict:
+        grid = compute_ink_grid(ref)
+        glyphs = [["字", *b, glyph_ink(ref, b)] for b in boxes]
+        return {"grid": grid, "regions": [], "glyphs": glyphs}
+
+    def test_lighter_glyphs_pass_but_one_missing_glyph_fails(self) -> None:
+        ref, boxes = _glyph_line(stroke=3)
+        page = self._page(ref, boxes)
+        lighter, _ = _glyph_line(stroke=1)  # ~1/3 of the ink: a lighter substitute
+        self.assertEqual([f for f in compare_app_render(lighter, page) if f.startswith("glyph")], [])
+
+        missing, _ = _glyph_line(blank_index=2, stroke=3)
+        failures = compare_app_render(missing, page)
+        glyph_failures = [f for f in failures if f.startswith("glyph")]
+        self.assertEqual(len(glyph_failures), 1, failures)
+
+    def test_glyph_ink_measures_against_tinted_background(self) -> None:
+        ref, boxes = _glyph_line(band=(250, 230, 160))
+        self.assertGreater(glyph_ink(ref, boxes[0]), 0.1)
+        blank, _ = _glyph_line(blank_index=0, band=(250, 230, 160))
+        self.assertEqual(glyph_ink(blank, boxes[0]), 0.0)
+
+    def test_parse_stext_chars_normalizes_quads_and_skips_spaces(self) -> None:
+        xml = (
+            '<document><page id="page1" width="200" height="100"><block><line><font name="F" size="10">'
+            '<char quad="20 10 40 10 20 30 40 30" x="20" y="28" c="&#x6F22;"/>'
+            '<char quad="40 10 45 10 40 30 45 30" x="40" y="28" c=" "/>'
+            '</font></line></block></page></document>'
+        )
+        pages = parse_stext_chars(xml)
+        self.assertEqual(pages, {1: [("漢", [0.1, 0.1, 0.2, 0.3])]})
 
 
 class PreflightParsingTest(unittest.TestCase):

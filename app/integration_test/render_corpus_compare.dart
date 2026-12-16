@@ -89,6 +89,73 @@ double regionInk(
   return _inkInBox(img, x0, y0, x1, y1, background, threshold);
 }
 
+/// Ink fraction inside one character box, against the box's own background.
+///
+/// Mirrors `glyph_ink` in tool/fixtures/render_corpus/ink_metrics.py: the
+/// background is the box's lightest pixel (largest R+G+B, first in row-major
+/// order) and ink is any channel differing from it by [threshold].
+double glyphInk(RgbImage img, List<num> bbox, {int threshold = 48}) {
+  final x0 = (bbox[0] * img.width).floor().clamp(0, img.width);
+  final y0 = (bbox[1] * img.height).floor().clamp(0, img.height);
+  final x1 = math.max(x0 + 1, (bbox[2] * img.width).ceil().clamp(0, img.width));
+  final y1 = math.max(
+    y0 + 1,
+    (bbox[3] * img.height).ceil().clamp(0, img.height),
+  );
+  var best = -1;
+  var bg = const [255, 255, 255];
+  for (var y = y0; y < y1; y++) {
+    for (var x = x0; x < x1; x++) {
+      final o = (y * img.width + x) * 3;
+      final s = img.rgb[o] + img.rgb[o + 1] + img.rgb[o + 2];
+      if (s > best) {
+        best = s;
+        bg = [img.rgb[o], img.rgb[o + 1], img.rgb[o + 2]];
+      }
+    }
+  }
+  final ink = _inkInBox(img, x0, y0, x1, y1, bg, threshold);
+  return (ink * 10000).roundToDouble() / 10000;
+}
+
+/// Characters the reference draws but [app] leaves (nearly) blank.
+///
+/// A lighter or differently shaped substitute font keeps well over
+/// `glyph_min_share` of the reference ink in each character box; a character
+/// that is not drawn keeps ~0. This separates missing characters from weight
+/// and shape differences, which tile and region ratios cannot.
+List<String> compareGlyphs(
+  RgbImage app,
+  List<dynamic> glyphs,
+  Map<String, dynamic> defaults,
+) {
+  double cfg(String key, double fallback) =>
+      (defaults[key] as num?)?.toDouble() ?? fallback;
+  final minRef = cfg('glyph_min_ref_ink', 0.05);
+  final minShare = cfg('glyph_min_share', 0.20);
+  final delta = cfg('glyph_ink_delta', 48).round();
+  final failures = <String>[];
+  for (final g in glyphs.cast<List<dynamic>>()) {
+    final want = (g[5] as num).toDouble();
+    if (want < minRef) continue;
+    final box = g.sublist(1, 5).cast<num>();
+    final got = glyphInk(app, box, threshold: delta);
+    if (got < want * minShare) {
+      failures.add(
+        'glyph(${g[0]} at ${box[0].toStringAsFixed(3)},${box[1].toStringAsFixed(3)}): '
+        'app=${got.toStringAsFixed(4)} < ${(want * minShare).toStringAsFixed(4)}',
+      );
+    }
+  }
+  if (failures.length > 20) {
+    return [
+      ...failures.take(20),
+      '... ${failures.length - 20} more missing glyph(s)',
+    ];
+  }
+  return failures;
+}
+
 double _max3x3(List<List<num>> grid, int r, int c) {
   var m = 0.0;
   for (var dr = -1; dr <= 1; dr++) {
@@ -159,5 +226,8 @@ List<String> compareWithReference(
       );
     }
   }
+  failures.addAll(
+    compareGlyphs(app, page['glyphs'] as List? ?? const [], defaults),
+  );
   return failures;
 }

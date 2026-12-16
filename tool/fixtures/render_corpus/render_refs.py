@@ -44,6 +44,8 @@ from ink_metrics import (  # noqa: E402
     compare_references,
     compute_ink_grid,
     compute_region_ink,
+    glyph_ink,
+    parse_stext_chars,
 )
 from preflight import inspect_pdf  # noqa: E402
 
@@ -90,6 +92,40 @@ def render_with_mupdf(pdf_path: Path, out_dir: Path, dpi: int = REFERENCE_DPI) -
     if not pages:
         raise RuntimeError(f"mutool draw produced no PNGs for {pdf_path}")
     return pages
+
+
+def extract_char_boxes(pdf_path: Path, out_dir: Path) -> dict[int, list[tuple[str, list[float]]]]:
+    """Per-page character boxes from MuPDF's structured text (``-F stext``)."""
+    xml_path = out_dir / "chars.stext.xml"
+    _run(["mutool", "draw", "-q", "-F", "stext", "-o", str(xml_path), str(pdf_path)])
+    return parse_stext_chars(xml_path.read_text(encoding="utf-8", errors="replace"))
+
+
+def measure_glyphs(
+    pop_img: Image.Image,
+    mu_img: Image.Image,
+    chars: list[tuple[str, list[float]]],
+) -> tuple[list[list[Any]], list[str]]:
+    """Reference ink for each character, cross-checked between Poppler and MuPDF.
+
+    Returns ``(glyphs, disagreements)``. A character one engine draws and the
+    other leaves (nearly) blank means a reference is itself missing a glyph.
+    """
+    min_ref = RECOMMENDED_COMPARATOR_DEFAULTS["glyph_min_ref_ink"]
+    min_share = RECOMMENDED_COMPARATOR_DEFAULTS["glyph_min_share"]
+    glyphs: list[list[Any]] = []
+    disagreements: list[str] = []
+    for c, box in chars:
+        p_ink = glyph_ink(pop_img, box)
+        m_ink = glyph_ink(mu_img, box)
+        hi, lo = max(p_ink, m_ink), min(p_ink, m_ink)
+        if hi < min_ref:
+            continue  # too small or too faint to measure at reference resolution
+        if lo < hi * min_share:
+            disagreements.append(f"{c!r} at {box[0]:.3f},{box[1]:.3f} (poppler={p_ink}, mupdf={m_ink})")
+            continue
+        glyphs.append([c, *box, round((p_ink + m_ink) / 2.0, 4)])
+    return glyphs, disagreements
 
 
 def _sha256_file(path: Path) -> str:
@@ -172,6 +208,7 @@ def _process_pdf(
                 f"and MuPDF ({len(mu_pngs)})"
             )
         page_total = min(len(pop_pngs), len(mu_pngs))
+        char_boxes = extract_char_boxes(pdf_path, work)
 
         for idx in range(page_total):
             page_num = idx + 1
@@ -207,6 +244,14 @@ def _process_pdf(
                 )
                 for err in page_errors:
                     errors.append(f"{fixture_id} p.{page_num}: {err}")
+                glyphs, disagreements = measure_glyphs(
+                    pop_img, mu_img, char_boxes.get(page_num, [])
+                )
+                if disagreements:
+                    errors.append(
+                        f"{fixture_id} p.{page_num}: {len(disagreements)} character(s) drawn by "
+                        f"only one reference engine: {', '.join(disagreements[:6])}"
+                    )
 
                 pages_manifest.append(
                     {
@@ -218,6 +263,7 @@ def _process_pdf(
                         "poppler_mupdf_diff": diff_summary,
                         "grid": average_grids(pop_grid, mu_grid),
                         "regions": measured_regions,
+                        "glyphs": glyphs,
                     }
                 )
 

@@ -239,6 +239,95 @@ def average_grids(
     ]
 
 
+def glyph_ink(
+    image: Image.Image,
+    bbox: Sequence[float],
+    ink_delta: int = int(RECOMMENDED_COMPARATOR_DEFAULTS["glyph_ink_delta"]),
+) -> float:
+    """Ink fraction inside one character box, against the box's own background.
+
+    The background is the box's lightest pixel (largest R+G+B, first in
+    row-major order), so text on a tinted band is measured like text on
+    white. A pixel is ink when any channel differs from it by ``ink_delta``.
+    Mirrored by ``glyphInk`` in app/integration_test/render_corpus_compare.dart.
+    """
+    rgb = composite_over_background(image)
+    width, height = rgb.size
+    data = rgb.tobytes()
+    x0 = max(0, min(width, math.floor(bbox[0] * width)))
+    y0 = max(0, min(height, math.floor(bbox[1] * height)))
+    x1 = max(x0 + 1, min(width, math.ceil(bbox[2] * width)))
+    y1 = max(y0 + 1, min(height, math.ceil(bbox[3] * height)))
+    best = -1
+    bg = (255, 255, 255)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            off = (y * width + x) * 3
+            s = data[off] + data[off + 1] + data[off + 2]
+            if s > best:
+                best = s
+                bg = (data[off], data[off + 1], data[off + 2])
+    return round(_count_ink_in_box(data, width, x0, y0, x1, y1, bg, ink_delta), 4)
+
+
+def parse_stext_chars(xml_text: str) -> dict[int, list[tuple[str, list[float]]]]:
+    """Character boxes per page from ``mutool draw -F stext`` output.
+
+    Boxes are normalized to [0, 1] of the page, top-left origin, from each
+    character's quad (or its bbox attribute on older MuPDF). Whitespace is
+    skipped: it has no ink to check.
+    """
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(xml_text)
+    pages: dict[int, list[tuple[str, list[float]]]] = {}
+    for index, page in enumerate(root.iter("page"), start=1):
+        pw = float(page.get("width", "0"))
+        ph = float(page.get("height", "0"))
+        if pw <= 0 or ph <= 0:
+            continue
+        chars: list[tuple[str, list[float]]] = []
+        for ch in page.iter("char"):
+            c = ch.get("c", "")
+            if not c or c.isspace():
+                continue
+            coords = ch.get("quad") or ch.get("bbox")
+            if not coords:
+                continue
+            nums = [float(v) for v in coords.split()]
+            xs, ys = nums[0::2], nums[1::2]
+            box = [min(xs) / pw, min(ys) / ph, max(xs) / pw, max(ys) / ph]
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            chars.append((c, [round(max(0.0, min(1.0, v)), 5) for v in box]))
+        pages[index] = chars
+    return pages
+
+
+def compare_glyphs(
+    app_image: Image.Image,
+    glyphs: list[list[Any]],
+    cfg: dict[str, float],
+) -> list[str]:
+    """Characters drawn in the reference but not in the app render.
+
+    Each glyph entry is ``[char, x0, y0, x1, y1, ref_ink]``.
+    """
+    failures: list[str] = []
+    for c, gx0, gy0, gx1, gy1, ref_ink in glyphs:
+        if ref_ink < cfg["glyph_min_ref_ink"]:
+            continue
+        app_ink = glyph_ink(app_image, (gx0, gy0, gx1, gy1), int(cfg["glyph_ink_delta"]))
+        if app_ink < ref_ink * cfg["glyph_min_share"]:
+            failures.append(
+                f"glyph({c!r} at {gx0:.3f},{gy0:.3f}): app={app_ink:.4f} < "
+                f"{ref_ink * cfg['glyph_min_share']:.4f} (ref={ref_ink:.4f})"
+            )
+    if len(failures) > 20:
+        failures = failures[:20] + [f"... {len(failures) - 20} more missing glyph(s)"]
+    return failures
+
+
 def compare_app_render(
     app_image: Image.Image,
     manifest_page: dict[str, Any],
@@ -295,4 +384,5 @@ def compare_app_render(
                 f"region({reg['name']}): app={app_ink:.4f} < {min_required:.4f} "
                 f"(ref={ref_ink:.4f})"
             )
+    failures.extend(compare_glyphs(app_image, manifest_page.get("glyphs", []), cfg))
     return failures
