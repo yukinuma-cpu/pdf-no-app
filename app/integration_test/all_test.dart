@@ -7,6 +7,7 @@ import 'package:integration_test/integration_test.dart';
 
 import 'annotation_save_test.dart' as annotation_save;
 import 'file_access_test.dart' as file_access;
+import 'font_build_responsiveness_test.dart' as font_build;
 import 'forms_test.dart' as forms;
 import 'history_flow_test.dart' as history_flow;
 import 'home_acceptance_test.dart' as home_acceptance;
@@ -17,6 +18,8 @@ import 'viewer_test.dart' as viewer;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // Before anything else needs a CJK font, so the build starts from scratch.
+  group('font_build', font_build.main);
   group('simple', simple.main);
   group('annotation_save', annotation_save.main);
   group('file_access', file_access.main);
