@@ -662,7 +662,8 @@ internal class FileAccessChannel(
                 if (cursor.moveToFirst()) {
                     val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: mediaStoreName(uri, signal) ?: name
+                    name = (if (nameIndex >= 0) cursor.getString(nameIndex) else null)?.takeIf { it.isNotBlank() }
+                        ?: mediaStoreName(uri, signal) ?: name
                     if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
                         size = cursor.getLong(sizeIndex).takeIf { it >= 0 }
                     }
@@ -741,7 +742,8 @@ internal class FileAccessChannel(
             if (cursor.moveToFirst()) {
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: mediaStoreName(uri, null) ?: name
+                name = (if (nameIndex >= 0) cursor.getString(nameIndex) else null)?.takeIf { it.isNotBlank() }
+                    ?: mediaStoreName(uri, null) ?: name
                 if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
                     size = cursor.getLong(sizeIndex).takeIf { it >= 0 }
                 }
@@ -755,12 +757,17 @@ internal class FileAccessChannel(
     // through a content://media URI was named by its numeric row id. The
     // title column still holds the file name without its extension.
     private fun mediaStoreName(uri: Uri, signal: CancellationSignal?): String? {
-        if (uri.authority != MediaStore.AUTHORITY) return null
-        val title = runCatching {
+        // Other users' and profiles' media URIs carry a user prefix (content://10@media/...).
+        if (uri.host != MediaStore.AUTHORITY) return null
+        val title = try {
             resolver.query(uri, arrayOf(MediaStore.MediaColumns.TITLE), null, null, null, signal)
                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        val extension = resolver.getType(uri)
+        } catch (cancelled: android.os.OperationCanceledException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }?.takeIf { it.isNotBlank() } ?: return null
+        val extension = runCatching { resolver.getType(uri) }.getOrNull()
             ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         return if (extension == null || title.endsWith(".$extension", ignoreCase = true)) {
             title
