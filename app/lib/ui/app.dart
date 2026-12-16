@@ -1239,8 +1239,11 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     super.didChangeDependencies();
     final visible = TickerMode.getValuesNotifier(context);
     if (identical(visible, _visible)) return;
+    final replaced = _visible != null;
     _visible?.removeListener(_onVisibilityChanged);
     _visible = visible..addListener(_onVisibilityChanged);
+    // A new notifier does not report its current value; sync with it once.
+    if (replaced) _onVisibilityChanged();
   }
 
   void _onVisibilityChanged() {
