@@ -25,6 +25,7 @@ import '../workspace/workspace.dart';
 import 'page_layout.dart';
 import 'pdf_password.dart';
 import 'reader_toolbar.dart';
+import '../pdf/font_fallback.dart';
 
 typedef PdfDirectionReader = Future<String?> Function({required String path});
 
@@ -341,6 +342,7 @@ class WorkspacePageState extends State<WorkspacePage>
       await action();
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
+        debugPrint('$failure ${error.code}: ${error.message}');
         _notice(pdfReadMessage(l10n, error.code) ?? failure);
       }
     } catch (error) {
@@ -1390,6 +1392,33 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
   int get hashCode => Object.hash(mode, bindingDirection);
 }
 
+final _linkPaint = Paint()
+  ..color = Colors.blue.withAlpha(50)
+  ..style = PaintingStyle.fill;
+
+/// Tints only links the viewer can follow (a URL or a page destination).
+///
+/// pdfrx also reports annotations that merely carry a comment, such as
+/// highlights and sticky notes, as links. Tinting those paints blue over the
+/// annotation's own colour, so a saved yellow highlight looked green.
+@visibleForTesting
+void paintNavigableLinks(
+  Canvas canvas,
+  Rect pageRect,
+  PdfPage page,
+  List<PdfLink> links,
+) {
+  for (final link in links) {
+    if (link.url == null && link.dest == null) continue;
+    for (final rect in link.rects) {
+      canvas.drawRect(
+        rect.toRectInDocument(page: page, pageRect: pageRect),
+        _linkPaint,
+      );
+    }
+  }
+}
+
 class _DocumentViewState extends State<_DocumentView> {
   AppLocalizations get l10n => AppLocalizations.of(context);
 
@@ -1435,9 +1464,30 @@ class _DocumentViewState extends State<_DocumentView> {
         );
       }
     },
-    linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _openLink),
+    linkHandlerParams: PdfLinkHandlerParams(
+      onLinkTap: _openLink,
+      customPainter: paintNavigableLinks,
+    ),
     pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
   );
+  PdfDocumentRef? _documentRef;
+
+  // PdfViewer reopens a document after missing fonts load only while it still
+  // shows the same PdfDocumentRef instance (refs compare by identity), so the
+  // ref is kept across rebuilds and replaced only when its key changes.
+  PdfDocumentRef _documentRefFor(String localPath) {
+    final ref = _viewerDocumentRef(
+      localPath,
+      widget.password,
+      widget.revision,
+      widget.openPdf,
+      widget.requestPassword,
+    );
+    final current = _documentRef;
+    if (current != null && current.key == ref.key) return current;
+    return _documentRef = ref;
+  }
+
   bool _restoring = true;
   bool _layoutJumpPending = false;
   bool _positionQueued = false;
@@ -1662,14 +1712,9 @@ class _DocumentViewState extends State<_DocumentView> {
                   ? _invertedPages
                   : _originalPages,
               child: PdfViewer(
-                _viewerDocumentRef(
-                  localPath,
-                  widget.password,
-                  widget.revision,
-                  widget.openPdf,
-                  widget.requestPassword,
-                ),
+                _documentRefFor(localPath),
                 controller: _controller,
+                fontManager: appPdfFontManager,
                 initialPageNumber: _initialPage,
                 params: _params,
               ),

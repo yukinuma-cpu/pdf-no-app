@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.system.Os
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
@@ -16,6 +17,10 @@ class MainActivity : FlutterActivity() {
     private var readerSystemUi: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        // Rust's std::env::temp_dir() falls back to /data/local/tmp on Android, which apps
+        // cannot write. The native editors create their scratch and journal directories
+        // there unless TMPDIR names an app-owned directory.
+        Os.setenv("TMPDIR", cacheDir.absolutePath, true)
         super.configureFlutterEngine(flutterEngine)
         fileAccess = FileAccessChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         receiveIncomingIntent(intent)

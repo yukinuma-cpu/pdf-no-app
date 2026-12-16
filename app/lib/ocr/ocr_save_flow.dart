@@ -16,6 +16,7 @@ import '../src/rust/api/editor_api.dart';
 import '../src/rust/api/ocr_api.dart';
 import 'ocr_adapter.dart';
 import 'ocr_page.dart';
+import '../pdf/font_fallback.dart';
 
 Future<PickedDocument?> showPdfOcr(
   BuildContext context, {
@@ -41,10 +42,7 @@ Future<PickedDocument?> showPdfOcr(
           ? l10n.searchablePdfSaveUnavailable
           : l10n.searchablePdfSaveRestricted(reason);
     }
-    final document = await PdfDocument.openFile(
-      source.path,
-      useProgressiveLoading: false,
-    );
+    final document = await openPdfWithFonts(source.path);
     try {
       if (!context.mounted) return null;
       Future<OcrResult>? pendingRecognition;
