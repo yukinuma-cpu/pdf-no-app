@@ -221,12 +221,18 @@ def generate_latex_fixtures(out_dir: Path) -> dict[str, list[dict[str, Any]]]:
             "NotoSansCJKjp-Regular",
         )
 
+        # dvipdfmx rejects an absolute path after the ":n:" TTC index, so link the
+        # fonts into the working directory and refer to them by file name.
+        serif_name = "corpus-serif.ttc"
+        sans_name = "corpus-sans.ttc"
+        (uplatex_dir / serif_name).symlink_to(serif_ttc)
+        (uplatex_dir / sans_name).symlink_to(sans_ttc)
         embed_map = uplatex_dir / "embed.map"
         embed_map.write_text(
-            f"uprml-h UniJIS-UTF16-H :{serif_idx}:{serif_ttc}\n"
-            f"upgbm-h UniJIS-UTF16-H :{sans_idx}:{sans_ttc}\n"
-            f"uprml-hq UniJIS-UCS2-H :{serif_idx}:{serif_ttc}\n"
-            f"upgbm-hq UniJIS-UCS2-H :{sans_idx}:{sans_ttc}\n",
+            f"uprml-h UniJIS-UTF16-H :{serif_idx}:{serif_name}\n"
+            f"upgbm-h UniJIS-UTF16-H :{sans_idx}:{sans_name}\n"
+            f"uprml-hq UniJIS-UCS2-H :{serif_idx}:{serif_name}\n"
+            f"upgbm-hq UniJIS-UCS2-H :{sans_idx}:{sans_name}\n",
             encoding="utf-8",
         )
         _run(
