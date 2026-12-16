@@ -239,6 +239,7 @@ class GlyphPresenceTest(unittest.TestCase):
             '<document><page id="page1" width="200" height="100"><block><line><font name="F" size="10">'
             '<char quad="20 10 40 10 20 30 40 30" x="20" y="28" c="&#x6F22;"/>'
             '<char quad="40 10 45 10 40 30 45 30" x="40" y="28" c=" "/>'
+            '<char quad="195 10 215 10 195 30 215 30" x="195" y="28" c="&#xB2E4;"/>'
             '</font></line></block></page></document>'
         )
         pages = parse_stext_chars(xml)

@@ -299,7 +299,12 @@ def parse_stext_chars(xml_text: str) -> dict[int, list[tuple[str, list[float]]]]
             box = [min(xs) / pw, min(ys) / ph, max(xs) / pw, max(ys) / ph]
             if box[2] <= box[0] or box[3] <= box[1]:
                 continue
-            chars.append((c, [round(max(0.0, min(1.0, v)), 5) for v in box]))
+            clipped = [max(0.0, min(1.0, v)) for v in box]
+            area = (box[2] - box[0]) * (box[3] - box[1])
+            visible = max(0.0, clipped[2] - clipped[0]) * max(0.0, clipped[3] - clipped[1])
+            if visible < area * 0.5:
+                continue  # mostly off the page: engines clip it differently
+            chars.append((c, [round(v, 5) for v in clipped]))
         pages[index] = chars
     return pages
 
