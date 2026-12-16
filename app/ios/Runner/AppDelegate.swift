@@ -1405,11 +1405,23 @@ enum SystemFonts {
     }
   }
 
-  /// The exact face, never CoreText's substitute for an unknown name.
+  /// The exact face, never CoreText's substitute for an unknown name, and only
+  /// when its glyphs are TrueType or CFF outlines that PDFium (FreeType) can draw.
+  /// Faces stored in other outline formats are skipped so the next candidate is tried.
   private static func font(named name: String) -> CTFont? {
     let font = CTFontCreateWithName(name as CFString, 12, nil)
     let actual = CTFontCopyPostScriptName(font) as String
-    return actual == name ? font : nil
+    return actual == name && hasDrawableOutlines(font) ? font : nil
+  }
+
+  private static func hasDrawableOutlines(_ font: CTFont) -> Bool {
+    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return false }
+    let drawable: Set<UInt32> = [0x676C_7966, 0x4346_4620, 0x4346_4632] // 'glyf', 'CFF ', 'CFF2'
+    for index in 0..<CFArrayGetCount(tagArray) {
+      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
+      if drawable.contains(tag) { return true }
+    }
+    return false
   }
 
   private static func fileURL(_ font: CTFont) -> URL? {

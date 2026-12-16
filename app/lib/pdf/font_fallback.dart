@@ -163,7 +163,9 @@ const Map<String, CjkFontRequest> _knownFaces = {
   'bizudmincho': _jaSerif,
   'bizudgothic': _jaSans,
   'bizudpmincho': _jaSerif,
-  'bizudpgothic': _jaSans, 'haranoaji': _jaSans,
+  'bizudpgothic': _jaSans,
+  'haranoajimincho': _jaSerif,
+  'haranoaji': _jaSans,
   // Simplified Chinese
   'stsong': _scSerif,
   'stfangsong': _scSerif,
@@ -268,10 +270,15 @@ List<String> iosCjkFontNames(CjkFontRequest request) => switch ((
 )) {
   (CjkScript.japanese, CjkStyle.serif) => ['HiraMinProN-W3', 'HiraginoSans-W3'],
   (CjkScript.japanese, CjkStyle.sans) => ['HiraginoSans-W3', 'HiraMinProN-W3'],
-  (CjkScript.simplifiedChinese, _) => ['PingFangSC-Regular', 'STHeitiSC-Light'],
+  (CjkScript.simplifiedChinese, _) => [
+    'PingFangSC-Regular',
+    'STHeitiSC-Light',
+    'HiraginoSansGB-W3',
+  ],
   (CjkScript.traditionalChinese, _) => [
     'PingFangTC-Regular',
     'STHeitiTC-Light',
+    'HiraginoSans-W3',
   ],
   (CjkScript.korean, _) => ['AppleSDGothicNeo-Regular'],
 };
@@ -356,6 +363,8 @@ class IosCjkFontResolver implements PdfFontResolver {
         );
       } on PlatformException catch (error) {
         _logOnce('System font $name unavailable: ${error.message}');
+      } on MissingPluginException {
+        return null;
       }
     }
     _logOnce('No CJK system font found for ${query.face}');

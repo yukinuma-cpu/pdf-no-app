@@ -16,6 +16,17 @@ PdfFontQuery q(
 
 void main() {
   group('classifyCjkFont', () {
+    test('Harano Aji Mincho is serif and Harano Aji Gothic is sans', () {
+      expect(classifyCjkFont(q('HaranoAjiMincho-Regular')), (
+        script: CjkScript.japanese,
+        style: CjkStyle.serif,
+      ));
+      expect(classifyCjkFont(q('HaranoAjiGothic-Medium')), (
+        script: CjkScript.japanese,
+        style: CjkStyle.sans,
+      ));
+    });
+
     test('ReportLab CID fonts are recognised by name', () {
       expect(classifyCjkFont(q('HeiseiKakuGo-W5')), (
         script: CjkScript.japanese,
