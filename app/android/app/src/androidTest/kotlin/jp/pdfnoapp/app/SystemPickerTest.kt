@@ -15,7 +15,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 import org.junit.After
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -50,12 +50,21 @@ class SystemPickerTest {
             ?: error("No launch intent")
         context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 
-        val open = waitFor("Open PDFs.*|PDFを開く.*", 60)
-            ?: fail("Home screen did not show the open button", "home")
-        open.click()
-
         val picker = Pattern.compile("com\\.(google\\.)?android\\.documentsui")
-        assertNotNull("System picker did not appear", device.wait(Until.hasObject(By.pkg(picker)), 20_000))
+        // The home layout can still move when the banner reserves its height, so
+        // a tap may miss the button; find it again and retry until the picker shows.
+        // (Until.hasObject yields false, not null, so it needs assertTrue.)
+        var pickerShown = false
+        for (attempt in 1..3) {
+            val open = waitFor("Open PDFs.*|PDFを開く.*", 60)
+                ?: fail("Home screen did not show the open button", "home")
+            open.click()
+            if (device.wait(Until.hasObject(By.pkg(picker)), 10_000) == true) {
+                pickerShown = true
+                break
+            }
+        }
+        assertTrue("System picker did not appear", pickerShown)
         val item = findInDownloads(picker) ?: fail("Picked file not listed in Downloads", "picker")
         item.click()
         // A multi-select picker that stays open after the tap needs its confirm button.
