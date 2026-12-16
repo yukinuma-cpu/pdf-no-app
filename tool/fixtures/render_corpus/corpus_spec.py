@@ -353,7 +353,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         ),
         expects_cjk_fallback=False,
         commit_eligible=True,
-        max_bytes=DEFAULT_MAX_COMMIT_BYTES,
+        max_bytes=512 * 1024,  # six CFF CJK subsets (Sans JA bold+regular, Serif JA, SC, TC, KR)
         page_count=1,
         reference_tolerance="embedded",
         expected_fonts=(
