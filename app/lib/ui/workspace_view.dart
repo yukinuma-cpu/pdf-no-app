@@ -342,6 +342,7 @@ class WorkspacePageState extends State<WorkspacePage>
       await action();
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
+        debugPrint('$failure ${error.code}: ${error.message}');
         _notice(pdfReadMessage(l10n, error.code) ?? failure);
       }
     } catch (error) {
