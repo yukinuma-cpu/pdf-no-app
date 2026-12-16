@@ -1488,5 +1488,7 @@
         "description": "Number displayed by itself."
       }
     }
-  }
+  },
+  "openTabs": "Open tabs ({count})",
+  "tabGroupLabel": "Window {number}"
 }

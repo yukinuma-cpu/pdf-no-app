@@ -234,7 +234,7 @@ void main() {
 
     await tap(tester, open);
     await waitForPdf(2);
-    await chooseMenuItem(tester, find.byTooltip('文書の操作'), 'ページを整理');
+    await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), 'ページを整理');
     final secondPage = find.byKey(const ValueKey('organizer-page-1'));
     await waitFor(tester, secondPage.hitTestable());
     await tap(tester, secondPage.hitTestable());

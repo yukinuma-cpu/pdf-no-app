@@ -1622,5 +1622,21 @@
         "description": "Number displayed by itself."
       }
     }
+  },
+  "openTabs": "開いているタブ（{count}）",
+  "tabGroupLabel": "ウィンドウ {number}",
+  "@openTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@tabGroupLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   }
 }

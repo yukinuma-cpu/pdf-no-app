@@ -150,8 +150,8 @@ void main() {
     await waitFor(tester, resume);
     await tap(tester, resume);
     await waitFor(tester, find.text('3 / 3'));
-    expect(find.byType(InputChip), findsNWidgets(2));
-    await tap(tester, find.text('first.pdf'));
+    expect(find.byTooltip('開いているタブ（2）'), findsOneWidget);
+    await selectTab(tester, 'first.pdf');
     await waitFor(tester, find.text('1 / 3'));
     await bounded(
       tester.pumpWidget(const SizedBox.shrink()),
@@ -240,8 +240,7 @@ void main() {
     await waitForPage(1);
     await settle(tester);
 
-    expect(find.widgetWithText(InputChip, 'other.pdf'), findsOneWidget);
-    expect(find.widgetWithText(InputChip, 'view.pdf'), findsOneWidget);
+    expect(find.byTooltip('開いているタブ（2）'), findsOneWidget);
     final screenshot = await screenshots(tester);
     final viewer = tester.widget<PdfViewer>(find.byType(PdfViewer));
     final page = viewer.controller!.document.pages.first;
@@ -383,11 +382,11 @@ void main() {
     await settle(tester);
     final savedZoom = firstController.currentZoom;
 
-    await tap(tester, find.text('other.pdf'));
+    await selectTab(tester, 'other.pdf');
     await waitFor(tester, find.text('1 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(access.openHandles.values, containsAll([other.path, file.path]));
-    await tap(tester, find.text('view.pdf'));
+    await selectTab(tester, 'view.pdf');
     await waitFor(tester, find.text('3 / 3'));
     expect(find.byType(PdfViewer), findsOneWidget);
     expect(activeController(), isNot(same(firstController)));
@@ -417,20 +416,13 @@ void main() {
     expect(display.invertPages, isTrue);
     await screenshot('viewer-dark');
 
-    await tap(tester, find.byTooltip('全画面'));
+    await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), '全画面');
     await settle(tester);
-    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('ワークスペースの表示と操作'), findsNothing);
     await tap(tester, find.byTooltip('全画面を終了'));
     await settle(tester);
-    expect(find.byType(AppBar), findsOneWidget);
-    final tab = find.ancestor(
-      of: find.text('view.pdf'),
-      matching: find.byType(InputChip),
-    );
-    await tap(
-      tester,
-      find.descendant(of: tab, matching: find.byTooltip('タブを閉じる')),
-    );
+    expect(find.byTooltip('ワークスペースの表示と操作'), findsOneWidget);
+    await closeTabNamed(tester, 'view.pdf');
     await pumpUntil(
       tester,
       'release view.pdf',
@@ -687,7 +679,7 @@ void main() {
         ),
         isTrue,
       );
-      await chooseMenuItem(tester, find.byTooltip('文書の操作'), 'ページを整理');
+      await chooseMenuItem(tester, find.byTooltip('ワークスペースの表示と操作'), 'ページを整理');
 
       Finder page(int id) => find.byKey(ValueKey('organizer-page-$id'));
       await waitFor(tester, page(1).hitTestable());

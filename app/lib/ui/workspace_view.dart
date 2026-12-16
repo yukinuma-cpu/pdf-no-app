@@ -110,6 +110,11 @@ class WorkspacePageState extends State<WorkspacePage>
   Future<void> _passwordDialogs = Future.value();
   bool _returningHome = false;
   bool _fullScreen = false;
+  // Reading chrome (the one-row top bar) slides away while the page is
+  // dragged and returns on a tap, unless a screen reader is in use.
+  bool _chromeHidden = false;
+  ({int pointer, Offset start, bool moved})? _gesture;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _fileAction = false;
   final _toolbarLayout = ValueNotifier(ReaderToolbarLayout.defaults);
   bool _toolbarLayoutChanged = false;
@@ -152,7 +157,10 @@ class WorkspacePageState extends State<WorkspacePage>
 
   void _toggleFullScreen() {
     FocusScope.of(context).unfocus();
-    setState(() => _fullScreen = !_fullScreen);
+    setState(() {
+      _fullScreen = !_fullScreen;
+      _chromeHidden = false;
+    });
     _setSystemUi(_fullScreen);
   }
 
@@ -599,83 +607,8 @@ class WorkspacePageState extends State<WorkspacePage>
         if (!didPop && _fullScreen && !_fileAction) _toggleFullScreen();
       },
       child: Scaffold(
-        appBar: _fullScreen
-            ? null
-            : AppBar(
-                toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
-                    ? 112
-                    : null,
-                titleTextStyle: Theme.of(context).textTheme.titleMedium,
-                title: Text(
-                  l10n.workspace,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  IconButton(
-                    tooltip: l10n.fullScreen,
-                    icon: const Icon(Icons.fullscreen),
-                    onPressed: _fileAction ? null : _toggleFullScreen,
-                  ),
-                  PopupMenuButton<VoidCallback>(
-                    enabled: !_fileAction,
-                    tooltip: l10n.workspaceActions,
-                    onSelected: (action) => action(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: _merge, child: Text(l10n.mergePdfs)),
-                      if (reader != null && reader.pageCount > 0)
-                        PopupMenuItem(
-                          value: () => _exportImages(reader),
-                          child: Text(l10n.exportAsImages),
-                        ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.splitFocused(SplitAxis.horizontal, widget.ids),
-                        ),
-                        child: Text(l10n.splitSideBySide),
-                      ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.splitFocused(SplitAxis.vertical, widget.ids),
-                        ),
-                        child: Text(l10n.splitTopAndBottom),
-                      ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.addFloating(focused?.documentKey, widget.ids),
-                        ),
-                        child: Text(l10n.openFloatingWindow),
-                      ),
-                      for (final window in _w.floats.where(
-                        (window) => window.minimized,
-                      ))
-                        PopupMenuItem(
-                          value: () => _set(
-                            _w
-                                .updateFloating(
-                                  window.group.id,
-                                  (f) => f.copyWith(minimized: false),
-                                )
-                                .bringToFront(window.group.id),
-                          ),
-                          child: Text(
-                            l10n.restoreFloatingWindow(
-                              window.group.active == null
-                                  ? l10n.emptyWindow
-                                  : widget.documents.title(
-                                      window.group.active!.documentKey,
-                                    ),
-                            ),
-                          ),
-                        ),
-                      PopupMenuItem(
-                        value: _showDisplaySettings,
-                        child: Text(l10n.displaySettings),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+        key: _scaffoldKey,
+        endDrawer: _fullScreen ? null : _tabsDrawer(),
         body: AbsorbPointer(
           absorbing: _fileAction,
           child: SafeArea(
@@ -684,8 +617,79 @@ class WorkspacePageState extends State<WorkspacePage>
             child: Column(
               children: [
                 if (_fileAction) const LinearProgressIndicator(),
-                if (!_fullScreen && focused != null && reader != null)
-                  ValueListenableBuilder<DisplaySettings>(
+                if (!_fullScreen) _topBar(focused, reader),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => Stack(
+                      children: [
+                        Positioned.fill(child: _pane(_w.root, visible)),
+                        for (final f in _w.floats)
+                          if (!f.minimized) _floating(f, box.biggest, visible),
+                        if (_fullScreen)
+                          PositionedDirectional(
+                            end: 12,
+                            bottom: 12,
+                            child: SafeArea(
+                              child: IconButton.filledTonal(
+                                tooltip: l10n.exitFullScreen,
+                                icon: const Icon(Icons.fullscreen_exit),
+                                onPressed: _fileAction
+                                    ? null
+                                    : _toggleFullScreen,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _readerPointerMove(PointerMoveEvent event) {
+    final gesture = _gesture;
+    if (gesture == null || gesture.pointer != event.pointer || gesture.moved) {
+      return;
+    }
+    if ((event.position - gesture.start).distance < 24) return;
+    _gesture = (pointer: gesture.pointer, start: gesture.start, moved: true);
+    // Keep the bar while the keyboard is up (typing a search) or while a
+    // screen reader navigates, which needs the controls in place.
+    if (_chromeHidden ||
+        MediaQuery.accessibleNavigationOf(context) ||
+        MediaQuery.viewInsetsOf(context).bottom > 0) {
+      return;
+    }
+    setState(() => _chromeHidden = true);
+  }
+
+  void _readerPointerUp(PointerUpEvent event) {
+    final gesture = _gesture;
+    _gesture = null;
+    if (gesture == null || gesture.pointer != event.pointer) return;
+    if (!gesture.moved && _chromeHidden) {
+      setState(() => _chromeHidden = false);
+    }
+  }
+
+  /// One row: back, the reader toolbar (overflowing into its menu), the open
+  /// document's name (opens the tab list) and the workspace menu.
+  Widget _topBar(ViewState? focused, _PdfReader? reader) {
+    final hidden = _chromeHidden && !MediaQuery.accessibleNavigationOf(context);
+    final bar = Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (Navigator.canPop(context)) const BackButton(),
+          Expanded(
+            child: focused != null && reader != null
+                ? ValueListenableBuilder<DisplaySettings>(
                     key: ValueKey(focused.id),
                     valueListenable: widget.display,
                     builder: (_, display, _) =>
@@ -751,35 +755,206 @@ class WorkspacePageState extends State<WorkspacePage>
                             ),
                           ),
                         ),
-                  ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, box) => Stack(
-                      children: [
-                        Positioned.fill(child: _pane(_w.root, visible)),
-                        for (final f in _w.floats)
-                          if (!f.minimized) _floating(f, box.biggest, visible),
-                        if (_fullScreen)
-                          PositionedDirectional(
-                            end: 12,
-                            bottom: 12,
-                            child: SafeArea(
-                              child: IconButton.filledTonal(
-                                tooltip: l10n.exitFullScreen,
-                                icon: const Icon(Icons.fullscreen_exit),
-                                onPressed: _fileAction
-                                    ? null
-                                    : _toggleFullScreen,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                  )
+                : const SizedBox(height: 48),
+          ),
+          _tabsButton(focused),
+          _workspaceMenu(focused, reader),
+        ],
+      ),
+    );
+    return ClipRect(
+      child: AnimatedAlign(
+        alignment: Alignment.bottomCenter,
+        heightFactor: hidden ? 0 : 1,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        child: IgnorePointer(
+          ignoring: hidden,
+          child: ExcludeFocus(excluding: hidden, child: bar),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabsButton(ViewState? focused) {
+    final count = _w.allViews.length;
+    final title = focused == null
+        ? l10n.noTabs
+        : widget.documents.title(focused.documentKey);
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: math.max(96, MediaQuery.sizeOf(context).width * 0.32),
+      ),
+      child: Tooltip(
+        message: l10n.openTabs(count),
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+          onPressed: _fileAction
+              ? null
+              : () => _scaffoldKey.currentState?.openEndDrawer(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
+              ),
+              const SizedBox(width: 4),
+              Badge.count(count: count, child: const Icon(Icons.tab_outlined)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _workspaceMenu(ViewState? focused, _PdfReader? reader) {
+    final active = focused;
+    return PopupMenuButton<VoidCallback>(
+      enabled: !_fileAction,
+      tooltip: l10n.workspaceActions,
+      icon: const Icon(Icons.dashboard_customize_outlined),
+      onSelected: (action) => action(),
+      itemBuilder: (_) => [
+        if (active != null) ...[
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _organize(active),
+            child: Text(l10n.organizePages),
+          ),
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _processPdf(active, compress: false),
+            child: Text(l10n.impositionTitle),
+          ),
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _processPdf(active, compress: true),
+            child: Text(l10n.compressionTitle),
+          ),
+          if (Uri.tryParse(active.documentKey)?.scheme == 'file')
+            PopupMenuItem(
+              value: () => _export(active),
+              child: Text(l10n.exportPdf),
+            ),
+          const PopupMenuDivider(),
+        ],
+        PopupMenuItem(value: _merge, child: Text(l10n.mergePdfs)),
+        if (reader != null && reader.pageCount > 0)
+          PopupMenuItem(
+            value: () => _exportImages(reader),
+            child: Text(l10n.exportAsImages),
+          ),
+        PopupMenuItem(
+          value: () => _set(_w.splitFocused(SplitAxis.horizontal, widget.ids)),
+          child: Text(l10n.splitSideBySide),
+        ),
+        PopupMenuItem(
+          value: () => _set(_w.splitFocused(SplitAxis.vertical, widget.ids)),
+          child: Text(l10n.splitTopAndBottom),
+        ),
+        PopupMenuItem(
+          value: () => _set(_w.addFloating(focused?.documentKey, widget.ids)),
+          child: Text(l10n.openFloatingWindow),
+        ),
+        for (final window in _w.floats.where((window) => window.minimized))
+          PopupMenuItem(
+            value: () => _set(
+              _w
+                  .updateFloating(
+                    window.group.id,
+                    (f) => f.copyWith(minimized: false),
+                  )
+                  .bringToFront(window.group.id),
+            ),
+            child: Text(
+              l10n.restoreFloatingWindow(
+                window.group.active == null
+                    ? l10n.emptyWindow
+                    : widget.documents.title(window.group.active!.documentKey),
+              ),
             ),
           ),
+        PopupMenuItem(
+          value: _showDisplaySettings,
+          child: Text(l10n.displaySettings),
+        ),
+        PopupMenuItem(value: _toggleFullScreen, child: Text(l10n.fullScreen)),
+      ],
+    );
+  }
+
+  /// Lists every open tab, grouped by pane or floating window.
+  Widget _tabsDrawer() {
+    final groups = [
+      for (final g in _w.allGroups)
+        if (g.tabs.isNotEmpty) g,
+    ];
+    final floating = {for (final f in _w.floats) f.group.id};
+    final theme = Theme.of(context);
+    return Drawer(
+      child: SafeArea(
+        child: ListView(
+          children: [
+            ListTile(
+              title: Text(
+                l10n.openTabs(_w.allViews.length),
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            if (groups.isEmpty) ListTile(title: Text(l10n.noTabs)),
+            for (var gi = 0; gi < groups.length; gi++) ...[
+              if (groups.length > 1)
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 0),
+                  child: Text(
+                    l10n.tabGroupLabel(gi + 1),
+                    style: theme.textTheme.labelLarge,
+                  ),
+                ),
+              for (var i = 0; i < groups[gi].tabs.length; i++)
+                ListTile(
+                  selected: i == groups[gi].activeIndex,
+                  leading: Icon(
+                    i == groups[gi].activeIndex &&
+                            groups[gi].id == _w.focusedGroupId
+                        ? Icons.check
+                        : Icons.description_outlined,
+                  ),
+                  title: Text(
+                    widget.documents.title(groups[gi].tabs[i].documentKey),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () {
+                    final g = groups[gi];
+                    _scaffoldKey.currentState?.closeEndDrawer();
+                    var next = _w.activateTab(g.id, i);
+                    if (floating.contains(g.id)) {
+                      next = next
+                          .updateFloating(
+                            g.id,
+                            (f) => f.copyWith(minimized: false),
+                          )
+                          .bringToFront(g.id);
+                    }
+                    _set(next);
+                  },
+                  trailing: IconButton(
+                    tooltip: l10n.closeTab,
+                    icon: const Icon(Icons.close),
+                    onPressed: () => _close(groups[gi].tabs[i].id),
+                  ),
+                ),
+            ],
+          ],
         ),
       ),
     );
@@ -1038,68 +1213,6 @@ class WorkspacePageState extends State<WorkspacePage>
       ),
       child: Column(
         children: [
-          SizedBox(
-            height: math.max(
-              48,
-              MediaQuery.textScalerOf(context).scale(20) + 20,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (var i = 0; i < g.tabs.length; i++)
-                          ConstrainedBox(
-                            // Fit long filenames to the strip. Very narrow
-                            // panes can still scroll to the close target.
-                            constraints: BoxConstraints(
-                              maxWidth: math.max(144, constraints.maxWidth),
-                            ),
-                            child: _TabChip(
-                              label: widget.documents.title(
-                                g.tabs[i].documentKey,
-                              ),
-                              selected: i == g.activeIndex,
-                              onTap: () => _set(_w.activateTab(g.id, i)),
-                              onClose: () => _close(g.tabs[i].id),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (active != null && !_fullScreen)
-                  PopupMenuButton<VoidCallback>(
-                    tooltip: l10n.documentActions,
-                    onSelected: (action) => action(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _organize(active),
-                        child: Text(l10n.organizePages),
-                      ),
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _processPdf(active, compress: false),
-                        child: Text(l10n.impositionTitle),
-                      ),
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _processPdf(active, compress: true),
-                        child: Text(l10n.compressionTitle),
-                      ),
-                      if (Uri.tryParse(active.documentKey)?.scheme == 'file')
-                        PopupMenuItem(
-                          value: () => _export(active),
-                          child: Text(l10n.exportPdf),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
           Expanded(
             child: active == null || !visible.contains(active.id)
                 ? Center(child: Text(l10n.noTabs))
@@ -1107,7 +1220,15 @@ class WorkspacePageState extends State<WorkspacePage>
                 ? const Center(child: CircularProgressIndicator())
                 : Listener(
                     behavior: HitTestBehavior.translucent,
-                    onPointerDown: (_) {
+                    onPointerMove: _readerPointerMove,
+                    onPointerUp: _readerPointerUp,
+                    onPointerCancel: (_) => _gesture = null,
+                    onPointerDown: (event) {
+                      _gesture = (
+                        pointer: event.pointer,
+                        start: event.position,
+                        moved: false,
+                      );
                       if (focused) return;
                       _set(
                         _w.floats.any((f) => f.group.id == g.id)
@@ -1174,35 +1295,53 @@ class WorkspacePageState extends State<WorkspacePage>
       height: math.min(f.height, area.height),
       child: Material(
         elevation: 8,
-        borderRadius: BorderRadius.circular(8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: Theme.of(context).colorScheme.outline),
+        ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
+        child: Stack(
           children: [
+            Positioned.fill(child: _tabGroup(f.group, visible)),
             if (!_fullScreen)
-              GestureDetector(
-                onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
-                onPanUpdate: (d) => _set(
-                  _w.updateFloating(
-                    f.group.id,
-                    (fw) => fw.copyWith(
-                      x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(0, maxX),
-                      y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(0, maxY),
-                    ),
-                  ),
-                ),
-                child: Container(
-                  height: 48,
-                  color: Theme.of(context).colorScheme.secondaryContainer,
+              PositionedDirectional(
+                top: 4,
+                end: 4,
+                child: Material(
+                  color: Theme.of(context).colorScheme.surface
+                      .withValues(alpha: 0.85),
+                  shape: const StadiumBorder(),
+                  elevation: 2,
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(width: 8),
-                      const ExcludeSemantics(
-                        child: Icon(Icons.drag_indicator, size: 16),
+                      GestureDetector(
+                        onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
+                        onPanUpdate: (d) => _set(
+                          _w.updateFloating(
+                            f.group.id,
+                            (fw) => fw.copyWith(
+                              x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(
+                                0,
+                                maxX,
+                              ),
+                              y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(
+                                0,
+                                maxY,
+                              ),
+                            ),
+                          ),
+                        ),
+                        child: const SizedBox.square(
+                          dimension: 48,
+                          child: ExcludeSemantics(
+                            child: Icon(Icons.open_with, size: 20),
+                          ),
+                        ),
                       ),
-                      const Spacer(),
                       IconButton(
                         tooltip: l10n.minimizeWindow,
-                        iconSize: 16,
+                        iconSize: 20,
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.minimize),
                         onPressed: () {
@@ -1223,42 +1362,8 @@ class WorkspacePageState extends State<WorkspacePage>
                   ),
                 ),
               ),
-            Expanded(child: _tabGroup(f.group, visible)),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _TabChip extends StatelessWidget {
-  const _TabChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.onClose,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: InputChip(
-        padding: EdgeInsets.zero,
-        labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        deleteIconBoxConstraints: const BoxConstraints.tightFor(
-          width: 48,
-          height: 48,
-        ),
-        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        selected: selected,
-        onPressed: onTap,
-        onDeleted: onClose,
-        deleteButtonTooltipMessage: AppLocalizations.of(context).closeTab,
       ),
     );
   }
