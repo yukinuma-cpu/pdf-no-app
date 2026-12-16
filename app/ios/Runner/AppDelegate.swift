@@ -1551,15 +1551,22 @@ enum OutlineFontBuilder {
     let os = ProcessInfo.processInfo.operatingSystemVersion
     let url = dir.appendingPathComponent(
       "\(name)-\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)-v\(version).ttf")
-    if manager.isReadableFile(atPath: url.path) { return url }
+    if let size = (try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 0 {
+      return url
+    }
     guard let data = build(font, name: name) else { return nil }
     do {
       try manager.createDirectory(at: dir, withIntermediateDirectories: true)
       try data.write(to: url, options: .atomic)
-      return url
     } catch {
       return nil
     }
+    // Files from earlier OS versions or builder versions are not used again.
+    for old in (try? manager.contentsOfDirectory(atPath: dir.path)) ?? []
+    where old.hasPrefix("\(name)-") && old != url.lastPathComponent {
+      try? manager.removeItem(at: dir.appendingPathComponent(old))
+    }
+    return url
   }
 
   private struct Point {
@@ -1570,7 +1577,7 @@ enum OutlineFontBuilder {
 
   static func build(_ source: CTFont, name: String) -> Data? {
     let upem = Int(CTFontGetUnitsPerEm(source))
-    guard upem > 0 else { return nil }
+    guard upem >= 16, upem <= 16_384 else { return nil }
     // At a size of one em, CoreText's coordinates are font units.
     let font = CTFontCreateCopyWithAttributes(source, CGFloat(upem), nil, nil)
 
@@ -1579,13 +1586,13 @@ enum OutlineFontBuilder {
     var codes: [UInt32] = []
     var sourceGlyphs: [CGGlyph] = []
     for range in ranges {
-      for code in range {
-        var unit = UniChar(code)
-        var glyph: CGGlyph = 0
-        if CTFontGetGlyphsForCharacters(font, &unit, &glyph, 1), glyph != 0 {
-          codes.append(code)
-          sourceGlyphs.append(glyph)
-        }
+      // All ranges are in the BMP, so one UTF-16 unit per code point.
+      var units = range.map { UniChar($0) }
+      var glyphs = [CGGlyph](repeating: 0, count: units.count)
+      _ = CTFontGetGlyphsForCharacters(font, &units, &glyphs, units.count)
+      for (index, glyph) in glyphs.enumerated() where glyph != 0 {
+        codes.append(range.lowerBound + UInt32(index))
+        sourceGlyphs.append(glyph)
       }
     }
     guard !codes.isEmpty, codes.count < 65_000 else { return nil }
@@ -1594,33 +1601,44 @@ enum OutlineFontBuilder {
 
     let numGlyphs = codes.count + 1
     var glyf = Data()
+    glyf.reserveCapacity(sourceGlyphs.count * 400)
     var loca: [UInt32] = [0, 0] // .notdef is empty
+    loca.reserveCapacity(sourceGlyphs.count + 2)
     var hmtx = Data()
+    hmtx.reserveCapacity((sourceGlyphs.count + 1) * 4)
     hmtx.appendU16(upem / 2)
     hmtx.appendI16(0)
     var xMin = Int.max, yMin = Int.max, xMax = Int.min, yMax = Int.min
-    var maxPoints = 0, maxContours = 0, advanceMax = 0, advanceSum = 0
+    var maxPoints = 0, maxContours = 0, advanceMax = upem / 2, advanceSum = 0
     for (index, glyph) in sourceGlyphs.enumerated() {
-      let contours = outline(font, glyph)
-      let advance = max(0, Int(advances[index].width.rounded()))
-      advanceMax = max(advanceMax, advance)
-      advanceSum += advance
-      var lsb = 0
-      if !contours.isEmpty {
-        let points = contours.flatMap { $0 }
-        let gx0 = points.map(\.x).min()!, gy0 = points.map(\.y).min()!
-        let gx1 = points.map(\.x).max()!, gy1 = points.map(\.y).max()!
-        xMin = min(xMin, gx0); yMin = min(yMin, gy0); xMax = max(xMax, gx1); yMax = max(yMax, gy1)
-        maxPoints = max(maxPoints, points.count)
-        maxContours = max(maxContours, contours.count)
-        lsb = gx0
-        glyf.append(encode(contours, bounds: (gx0, gy0, gx1, gy1)))
+      // CoreText objects made per glyph are released as we go, not at the end.
+      autoreleasepool {
+        let contours = outline(font, glyph)
+        let advance = min(max(0, Int(advances[index].width.rounded())), 0xFFFF)
+        advanceMax = max(advanceMax, advance)
+        advanceSum += advance
+        var lsb = 0
+        if !contours.isEmpty {
+          var gx0 = Int.max, gy0 = Int.max, gx1 = Int.min, gy1 = Int.min, count = 0
+          for contour in contours {
+            for p in contour {
+              gx0 = min(gx0, p.x); gy0 = min(gy0, p.y); gx1 = max(gx1, p.x); gy1 = max(gy1, p.y)
+            }
+            count += contour.count
+          }
+          xMin = min(xMin, gx0); yMin = min(yMin, gy0); xMax = max(xMax, gx1); yMax = max(yMax, gy1)
+          maxPoints = max(maxPoints, count)
+          maxContours = max(maxContours, contours.count)
+          lsb = gx0
+          encode(contours, bounds: (gx0, gy0, gx1, gy1), into: &glyf)
+        }
+        loca.append(UInt32(glyf.count))
+        hmtx.appendU16(advance)
+        hmtx.appendI16(lsb)
       }
-      loca.append(UInt32(glyf.count))
-      hmtx.appendU16(advance)
-      hmtx.appendI16(lsb)
     }
-    if xMin == Int.max { xMin = 0; yMin = 0; xMax = 0; yMax = 0 }
+    // No outlines at all (a bitmap-only face): nothing PDFium could draw.
+    guard !glyf.isEmpty else { return nil }
     let ascent = Int(CTFontGetAscent(font).rounded())
     let descent = Int(CTFontGetDescent(font).rounded())
 
@@ -1720,8 +1738,10 @@ enum OutlineFontBuilder {
     var contours: [[Point]] = []
     var current: [Point] = []
     var last = CGPoint.zero
+    // Within the Int16 range of glyf coordinates and of their deltas.
     func point(_ p: CGPoint, _ on: Bool) -> Point {
-      Point(x: Int(p.x.rounded()), y: Int(p.y.rounded()), on: on)
+      func clamp(_ v: CGFloat) -> Int { Int(min(max(v.rounded(), -16_000), 16_000)) }
+      return Point(x: clamp(p.x), y: clamp(p.y), on: on)
     }
     func finish() {
       if current.count > 1, let first = current.first, let end = current.last,
@@ -1768,8 +1788,7 @@ enum OutlineFontBuilder {
     return contours
   }
 
-  private static func encode(_ contours: [[Point]], bounds: (Int, Int, Int, Int)) -> Data {
-    var data = Data()
+  private static func encode(_ contours: [[Point]], bounds: (Int, Int, Int, Int), into data: inout Data) {
     data.appendI16(contours.count)
     data.appendI16(bounds.0); data.appendI16(bounds.1); data.appendI16(bounds.2); data.appendI16(bounds.3)
     var end = -1
@@ -1807,7 +1826,6 @@ enum OutlineFontBuilder {
     data.append(xs)
     data.append(ys)
     while data.count % 4 != 0 { data.append(0) }
-    return data
   }
 
   /// Format 4 for (3,1) when it fits, and format 12 for (3,10).
@@ -1830,7 +1848,7 @@ enum OutlineFontBuilder {
     }
     let segCount = runs.count + 1
     var format4: Data?
-    if 16 + segCount * 8 < 0xFFFF {
+    if 16 + segCount * 8 <= 0xFFFF {
       var f = Data()
       f.appendU16(4)
       f.appendU16(16 + segCount * 8)
@@ -1849,13 +1867,13 @@ enum OutlineFontBuilder {
       for _ in 0...runs.count { f.appendU16(0) }
       format4 = f
     }
+    // (3,1) takes format 4 only; without one, just (3,10) with format 12.
     var out = Data()
     out.appendU16(0)
-    out.appendU16(2)
-    let headerSize = 4 + 2 * 8
-    let offset4 = headerSize
+    out.appendU16(format4 == nil ? 1 : 2)
+    let headerSize = 4 + (format4 == nil ? 1 : 2) * 8
     let offset12 = headerSize + (format4?.count ?? 0)
-    out.appendU16(3); out.appendU16(1); out.appendU32(UInt32(format4 == nil ? offset12 : offset4))
+    if format4 != nil { out.appendU16(3); out.appendU16(1); out.appendU32(UInt32(headerSize)) }
     out.appendU16(3); out.appendU16(10); out.appendU32(UInt32(offset12))
     if let format4 { out.append(format4) }
     out.append(format12)
