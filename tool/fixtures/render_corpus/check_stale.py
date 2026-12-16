@@ -48,6 +48,18 @@ def _normalize_fonts(fonts: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
     return sorted(sigs)
 
 
+def _compare_glyphs(
+    fid: str, pnum: int, regen: list[list[Any]], committed: list[list[Any]], ink_tol: float
+) -> list[str]:
+    """Per-character reference ink must match the committed manifest."""
+    if [g[0] for g in regen] != [g[0] for g in committed]:
+        return [f"{fid} p.{pnum}: checked characters differ ({len(committed)} committed, {len(regen)} regenerated)"]
+    for r, c in zip(regen, committed):
+        if any(abs(a - b) > 0.002 for a, b in zip(r[1:5], c[1:5])) or abs(r[5] - c[5]) > ink_tol:
+            return [f"{fid} p.{pnum}: glyph {r[0]!r} box/ink changed (committed={c[1:]}, regenerated={r[1:]})"]
+    return []
+
+
 def compare_manifests(
     regenerated: dict[str, Any],
     committed: dict[str, Any],
@@ -130,6 +142,8 @@ def compare_manifests(
                         f"{fid} p.{pnum}: ink grid drifted by {max_delta:.4f} > {grid_tol} "
                         f"at tile {worst_cell}"
                     )
+
+            diffs.extend(_compare_glyphs(fid, pnum, rp.get("glyphs", []), cp.get("glyphs", []), region_tol))
 
             r_regs = {r["name"]: r for r in rp.get("regions", [])}
             c_regs = {r["name"]: r for r in cp.get("regions", [])}

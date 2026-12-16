@@ -44,6 +44,7 @@ from ink_metrics import (  # noqa: E402
     compare_references,
     compute_ink_grid,
     compute_region_ink,
+    RgbPixels,
     glyph_ink,
     parse_stext_chars,
 )
@@ -78,7 +79,8 @@ def _sorted_page_pngs(directory: Path, prefix: str) -> list[Path]:
 
 def render_with_poppler(pdf_path: Path, out_dir: Path, dpi: int = REFERENCE_DPI) -> list[Path]:
     prefix = out_dir / "poppler"
-    _run(["pdftoppm", "-png", "-r", str(dpi), str(pdf_path), str(prefix)])
+    # -cropbox: draw the visible page area, like MuPDF and PDFium.
+    _run(["pdftoppm", "-png", "-cropbox", "-r", str(dpi), str(pdf_path), str(prefix)])
     pages = _sorted_page_pngs(out_dir, "poppler")
     if not pages:
         raise RuntimeError(f"pdftoppm produced no PNGs for {pdf_path}")
@@ -115,9 +117,10 @@ def measure_glyphs(
     min_share = RECOMMENDED_COMPARATOR_DEFAULTS["glyph_min_share"]
     glyphs: list[list[Any]] = []
     disagreements: list[str] = []
+    pop_px, mu_px = RgbPixels(pop_img), RgbPixels(mu_img)
     for c, box in chars:
-        p_ink = glyph_ink(pop_img, box)
-        m_ink = glyph_ink(mu_img, box)
+        p_ink = glyph_ink(pop_px, box)
+        m_ink = glyph_ink(mu_px, box)
         hi, lo = max(p_ink, m_ink), min(p_ink, m_ink)
         if hi < min_ref:
             continue  # too small or too faint to measure at reference resolution

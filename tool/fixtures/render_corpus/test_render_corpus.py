@@ -234,6 +234,34 @@ class GlyphPresenceTest(unittest.TestCase):
         blank, _ = _glyph_line(blank_index=0, band=(250, 230, 160))
         self.assertEqual(glyph_ink(blank, boxes[0]), 0.0)
 
+    def test_missing_glyph_on_band_with_white_edge_is_not_counted_as_ink(self) -> None:
+        # A 1 px white line on the box edge must not become the background,
+        # or the whole tinted band would count as ink and hide the missing glyph.
+        blank, boxes = _glyph_line(blank_index=0, band=(254, 243, 199))
+        ImageDraw.Draw(blank).line([(20, 30), (60, 30)], fill=(255, 255, 255))
+        self.assertLess(glyph_ink(blank, boxes[0]), 0.05)
+
+    def test_white_glyph_on_dark_band_is_ink_and_its_absence_is_not(self) -> None:
+        img = Image.new("RGB", (400, 100), (30, 58, 138))
+        box = [20 / 400, 30 / 100, 60 / 400, 70 / 100]
+        self.assertEqual(glyph_ink(img, box), 0.0)
+        ImageDraw.Draw(img).rectangle([24, 34, 56, 66], outline=(255, 255, 255), width=3)
+        self.assertGreater(glyph_ink(img, box), 0.1)
+
+    def test_box_on_the_last_pixel_column_stays_in_bounds(self) -> None:
+        img = Image.new("RGB", (40, 10), (255, 255, 255))
+        self.assertEqual(glyph_ink(img, [1.0, 1.0, 1.0, 1.0]), 0.0)
+
+    def test_parse_stext_chars_drops_forbidden_control_character_references(self) -> None:
+        xml = (
+            '<document><page id="page1" width="200" height="100"><block><line><font name="F" size="10">'
+            '<char quad="20 10 40 10 20 30 40 30" x="20" y="28" c="&#x1;"/>'
+            '<char quad="40 10 60 10 40 30 60 30" x="40" y="28" c="A"/>'
+            '</font></line></block></page></document>'
+        )
+        pages = parse_stext_chars(xml)
+        self.assertEqual([c for c, _ in pages[1]], ["A"])
+
     def test_parse_stext_chars_normalizes_quads_and_skips_spaces(self) -> None:
         xml = (
             '<document><page id="page1" width="200" height="100"><block><line><font name="F" size="10">'

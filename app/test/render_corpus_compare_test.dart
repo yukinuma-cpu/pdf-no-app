@@ -97,6 +97,21 @@ void main() {
       expect(failures, hasLength(1));
       expect(failures.single, startsWith('glyph(字 at 0.350'));
     });
+
+    test('a white edge pixel on a band is not taken as the background', () {
+      const w = 40, h = 40;
+      final rgb = Uint8List(w * h * 3);
+      for (var i = 0; i < w * h; i++) {
+        rgb.setAll(i * 3, const [254, 243, 199]);
+      }
+      rgb.fillRange(0, w * 3, 255); // 1 px white line along the top edge
+      expect(glyphInk(RgbImage(w, h, rgb), [0, 0, 1, 1]), lessThan(0.05));
+    });
+
+    test('a box on the last pixel stays in bounds', () {
+      final img = RgbImage(4, 4, Uint8List(48)..fillRange(0, 48, 255));
+      expect(glyphInk(img, [1, 1, 1, 1]), 0);
+    });
   });
   test('an intact render passes', () {
     expect(compareWithReference(page(), ref, defaults), isEmpty);

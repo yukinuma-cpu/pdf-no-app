@@ -92,28 +92,27 @@ double regionInk(
 /// Ink fraction inside one character box, against the box's own background.
 ///
 /// Mirrors `glyph_ink` in tool/fixtures/render_corpus/ink_metrics.py: the
-/// background is the box's lightest pixel (largest R+G+B, first in row-major
-/// order) and ink is any channel differing from it by [threshold].
+/// background is the median pixel of the box outline (ordered by R+G+B, then
+/// row-major position) and ink is any channel differing from it by [threshold].
 double glyphInk(RgbImage img, List<num> bbox, {int threshold = 48}) {
-  final x0 = (bbox[0] * img.width).floor().clamp(0, img.width);
-  final y0 = (bbox[1] * img.height).floor().clamp(0, img.height);
+  final x0 = (bbox[0] * img.width).floor().clamp(0, img.width - 1);
+  final y0 = (bbox[1] * img.height).floor().clamp(0, img.height - 1);
   final x1 = math.max(x0 + 1, (bbox[2] * img.width).ceil().clamp(0, img.width));
   final y1 = math.max(
     y0 + 1,
     (bbox[3] * img.height).ceil().clamp(0, img.height),
   );
-  var best = -1;
-  var bg = const [255, 255, 255];
+  final outline = <(int, int)>[]; // (R+G+B, offset)
   for (var y = y0; y < y1; y++) {
     for (var x = x0; x < x1; x++) {
+      if (y != y0 && y != y1 - 1 && x != x0 && x != x1 - 1) continue;
       final o = (y * img.width + x) * 3;
-      final s = img.rgb[o] + img.rgb[o + 1] + img.rgb[o + 2];
-      if (s > best) {
-        best = s;
-        bg = [img.rgb[o], img.rgb[o + 1], img.rgb[o + 2]];
-      }
+      outline.add((img.rgb[o] + img.rgb[o + 1] + img.rgb[o + 2], o));
     }
   }
+  outline.sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
+  final o = outline[outline.length ~/ 2].$2;
+  final bg = [img.rgb[o], img.rgb[o + 1], img.rgb[o + 2]];
   final ink = _inkInBox(img, x0, y0, x1, y1, bg, threshold);
   return (ink * 10000).roundToDouble() / 10000;
 }

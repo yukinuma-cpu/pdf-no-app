@@ -8,6 +8,7 @@ bit-for-bit on tile boundaries, alpha compositing, and ink thresholding.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Sequence
 
 from PIL import Image
@@ -239,36 +240,46 @@ def average_grids(
     ]
 
 
+class RgbPixels:
+    """An image as packed 8-bit RGB bytes, converted once for many glyph boxes."""
+
+    def __init__(self, image: Image.Image):
+        rgb = composite_over_background(image)
+        self.width, self.height = rgb.size
+        self.data = rgb.tobytes()
+
+
 def glyph_ink(
-    image: Image.Image,
+    image: Image.Image | RgbPixels,
     bbox: Sequence[float],
     ink_delta: int = int(RECOMMENDED_COMPARATOR_DEFAULTS["glyph_ink_delta"]),
 ) -> float:
     """Ink fraction inside one character box, against the box's own background.
 
-    The background is the box's lightest pixel (largest R+G+B, first in
-    row-major order), so text on a tinted band is measured like text on
-    white. A pixel is ink when any channel differs from it by ``ink_delta``.
+    The background is the median pixel of the box's outline (pixels ordered by
+    R+G+B, then row-major position), so text on a tinted band, white text on a
+    dark band, a 1 px white edge on a band, and a glyph that touches the box
+    middle are all measured against the surrounding colour. A pixel is ink when
+    any channel differs from it by ``ink_delta``.
     Mirrored by ``glyphInk`` in app/integration_test/render_corpus_compare.dart.
     """
-    rgb = composite_over_background(image)
-    width, height = rgb.size
-    data = rgb.tobytes()
-    x0 = max(0, min(width, math.floor(bbox[0] * width)))
-    y0 = max(0, min(height, math.floor(bbox[1] * height)))
+    px = image if isinstance(image, RgbPixels) else RgbPixels(image)
+    width, height, data = px.width, px.height, px.data
+    x0 = max(0, min(width - 1, math.floor(bbox[0] * width)))
+    y0 = max(0, min(height - 1, math.floor(bbox[1] * height)))
     x1 = max(x0 + 1, min(width, math.ceil(bbox[2] * width)))
     y1 = max(y0 + 1, min(height, math.ceil(bbox[3] * height)))
-    best = -1
-    bg = (255, 255, 255)
+    outline: list[tuple[int, int]] = []  # (R+G+B, offset)
     for y in range(y0, y1):
         for x in range(x0, x1):
+            if y not in (y0, y1 - 1) and x not in (x0, x1 - 1):
+                continue
             off = (y * width + x) * 3
-            s = data[off] + data[off + 1] + data[off + 2]
-            if s > best:
-                best = s
-                bg = (data[off], data[off + 1], data[off + 2])
+            outline.append((data[off] + data[off + 1] + data[off + 2], off))
+    outline.sort()
+    off = outline[len(outline) // 2][1]
+    bg = (data[off], data[off + 1], data[off + 2])
     return round(_count_ink_in_box(data, width, x0, y0, x1, y1, bg, ink_delta), 4)
-
 
 def parse_stext_chars(xml_text: str) -> dict[int, list[tuple[str, list[float]]]]:
     """Character boxes per page from ``mutool draw -F stext`` output.
@@ -279,6 +290,9 @@ def parse_stext_chars(xml_text: str) -> dict[int, list[tuple[str, list[float]]]]
     """
     import xml.etree.ElementTree as ET
 
+    # MuPDF writes control characters (e.g. from fonts without ToUnicode) as
+    # character references that XML 1.0 forbids.
+    xml_text = re.sub(r"&#(x0*(?:[0-8bcef]|1[0-9a-f])|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));", "", xml_text, flags=re.I)
     root = ET.fromstring(xml_text)
     pages: dict[int, list[tuple[str, list[float]]]] = {}
     for index, page in enumerate(root.iter("page"), start=1):
@@ -319,10 +333,11 @@ def compare_glyphs(
     Each glyph entry is ``[char, x0, y0, x1, y1, ref_ink]``.
     """
     failures: list[str] = []
+    px = RgbPixels(app_image)
     for c, gx0, gy0, gx1, gy1, ref_ink in glyphs:
         if ref_ink < cfg["glyph_min_ref_ink"]:
             continue
-        app_ink = glyph_ink(app_image, (gx0, gy0, gx1, gy1), int(cfg["glyph_ink_delta"]))
+        app_ink = glyph_ink(px, (gx0, gy0, gx1, gy1), int(cfg["glyph_ink_delta"]))
         if app_ink < ref_ink * cfg["glyph_min_share"]:
             failures.append(
                 f"glyph({c!r} at {gx0:.3f},{gy0:.3f}): app={app_ink:.4f} < "
