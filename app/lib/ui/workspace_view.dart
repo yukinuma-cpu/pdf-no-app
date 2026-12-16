@@ -25,6 +25,7 @@ import '../workspace/workspace.dart';
 import 'page_layout.dart';
 import 'pdf_password.dart';
 import 'reader_toolbar.dart';
+import '../pdf/font_fallback.dart';
 
 typedef PdfDirectionReader = Future<String?> Function({required String path});
 
@@ -341,6 +342,7 @@ class WorkspacePageState extends State<WorkspacePage>
       await action();
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
+        debugPrint('$failure ${error.code}: ${error.message}');
         _notice(pdfReadMessage(l10n, error.code) ?? failure);
       }
     } catch (error) {
@@ -1468,6 +1470,24 @@ class _DocumentViewState extends State<_DocumentView> {
     ),
     pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
   );
+  PdfDocumentRef? _documentRef;
+
+  // PdfViewer reopens a document after missing fonts load only while it still
+  // shows the same PdfDocumentRef instance (refs compare by identity), so the
+  // ref is kept across rebuilds and replaced only when its key changes.
+  PdfDocumentRef _documentRefFor(String localPath) {
+    final ref = _viewerDocumentRef(
+      localPath,
+      widget.password,
+      widget.revision,
+      widget.openPdf,
+      widget.requestPassword,
+    );
+    final current = _documentRef;
+    if (current != null && current.key == ref.key) return current;
+    return _documentRef = ref;
+  }
+
   bool _restoring = true;
   bool _layoutJumpPending = false;
   bool _positionQueued = false;
@@ -1692,14 +1712,9 @@ class _DocumentViewState extends State<_DocumentView> {
                   ? _invertedPages
                   : _originalPages,
               child: PdfViewer(
-                _viewerDocumentRef(
-                  localPath,
-                  widget.password,
-                  widget.revision,
-                  widget.openPdf,
-                  widget.requestPassword,
-                ),
+                _documentRefFor(localPath),
                 controller: _controller,
+                fontManager: appPdfFontManager,
                 initialPageNumber: _initialPage,
                 params: _params,
               ),

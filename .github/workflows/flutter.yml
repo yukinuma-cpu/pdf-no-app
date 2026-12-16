@@ -168,6 +168,17 @@ jobs:
         with:
           generate-licenses: 'true'
           save-cache: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Use the fixed debug signing key
+        # 実機へ adb install -r で上書き更新できるよう、debug APK の署名を毎回同じ鍵にする。
+        # debug 専用の鍵で、リリース（upload）署名とは無関係。Secret が無い場合（fork 等）は既定の使い捨て鍵のまま。
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "debug keystore restored"
+          fi
       - run: flutter build apk --debug
       - name: Android native unit tests (JUnit)
         working-directory: app/android

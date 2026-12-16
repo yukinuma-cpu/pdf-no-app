@@ -18,6 +18,7 @@ import 'page_organizer.dart';
 import 'pdf_action_messages.dart';
 import 'pdf_password_protection.dart';
 import 'pdf_save_options.dart';
+import '../pdf/font_fallback.dart';
 
 Future<void> exportSplitPdfs(
   BuildContext context,
@@ -214,10 +215,7 @@ Future<OrganizerResult?> organizePdf(
     }
 
     await pdfrxFlutterInitialize();
-    final preview = document = await PdfDocument.openFile(
-      source.path,
-      useProgressiveLoading: false,
-    );
+    final preview = document = await openPdfWithFonts(source.path);
     if (count == 0 || preview.pages.length != count) {
       throw StateError('The editor and preview disagree on the page count.');
     }
@@ -400,10 +398,7 @@ Future<OrganizerResult?> organizePdf(
           },
           onCrop: (context, index) async {
             await saveEdits();
-            final snapshot = await PdfDocument.openFile(
-              editedPath,
-              useProgressiveLoading: false,
-            );
+            final snapshot = await openPdfWithFonts(editedPath);
             try {
               if (!context.mounted) {
                 return null;
