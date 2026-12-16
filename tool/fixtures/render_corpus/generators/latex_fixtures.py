@@ -229,10 +229,12 @@ def generate_latex_fixtures(out_dir: Path) -> dict[str, list[dict[str, Any]]]:
         (uplatex_dir / sans_name).symlink_to(sans_ttc)
         embed_map = uplatex_dir / "embed.map"
         embed_map.write_text(
-            f"uprml-h UniJIS-UTF16-H :{serif_idx}:{serif_name}\n"
-            f"upgbm-h UniJIS-UTF16-H :{sans_idx}:{sans_name}\n"
-            f"uprml-hq UniJIS-UCS2-H :{serif_idx}:{serif_name}\n"
-            f"upgbm-hq UniJIS-UCS2-H :{sans_idx}:{sans_name}\n",
+            # Noto CJK TTCs use the Adobe-Identity-0 ROS, which the Adobe-Japan1
+            # CMaps reject; upLaTeX emits Unicode, so map through the font cmap.
+            f"uprml-h unicode :{serif_idx}:{serif_name}\n"
+            f"upgbm-h unicode :{sans_idx}:{sans_name}\n"
+            f"uprml-hq unicode :{serif_idx}:{serif_name}\n"
+            f"upgbm-hq unicode :{sans_idx}:{sans_name}\n",
             encoding="utf-8",
         )
         _run(
