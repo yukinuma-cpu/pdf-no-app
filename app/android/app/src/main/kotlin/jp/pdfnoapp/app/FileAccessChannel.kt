@@ -13,7 +13,9 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.DocumentsContract.Document
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -660,7 +662,7 @@ internal class FileAccessChannel(
                 if (cursor.moveToFirst()) {
                     val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
+                    if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: mediaStoreName(uri, signal) ?: name
                     if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
                         size = cursor.getLong(sizeIndex).takeIf { it >= 0 }
                     }
@@ -739,7 +741,7 @@ internal class FileAccessChannel(
             if (cursor.moveToFirst()) {
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: name
+                if (nameIndex >= 0) name = cursor.getString(nameIndex) ?: mediaStoreName(uri, null) ?: name
                 if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
                     size = cursor.getLong(sizeIndex).takeIf { it >= 0 }
                 }
@@ -748,6 +750,24 @@ internal class FileAccessChannel(
         return mapOf("documentKey" to uri.toString(), "displayName" to name, "size" to size)
     }
 
+    // Android 9's MediaStore leaves _display_name empty for files its scanner
+    // indexed (e.g. PDFs in Download), so a PDF opened from a file manager
+    // through a content://media URI was named by its numeric row id. The
+    // title column still holds the file name without its extension.
+    private fun mediaStoreName(uri: Uri, signal: CancellationSignal?): String? {
+        if (uri.authority != MediaStore.AUTHORITY) return null
+        val title = runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.TITLE), null, null, null, signal)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val extension = resolver.getType(uri)
+            ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        return if (extension == null || title.endsWith(".$extension", ignoreCase = true)) {
+            title
+        } else {
+            "$title.$extension"
+        }
+    }
     private fun requireGrant(uri: Uri, write: Boolean = false) {
         if (uri.scheme != "content" || resolver.persistedUriPermissions.none {
                 it.uri == uri && it.isReadPermission && (!write || it.isWritePermission)
