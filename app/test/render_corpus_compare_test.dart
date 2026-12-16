@@ -141,4 +141,121 @@ void main() {
     );
     expect(img.rgb, [30, 20, 10, 255, 255, 255]);
   });
+
+  group('colour fidelity (mirrors fidelity_metrics.py)', () {
+    RgbImage solid(int w, int h, List<int> c) {
+      final rgb = Uint8List(w * h * 3);
+      for (var i = 0; i < rgb.length; i += 3) {
+        rgb[i] = c[0];
+        rgb[i + 1] = c[1];
+        rgb[i + 2] = c[2];
+      }
+      return RgbImage(w, h, rgb);
+    }
+
+    test('tile edges match Python', () {
+      expect(tileEdges(100, 24), [0, 25, 50, 75, 100]);
+      expect(tileEdges(10, 24), [0, 10]);
+      final edges = tileEdges(1754, 24);
+      expect([edges.first, edges.last, edges.length - 1], [0, 1754, 73]);
+    });
+
+    test('tile means round half up like Python', () {
+      final img = RgbImage(2, 1, Uint8List.fromList([0, 10, 255, 1, 11, 254]));
+      final grid = colorGrid(img, 24);
+      expect([grid.rows, grid.cols], [1, 1]);
+      expect(grid.rgb, [1, 11, 255]);
+    });
+
+    test('hex grids decode', () {
+      expect(decodeHexGrid('000fff80'), [0, 15, 255, 128]);
+    });
+
+    test('identical colours pass, a wrong fill fails', () {
+      final ref = colorGrid(solid(48, 48, [255, 230, 150]), 24).rgb;
+      expect(
+        compareColorGrid(
+          'page',
+          2,
+          ref,
+          ref,
+          ref,
+          baseTolerance: 28,
+          referenceGain: 1,
+        ),
+        isEmpty,
+      );
+      final wrong = colorGrid(solid(48, 48, [150, 200, 255]), 24).rgb;
+      final failures = compareColorGrid(
+        'page',
+        2,
+        wrong,
+        ref,
+        ref,
+        baseTolerance: 28,
+        referenceGain: 1,
+      );
+      expect(failures, hasLength(4));
+      expect(failures.first, contains('tile(0,0)'));
+    });
+
+    test('reference disagreement widens the tolerance', () {
+      expect(
+        compareColorGrid(
+          'page',
+          1,
+          [100, 100, 100],
+          [140, 100, 100],
+          [140, 100, 100],
+          baseTolerance: 28,
+          referenceGain: 1,
+        ),
+        hasLength(1),
+      );
+      expect(
+        compareColorGrid(
+          'page',
+          1,
+          [100, 100, 100],
+          [140, 100, 100],
+          [110, 100, 100],
+          baseTolerance: 28,
+          referenceGain: 1,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('page and zoom comparisons read the manifest entry', () {
+      final app = solid(48, 24, [255, 255, 255]);
+      final entry = <String, dynamic>{
+        'name': 'r',
+        'tile_px': 24,
+        'rows': 1,
+        'cols': 2,
+        'poppler': 'ffffff000000',
+        'mupdf': 'ffffff000000',
+      };
+      const metric = {
+        'fidelity_base_tolerance': 28,
+        'fidelity_reference_gain': 1.0,
+        'zoom_base_tolerance': 32,
+        'zoom_reference_gain': 1.0,
+      };
+      // The second tile should be black (a missing chart bar, say).
+      expect(comparePageFidelity(app, entry, metric), hasLength(1));
+      expect(
+        compareZoomFidelity(app, entry, metric).single,
+        startsWith('zoom r tile(0,1)'),
+      );
+      expect(
+        compareZoomFidelity(
+          solid(24, 24, [255, 255, 255]),
+          entry,
+          metric,
+        ).single,
+        contains('colour grid 1x1 != reference 1x2'),
+      );
+    });
+  });
 }

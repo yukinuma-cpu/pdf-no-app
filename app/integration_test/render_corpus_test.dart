@@ -1,6 +1,9 @@
 // Renders every PDF of the render corpus with the app's PDF stack (PDFium with
-// the app font fallback) and compares the result with Poppler/MuPDF reference
-// ink (tool/fixtures/render_corpus). A page that opens but loses its text fails.
+// the app font fallback) and compares the result with Poppler/MuPDF references
+// (tool/fixtures/render_corpus): ink per tile, region and character, so a page
+// that opens but loses its text fails; and, for fixtures with embedded fonts,
+// the colour of every tile of the page and of magnified regions (fills,
+// borders, transparency, clipping, images, charts, equations).
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,12 +15,18 @@ import 'package:pdfrx/pdfrx.dart';
 import 'render_corpus_compare.dart';
 import 'render_corpus_data.g.dart';
 
+/// Renders the page at [fullWidth] x [fullHeight] pixels, or only the part
+/// [x], [y], [width], [height] of it (a magnified region).
 Future<RgbImage> _renderPage(
   String path,
   int pageNumber,
   int width,
-  int height,
-) async {
+  int height, {
+  int x = 0,
+  int y = 0,
+  int? fullWidth,
+  int? fullHeight,
+}) async {
   for (var attempt = 0; attempt < 2; attempt++) {
     final document = await PdfDocument.openFile(
       path,
@@ -31,10 +40,12 @@ Future<RgbImage> _renderPage(
     try {
       final page = document.pages[pageNumber - 1];
       final image = await page.render(
+        x: x,
+        y: y,
         width: width,
         height: height,
-        fullWidth: width.toDouble(),
-        fullHeight: height.toDouble(),
+        fullWidth: (fullWidth ?? width).toDouble(),
+        fullHeight: (fullHeight ?? height).toDouble(),
         backgroundColor: 0xffffffff,
       );
       if (image == null) throw StateError('render failed: $path p$pageNumber');
@@ -67,6 +78,8 @@ void main() {
       manifest['recommended_comparator_defaults'] as Map<String, dynamic>;
   final threshold =
       (manifest['ink_metric'] as Map)['ink_delta_threshold'] as int;
+  final fidelityMetric =
+      manifest['fidelity_metric'] as Map<String, dynamic>? ?? const {};
 
   for (final fixture
       in (manifest['fixtures'] as List).cast<Map<String, dynamic>>()) {
@@ -100,11 +113,36 @@ void main() {
           defaults,
           threshold: threshold,
         );
+        final fidelity = page['fidelity'] as Map<String, dynamic>?;
+        var zooms = 0;
+        if (fidelity != null) {
+          failures.addAll(comparePageFidelity(image, fidelity, fidelityMetric));
+          for (final zoom
+              in (fidelity['zoom'] as List).cast<Map<String, dynamic>>()) {
+            final box = (zoom['box_px'] as List).cast<int>();
+            final full = (zoom['full_px'] as List).cast<int>();
+            final region = await tester.runAsync(
+              () => _renderPage(
+                file.path,
+                number,
+                box[2] - box[0],
+                box[3] - box[1],
+                x: box[0],
+                y: box[1],
+                fullWidth: full[0],
+                fullHeight: full[1],
+              ),
+            );
+            failures.addAll(compareZoomFidelity(region!, zoom, fidelityMetric));
+            zooms++;
+          }
+        }
         // Timing and RSS go to the log for the fallback cost report (#262).
         // ignore: avoid_print
         print(
           '[render-corpus] $id p$number ${watch.elapsedMilliseconds}ms '
-          'rss=${ProcessInfo.currentRss ~/ (1024 * 1024)}MB failures=${failures.length}',
+          'rss=${ProcessInfo.currentRss ~/ (1024 * 1024)}MB '
+          'fidelity=${fidelity != null} zoom=$zooms failures=${failures.length}',
         );
         expect(
           failures,

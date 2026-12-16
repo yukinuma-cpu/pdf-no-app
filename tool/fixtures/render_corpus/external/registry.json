@@ -1,0 +1,75 @@
+[
+  {
+    "id": "ext_gsheets_grid_chart",
+    "file": "gsheets_grid_chart.pdf",
+    "producer_label": "Google Sheets PDF export (from office/make_excel_fixture.ps1 workbook)",
+    "expects_cjk_fallback": false,
+    "reference_tolerance": "embedded",
+    "fidelity": true,
+    "pages": [
+      {
+        "page_number": 1,
+        "regions": [],
+        "zoom": [
+          {"name": "header_borders_conditional", "bbox": [0.075, 0.105, 0.64, 0.245]},
+          {"name": "clipped_text", "bbox": [0.075, 0.25, 0.22, 0.29]},
+          {"name": "merged_aligned_rotated", "bbox": [0.075, 0.285, 0.52, 0.425]},
+          {"name": "border_styles_patterns", "bbox": [0.075, 0.425, 0.64, 0.525]},
+          {"name": "shapes_transparency_alpha_image", "bbox": [0.075, 0.52, 0.66, 0.67]},
+          {"name": "cropped_rotated_image", "bbox": [0.45, 0.65, 0.64, 0.76]}
+        ]
+      },
+      {
+        "page_number": 2,
+        "regions": [],
+        "zoom": [
+          {"name": "column_chart", "bbox": [0.075, 0.2, 0.425, 0.455]},
+          {"name": "line_chart", "bbox": [0.425, 0.2, 0.775, 0.455]},
+          {"name": "pie_chart", "bbox": [0.075, 0.45, 0.425, 0.715]},
+          {"name": "area_chart_transparent", "bbox": [0.425, 0.45, 0.775, 0.715]},
+          {"name": "scatter_log_axis", "bbox": [0.075, 0.71, 0.775, 0.925]}
+        ]
+      },
+      {"page_number": 3, "regions": []}
+    ]
+  },
+  {
+    "id": "ext_gdocs_table_math",
+    "file": "gdocs_table_math.pdf",
+    "producer_label": "Google Docs PDF export (from office/make_word_fixture.ps1 document)",
+    "expects_cjk_fallback": false,
+    "reference_tolerance": "embedded",
+    "fidelity": true,
+    "pages": [
+      {
+        "page_number": 1,
+        "regions": [],
+        "zoom": [
+          {"name": "text_marks_paragraph_border", "bbox": [0.085, 0.148, 0.92, 0.203]},
+          {"name": "table_header_left", "bbox": [0.085, 0.228, 0.5, 0.32]},
+          {"name": "table_right_merged", "bbox": [0.5, 0.31, 0.92, 0.41]},
+          {"name": "merged_table", "bbox": [0.085, 0.42, 0.92, 0.495]},
+          {"name": "equations", "bbox": [0.3, 0.505, 0.7, 0.65]}
+        ]
+      },
+      {
+        "page_number": 2,
+        "regions": [],
+        "zoom": [
+          {"name": "chart", "bbox": [0.085, 0.055, 0.6, 0.29]},
+          {"name": "alpha_and_cropped_images", "bbox": [0.085, 0.285, 0.6, 0.415]}
+        ]
+      },
+      {
+        "page_number": 3,
+        "regions": [],
+        "zoom": [
+          {"name": "overlap_shapes_text", "bbox": [0.025, 0.035, 0.52, 0.245]},
+          {"name": "gradient_shape", "bbox": [0.52, 0.045, 0.8, 0.175]},
+          {"name": "dashed_textbox", "bbox": [0.025, 0.26, 0.42, 0.36]},
+          {"name": "line_and_image_edge", "bbox": [0.025, 0.37, 0.82, 0.51]}
+        ]
+      }
+    ]
+  }
+]

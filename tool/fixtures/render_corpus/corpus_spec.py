@@ -96,6 +96,9 @@ class FixtureSpec:
     expected_fonts: tuple[FontExpectation, ...] = field(default_factory=tuple)
     forbid_non_embedded: bool = False
     require_non_embedded_cjk: bool = False
+    # Whole-page colour comparison (fidelity_metrics.py). Only where every font
+    # is embedded: a substitute font draws other glyph shapes by design.
+    fidelity: bool = False
 
 
 FIXTURES: tuple[FixtureSpec, ...] = (
@@ -364,6 +367,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=512 * 1024,  # six CFF CJK subsets (Sans JA bold+regular, Serif JA, SC, TC, KR)
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+NotoSansCJKjp",
@@ -439,6 +443,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=DEFAULT_MAX_COMMIT_BYTES,
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+CM",
@@ -463,6 +468,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=DEFAULT_MAX_COMMIT_BYTES,
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+Noto(Serif|Sans)CJKjp",
@@ -487,6 +493,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=DEFAULT_MAX_COMMIT_BYTES,
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+Noto(Serif|Sans)CJKjp",
@@ -551,6 +558,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=DEFAULT_MAX_COMMIT_BYTES,
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+NotoSansCJK",
@@ -575,6 +583,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=DEFAULT_MAX_COMMIT_BYTES,
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+NotoSansCJK",
@@ -602,6 +611,7 @@ FIXTURES: tuple[FixtureSpec, ...] = (
         max_bytes=512 * 1024,  # five CJK subsets from Chromium
         page_count=1,
         reference_tolerance="embedded",
+        fidelity=True,
         expected_fonts=(
             FontExpectation(
                 name_pattern=r"^[A-Z]{6}\+NotoSansCJK",

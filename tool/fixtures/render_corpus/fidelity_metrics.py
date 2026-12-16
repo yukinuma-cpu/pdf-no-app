@@ -29,6 +29,8 @@ from typing import Sequence
 from PIL import Image
 
 FIDELITY_TILE_PX = 24
+# Magnified regions are rendered at REFERENCE_DPI * ZOOM_SCALE (600 dpi).
+ZOOM_SCALE = 4
 ZOOM_TILE_PX = 24
 
 # Comparator defaults (also written to the manifest).

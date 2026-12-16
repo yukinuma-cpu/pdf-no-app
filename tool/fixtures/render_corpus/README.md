@@ -273,6 +273,33 @@ Running `embed_corpus.py` produces a generated Dart file (identical pattern to
 - `const String renderCorpusManifestBase64` (UTF-8 `manifest.json` in Base64)
 - `const Map<String, String> renderCorpusPdfsBase64` (keyed by fixture `id`)
 
+## Whole-Page Colour Fidelity and Magnified Regions (`fidelity_metrics.py`)
+
+The ink metrics above find missing text. They cannot tell a fill drawn in the
+wrong colour, transparency drawn opaque, an ignored clip path or soft mask, a
+missing chart, border or image, or a line drawn in the wrong place. For
+fixtures whose fonts are all embedded (`fidelity=True` in `corpus_spec.py`,
+`"fidelity": true` in `external/registry.json`), each page entry also carries:
+
+- `fidelity.poppler` / `fidelity.mupdf`: per-tile mean sRGB (hex, 3 bytes per
+  tile, row-major) of each reference engine, `tile_px` = 24 px at 150 dpi.
+- `fidelity.zoom[]`: named regions (`bbox` normalized) rendered at 600 dpi
+  (`zoom_scale` 4), with `full_px` (page size at that scale), `box_px` (the
+  region in it) and the same two colour grids.
+
+An app tile passes when its colour is within `base + gain × |Poppler − MuPDF|`
+(max channel) of either reference: the base absorbs anti-aliasing and
+resampling, and where the two independent viewers disagree the tolerance widens
+by the same amount. Bases: 28 for pages, 32 for zoom regions.
+
+Calibration (local, Google Sheets/Docs fixtures, 6 pages): PDFium vs MuPDF
+differs by at most 12 per tile at 150 dpi and 16 at 600 dpi; no tile exceeds
+the bases. Sensitivity (the same PDFs with content streams rewritten the way a
+renderer bug would draw them, rendered by PDFium, compared at 150 / 600 dpi):
+clip ignored, images dropped, strokes dropped, fills wrong, `/ca` ignored and
+image `/SMask` ignored each fail tens to thousands of tiles; a whole-page shift
+of 0.48 pt passes the 150 dpi grid but fails 348–1705 tiles in the 600 dpi
+regions.
 ## Local & CI Commands
 
 ```bash

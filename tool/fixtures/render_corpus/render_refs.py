@@ -48,6 +48,15 @@ from ink_metrics import (  # noqa: E402
     glyph_ink,
     parse_stext_chars,
 )
+from fidelity_metrics import (  # noqa: E402
+    FIDELITY_DEFAULTS,
+    FIDELITY_TILE_PX,
+    ZOOM_SCALE,
+    ZOOM_TILE_PX,
+    color_grid,
+    encode_grid,
+    zoom_pixel_box,
+)
 from preflight import inspect_pdf  # noqa: E402
 
 PAGE_NUM_RE = re.compile(r"-(\d+)\.png$")
@@ -94,6 +103,74 @@ def render_with_mupdf(pdf_path: Path, out_dir: Path, dpi: int = REFERENCE_DPI) -
     if not pages:
         raise RuntimeError(f"mutool draw produced no PNGs for {pdf_path}")
     return pages
+
+
+def render_page_pair(pdf_path: Path, out_dir: Path, page_number: int, dpi: int) -> tuple[Path, Path]:
+    """One page with Poppler and MuPDF at ``dpi`` (for magnified regions)."""
+    pop_prefix = out_dir / f"zpop{page_number}"
+    _run(
+        [
+            "pdftoppm", "-png", "-cropbox", "-r", str(dpi),
+            "-f", str(page_number), "-l", str(page_number), "-singlefile",
+            str(pdf_path), str(pop_prefix),
+        ]
+    )
+    mu_path = out_dir / f"zmu{page_number}.png"
+    _run(["mutool", "draw", "-r", str(dpi), "-c", "rgb", "-o", str(mu_path), str(pdf_path), str(page_number)])
+    return pop_prefix.with_suffix(".png"), mu_path
+
+
+def measure_fidelity(
+    pdf_path: Path,
+    work: Path,
+    page_number: int,
+    pop_img: Image.Image,
+    mu_img: Image.Image,
+    zoom_defs: list[dict[str, Any]],
+    dpi: int,
+) -> tuple[dict[str, Any], list[str]]:
+    """Per-tile mean colours of the page and of its magnified regions (fidelity_metrics)."""
+    errors: list[str] = []
+    rows, cols, pop_grid = color_grid(pop_img, FIDELITY_TILE_PX)
+    mu_rgb = mu_img if mu_img.size == pop_img.size else mu_img.resize(pop_img.size, Image.BILINEAR)
+    _, _, mu_grid = color_grid(mu_rgb, FIDELITY_TILE_PX)
+    fidelity: dict[str, Any] = {
+        "tile_px": FIDELITY_TILE_PX,
+        "rows": rows,
+        "cols": cols,
+        "poppler": encode_grid(pop_grid),
+        "mupdf": encode_grid(mu_grid),
+        "zoom": [],
+    }
+    if zoom_defs:
+        zoom_dpi = dpi * ZOOM_SCALE
+        zpop_path, zmu_path = render_page_pair(pdf_path, work, page_number, zoom_dpi)
+        with Image.open(zpop_path) as zpop_raw, Image.open(zmu_path) as zmu_raw:
+            zpop = zpop_raw.convert("RGB")
+            zmu = zmu_raw.convert("RGB")
+            full_w, full_h = zpop.size
+            if abs(zmu.size[0] - full_w) > 2 * ZOOM_SCALE or abs(zmu.size[1] - full_h) > 2 * ZOOM_SCALE:
+                errors.append(f"zoom page size differs: Poppler {zpop.size} vs MuPDF {zmu.size}")
+            if zmu.size != zpop.size:
+                zmu = zmu.resize(zpop.size, Image.BILINEAR)
+            for zdef in zoom_defs:
+                box = zoom_pixel_box(full_w, full_h, zdef["bbox"])
+                zrows, zcols, zp = color_grid(zpop.crop(box), ZOOM_TILE_PX)
+                _, _, zm = color_grid(zmu.crop(box), ZOOM_TILE_PX)
+                fidelity["zoom"].append(
+                    {
+                        "name": zdef["name"],
+                        "bbox": zdef["bbox"],
+                        "full_px": [full_w, full_h],
+                        "box_px": list(box),
+                        "tile_px": ZOOM_TILE_PX,
+                        "rows": zrows,
+                        "cols": zcols,
+                        "poppler": encode_grid(zp),
+                        "mupdf": encode_grid(zm),
+                    }
+                )
+    return fidelity, errors
 
 
 def extract_char_boxes(pdf_path: Path, out_dir: Path) -> dict[int, list[tuple[str, list[float]]]]:
@@ -164,6 +241,8 @@ def _process_pdf(
     preflight_entry: dict[str, Any] | None,
     debug_png_dir: Path | None,
     dpi: int,
+    fidelity: bool = False,
+    zoom_defs_by_page: dict[int, list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     if preflight_entry is not None:
         fonts = preflight_entry["fonts"]
@@ -256,6 +335,19 @@ def _process_pdf(
                         f"only one reference engine: {', '.join(disagreements[:6])}"
                     )
 
+                page_fidelity = None
+                if fidelity:
+                    page_fidelity, fid_errors = measure_fidelity(
+                        pdf_path,
+                        work,
+                        page_num,
+                        pop_img.convert("RGB"),
+                        mu_img.convert("RGB"),
+                        (zoom_defs_by_page or {}).get(page_num, []),
+                        dpi,
+                    )
+                    errors.extend(f"{fixture_id} p.{page_num}: {err}" for err in fid_errors)
+
                 pages_manifest.append(
                     {
                         "page_number": page_num,
@@ -267,6 +359,7 @@ def _process_pdf(
                         "grid": average_grids(pop_grid, mu_grid),
                         "regions": measured_regions,
                         "glyphs": glyphs,
+                        **({"fidelity": page_fidelity} if page_fidelity is not None else {}),
                     }
                 )
 
@@ -405,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
             preflight_entry=preflight_fixtures.get(spec.id),
             debug_png_dir=args.debug_png_dir,
             dpi=args.dpi,
+            fidelity=spec.fidelity,
         )
         fixture_entries.append(entry)
         all_errors.extend(errs)
@@ -432,6 +526,10 @@ def main(argv: list[str] | None = None) -> int:
                 preflight_entry=None,
                 debug_png_dir=args.debug_png_dir,
                 dpi=args.dpi,
+                fidelity=bool(ext.get("fidelity", True)),
+                zoom_defs_by_page={
+                    int(pg["page_number"]): pg.get("zoom", []) for pg in ext.get("pages", [])
+                },
             )
             fixture_entries.append(entry)
             all_errors.extend(errs)
@@ -449,6 +547,11 @@ def main(argv: list[str] | None = None) -> int:
             "ink_delta_threshold": INK_DELTA_THRESHOLD,
         },
         "recommended_comparator_defaults": RECOMMENDED_COMPARATOR_DEFAULTS,
+        "fidelity_metric": {
+            "description": "per-tile mean sRGB of Poppler and MuPDF renders (fidelity_metrics.py)",
+            "zoom_scale": ZOOM_SCALE,
+            **FIDELITY_DEFAULTS,
+        },
         "fixtures": fixture_entries,
     }
 

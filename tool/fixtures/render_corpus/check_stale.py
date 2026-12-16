@@ -60,6 +60,43 @@ def _compare_glyphs(
     return []
 
 
+def _max_color_drift(regen_hex: str, committed_hex: str) -> int:
+    a, b = bytes.fromhex(regen_hex), bytes.fromhex(committed_hex)
+    if len(a) != len(b):
+        return 256
+    return max((abs(x - y) for x, y in zip(a, b)), default=0)
+
+
+def _compare_fidelity(
+    fid: str, pnum: int, regen: dict[str, Any] | None, committed: dict[str, Any] | None, color_tol: int
+) -> list[str]:
+    """Per-tile reference colours (page and magnified regions) must match the committed manifest."""
+    if (regen is None) != (committed is None):
+        return [f"{fid} p.{pnum}: fidelity data present in only one manifest"]
+    if regen is None or committed is None:
+        return []
+    out: list[str] = []
+    grids = [("page", regen, committed)]
+    r_zoom = {z["name"]: z for z in regen.get("zoom", [])}
+    c_zoom = {z["name"]: z for z in committed.get("zoom", [])}
+    if set(r_zoom) != set(c_zoom):
+        return [f"{fid} p.{pnum}: zoom regions differ (committed={sorted(c_zoom)}, regenerated={sorted(r_zoom)})"]
+    for name in sorted(r_zoom):
+        rz, cz = r_zoom[name], c_zoom[name]
+        if rz["bbox"] != cz["bbox"] or rz["box_px"] != cz["box_px"] or rz["full_px"] != cz["full_px"]:
+            out.append(f"{fid} p.{pnum} zoom {name!r}: region box changed")
+            continue
+        grids.append((f"zoom {name!r}", rz, cz))
+    for label, r, c in grids:
+        if (r["rows"], r["cols"]) != (c["rows"], c["cols"]):
+            out.append(f"{fid} p.{pnum} {label}: colour grid shape differs")
+            continue
+        drift = max(_max_color_drift(r[k], c[k]) for k in ("poppler", "mupdf"))
+        if drift > color_tol:
+            out.append(f"{fid} p.{pnum} {label}: reference colours drifted by {drift} > {color_tol}")
+    return out
+
+
 def compare_manifests(
     regenerated: dict[str, Any],
     committed: dict[str, Any],
@@ -67,11 +104,19 @@ def compare_manifests(
     grid_tol: float = 0.015,
     region_tol: float = 0.02,
     pt_tol: float = 0.5,
+    color_tol: int = 8,
 ) -> list[str]:
     """Compare a regenerated manifest against a committed manifest semantically."""
     diffs: list[str] = []
 
-    for top_key in ("schema_version", "dpi", "grid", "ink_metric", "recommended_comparator_defaults"):
+    for top_key in (
+        "schema_version",
+        "dpi",
+        "grid",
+        "ink_metric",
+        "recommended_comparator_defaults",
+        "fidelity_metric",
+    ):
         if regenerated.get(top_key) != committed.get(top_key):
             diffs.append(
                 f"Top-level {top_key!r} differs: committed={committed.get(top_key)!r}, "
@@ -144,6 +189,7 @@ def compare_manifests(
                     )
 
             diffs.extend(_compare_glyphs(fid, pnum, rp.get("glyphs", []), cp.get("glyphs", []), region_tol))
+            diffs.extend(_compare_fidelity(fid, pnum, rp.get("fidelity"), cp.get("fidelity"), color_tol))
 
             r_regs = {r["name"]: r for r in rp.get("regions", [])}
             c_regs = {r["name"]: r for r in cp.get("regions", [])}

@@ -230,3 +230,137 @@ List<String> compareWithReference(
   );
   return failures;
 }
+
+// ---------------------------------------------------------------------------
+// Whole-page colour fidelity (tool/fixtures/render_corpus/fidelity_metrics.py)
+
+/// Tile boundaries: `round(length / tilePx)` tiles of near-equal size.
+List<int> tileEdges(int length, int tilePx) {
+  final count = math.max(1, (length + tilePx ~/ 2) ~/ tilePx);
+  return [for (var i = 0; i <= count; i++) (i * length) ~/ count];
+}
+
+/// Per-tile mean colour, flat `[r, g, b, ...]` row-major, rounded half up.
+({int rows, int cols, List<int> rgb}) colorGrid(RgbImage img, int tilePx) {
+  final xs = tileEdges(img.width, tilePx);
+  final ys = tileEdges(img.height, tilePx);
+  final rows = ys.length - 1, cols = xs.length - 1;
+  final out = List<int>.filled(rows * cols * 3, 0);
+  for (var r = 0; r < rows; r++) {
+    for (var c = 0; c < cols; c++) {
+      var sr = 0, sg = 0, sb = 0;
+      for (var y = ys[r]; y < ys[r + 1]; y++) {
+        var o = (y * img.width + xs[c]) * 3;
+        for (var x = xs[c]; x < xs[c + 1]; x++, o += 3) {
+          sr += img.rgb[o];
+          sg += img.rgb[o + 1];
+          sb += img.rgb[o + 2];
+        }
+      }
+      final n = (xs[c + 1] - xs[c]) * (ys[r + 1] - ys[r]);
+      final i = (r * cols + c) * 3;
+      out[i] = (2 * sr + n) ~/ (2 * n);
+      out[i + 1] = (2 * sg + n) ~/ (2 * n);
+      out[i + 2] = (2 * sb + n) ~/ (2 * n);
+    }
+  }
+  return (rows: rows, cols: cols, rgb: out);
+}
+
+List<int> decodeHexGrid(String hex) => [
+  for (var i = 0; i + 1 < hex.length; i += 2)
+    int.parse(hex.substring(i, i + 2), radix: 16),
+];
+
+/// Tiles whose colour differs from both references beyond tolerance: a base
+/// allowance plus the Poppler/MuPDF distance in that tile.
+List<String> compareColorGrid(
+  String label,
+  int cols,
+  List<int> app,
+  List<int> poppler,
+  List<int> mupdf, {
+  required double baseTolerance,
+  required double referenceGain,
+}) {
+  if (app.length != poppler.length || app.length != mupdf.length) {
+    return [
+      '$label: colour grid size ${app.length ~/ 3} != reference ${poppler.length ~/ 3}',
+    ];
+  }
+  int maxDiff(List<int> a, List<int> b, int i) => math.max(
+    (a[i] - b[i]).abs(),
+    math.max((a[i + 1] - b[i + 1]).abs(), (a[i + 2] - b[i + 2]).abs()),
+  );
+  final failures = <String>[];
+  var count = 0;
+  for (var i = 0; i < app.length; i += 3) {
+    final tolerance =
+        baseTolerance + referenceGain * maxDiff(poppler, mupdf, i);
+    final toP = maxDiff(app, poppler, i);
+    final toM = maxDiff(app, mupdf, i);
+    final diff = math.min(toP, toM);
+    if (diff <= tolerance) continue;
+    count++;
+    if (failures.length < 12) {
+      final ref = toP <= toM ? poppler : mupdf;
+      final tile = i ~/ 3;
+      failures.add(
+        '$label tile(${tile ~/ cols},${tile % cols}): '
+        'app rgb(${app[i]},${app[i + 1]},${app[i + 2]}) vs ref rgb(${ref[i]},${ref[i + 1]},${ref[i + 2]}), '
+        'diff $diff > ${tolerance.toStringAsFixed(0)}',
+      );
+    }
+  }
+  if (count > failures.length) {
+    failures.add('$label: ${count - failures.length} more tile(s) differ');
+  }
+  return failures;
+}
+
+/// Page-level colour comparison of [app] (rendered at the reference size).
+List<String> comparePageFidelity(
+  RgbImage app,
+  Map<String, dynamic> fidelity,
+  Map<String, dynamic> metric,
+) {
+  final grid = colorGrid(app, fidelity['tile_px'] as int);
+  if (grid.rows != fidelity['rows'] || grid.cols != fidelity['cols']) {
+    return [
+      'page colour grid ${grid.rows}x${grid.cols} != reference ${fidelity['rows']}x${fidelity['cols']}',
+    ];
+  }
+  return compareColorGrid(
+    'page',
+    grid.cols,
+    grid.rgb,
+    decodeHexGrid(fidelity['poppler'] as String),
+    decodeHexGrid(fidelity['mupdf'] as String),
+    baseTolerance: (metric['fidelity_base_tolerance'] as num).toDouble(),
+    referenceGain: (metric['fidelity_reference_gain'] as num).toDouble(),
+  );
+}
+
+/// Colour comparison of one magnified region; [app] is the region's pixels.
+List<String> compareZoomFidelity(
+  RgbImage app,
+  Map<String, dynamic> zoom,
+  Map<String, dynamic> metric,
+) {
+  final label = 'zoom ${zoom['name']}';
+  final grid = colorGrid(app, zoom['tile_px'] as int);
+  if (grid.rows != zoom['rows'] || grid.cols != zoom['cols']) {
+    return [
+      '$label: colour grid ${grid.rows}x${grid.cols} != reference ${zoom['rows']}x${zoom['cols']}',
+    ];
+  }
+  return compareColorGrid(
+    label,
+    grid.cols,
+    grid.rgb,
+    decodeHexGrid(zoom['poppler'] as String),
+    decodeHexGrid(zoom['mupdf'] as String),
+    baseTolerance: (metric['zoom_base_tolerance'] as num).toDouble(),
+    referenceGain: (metric['zoom_reference_gain'] as num).toDouble(),
+  );
+}

@@ -26,6 +26,15 @@ if str(HERE) not in sys.path:
 from check_stale import check_stale, compare_manifests  # noqa: E402
 from corpus_spec import FIXTURE_BY_ID, GRID_COLS, GRID_ROWS  # noqa: E402
 from embed_corpus import embed_corpus  # noqa: E402
+from fidelity_metrics import (  # noqa: E402
+    FIDELITY_DEFAULTS,
+    color_grid,
+    compare_color_grids,
+    decode_grid,
+    encode_grid,
+    tile_edges,
+    zoom_pixel_box,
+)
 from ink_metrics import (  # noqa: E402
     average_grids,
     compare_app_render,
@@ -272,6 +281,105 @@ class GlyphPresenceTest(unittest.TestCase):
         )
         pages = parse_stext_chars(xml)
         self.assertEqual(pages, {1: [("漢", [0.1, 0.1, 0.2, 0.3])]})
+
+
+
+class FidelityMetricsTest(unittest.TestCase):
+    """Whole-page colour comparison (fidelity_metrics.py)."""
+
+    @staticmethod
+    def _table(shift: int = 0, fill=(255, 230, 150), box=(220, 120, 120), line_width: int = 2) -> Image.Image:
+        """A bordered table with a filled header and a box drawn over it."""
+        img = Image.new("RGB", (480, 240), (255, 255, 255))
+        d = ImageDraw.Draw(img)
+        d.rectangle([20 + shift, 20, 460 + shift, 60], fill=fill)
+        if line_width:
+            for y in (20, 60, 100, 140, 180, 220):
+                d.line([(20 + shift, y), (460 + shift, y)], fill=(0, 0, 0), width=line_width)
+            for x in (20, 130, 240, 350, 460):
+                d.line([(x + shift, 20), (x + shift, 220)], fill=(0, 0, 0), width=line_width)
+        d.rectangle([150 + shift, 110, 330 + shift, 200], fill=box)
+        return img
+
+    @staticmethod
+    def _mismatches(app: Image.Image, ref: Image.Image, tile: int = 24, base=None):
+        _, cols, g_ref = color_grid(ref, tile)
+        _, _, g_app = color_grid(app, tile)
+        base = FIDELITY_DEFAULTS["fidelity_base_tolerance"] if base is None else base
+        return compare_color_grids(cols, g_app, g_ref, g_ref, base, 1.0)
+
+    def test_tile_edges_cover_length_evenly(self) -> None:
+        self.assertEqual(tile_edges(100, 24), [0, 25, 50, 75, 100])
+        self.assertEqual(tile_edges(10, 24), [0, 10])
+        edges = tile_edges(1754, 24)
+        self.assertEqual((edges[0], edges[-1], len(edges) - 1), (0, 1754, 73))
+
+    def test_color_grid_means_round_half_up(self) -> None:
+        img = Image.new("RGB", (2, 1))
+        img.putpixel((0, 0), (0, 10, 255))
+        img.putpixel((1, 0), (1, 11, 254))
+        rows, cols, grid = color_grid(img, 24)
+        self.assertEqual((rows, cols), (1, 1))
+        self.assertEqual(grid, [1, 11, 255])  # 0.5 -> 1, 10.5 -> 11, 254.5 -> 255
+
+    def test_hex_round_trip(self) -> None:
+        self.assertEqual(decode_grid(encode_grid([0, 15, 255, 128])), [0, 15, 255, 128])
+
+    def test_identical_render_passes(self) -> None:
+        self.assertEqual(self._mismatches(self._table(), self._table()), [])
+
+    def test_wrong_fill_colour_fails(self) -> None:
+        self.assertTrue(self._mismatches(self._table(fill=(150, 200, 255)), self._table()))
+
+    def test_opaque_instead_of_transparent_fails(self) -> None:
+        # The reference box is 50% red over white; the app draws it opaque.
+        self.assertTrue(self._mismatches(self._table(box=(200, 0, 0)), self._table(box=(228, 128, 128))))
+
+    def test_missing_borders_fail(self) -> None:
+        self.assertTrue(self._mismatches(self._table(line_width=0), self._table(), tile=12))
+
+    def test_shift_is_caught_when_magnified(self) -> None:
+        # A 1 px shift at 150 dpi passes the page grid; at 4x (zoom) it is 4 px and fails.
+        self.assertEqual(self._mismatches(self._table(shift=1), self._table()), [])
+        big = self._table().resize((1920, 960), Image.NEAREST)
+        big_shifted = self._table(shift=1).resize((1920, 960), Image.NEAREST)
+        self.assertTrue(self._mismatches(big_shifted, big, base=FIDELITY_DEFAULTS["zoom_base_tolerance"]))
+
+    def test_reference_disagreement_widens_tolerance(self) -> None:
+        app = [100, 100, 100]
+        self.assertTrue(compare_color_grids(1, app, [140, 100, 100], [140, 100, 100], 28, 1.0))
+        # Poppler and MuPDF 30 apart: the tile allows 28 + 30.
+        self.assertEqual(compare_color_grids(1, app, [140, 100, 100], [110, 100, 100], 28, 1.0), [])
+
+    def test_zoom_pixel_box_stays_in_page(self) -> None:
+        self.assertEqual(zoom_pixel_box(1000, 2000, [0.1, 0.2, 0.3, 0.4]), (100, 400, 300, 800))
+        self.assertEqual(zoom_pixel_box(1000, 2000, [0.9995, 0.9995, 1.0, 1.0]), (999, 1999, 1000, 2000))
+
+    def test_stale_check_flags_colour_drift(self) -> None:
+        page = {
+            "page_number": 1,
+            "width_pt": 100,
+            "height_pt": 100,
+            "grid": [[0.0]],
+            "regions": [],
+            "glyphs": [],
+            "fidelity": {"tile_px": 24, "rows": 1, "cols": 1, "poppler": "ffffff", "mupdf": "ffffff", "zoom": []},
+        }
+        fx = {
+            "id": "x",
+            "file": "x.pdf",
+            "source": "generated",
+            "category": "c",
+            "expects_cjk_fallback": False,
+            "commit_eligible": True,
+            "fonts": [],
+            "pages": [page],
+        }
+        committed = {"fixtures": [fx]}
+        drifted = copy.deepcopy(committed)
+        drifted["fixtures"][0]["pages"][0]["fidelity"]["mupdf"] = "f0ffff"
+        self.assertEqual(compare_manifests(copy.deepcopy(committed), committed), [])
+        self.assertTrue(any("drifted" in d for d in compare_manifests(drifted, committed)))
 
 
 class PreflightParsingTest(unittest.TestCase):
