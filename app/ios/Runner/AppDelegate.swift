@@ -1575,6 +1575,16 @@ enum OutlineFontBuilder {
     var on: Bool
   }
 
+  /// Encoded glyphs of one chunk and their metrics; `ends` are the glyf
+  /// offsets after each glyph, relative to the chunk.
+  private struct GlyphChunk {
+    var glyf = Data()
+    var ends: [Int] = []
+    var hmtx = Data()
+    var xMin = Int.max, yMin = Int.max, xMax = Int.min, yMax = Int.min
+    var maxPoints = 0, maxContours = 0, advanceMax = 0, advanceSum = 0
+  }
+
   static func build(_ source: CTFont, name: String) -> Data? {
     let upem = Int(CTFontGetUnitsPerEm(source))
     guard upem >= 16, upem <= 16_384 else { return nil }
@@ -1600,8 +1610,51 @@ enum OutlineFontBuilder {
     CTFontGetAdvancesForGlyphs(font, .horizontal, sourceGlyphs, &advances, sourceGlyphs.count)
 
     let numGlyphs = codes.count + 1
+    // Outlines are taken in chunks on all cores (CTFont is immutable and
+    // thread-safe); each chunk encodes its glyphs, then the chunks are joined.
+    let chunkSize = 256
+    let chunkCount = (sourceGlyphs.count + chunkSize - 1) / chunkSize
+    var chunks = [GlyphChunk](repeating: GlyphChunk(), count: chunkCount)
+    let glyphList = sourceGlyphs, advanceList = advances
+    chunks.withUnsafeMutableBufferPointer { buffer in
+      let out = buffer // each iteration writes its own element
+      DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIndex in
+        var chunk = GlyphChunk()
+        let first = chunkIndex * chunkSize
+        for index in first..<min(first + chunkSize, glyphList.count) {
+          // CoreText objects made per glyph are released as we go, not at the end.
+          autoreleasepool {
+            let contours = outline(font, glyphList[index])
+            let advance = min(max(0, Int(advanceList[index].width.rounded())), 0xFFFF)
+            chunk.advanceMax = max(chunk.advanceMax, advance)
+            chunk.advanceSum += advance
+            var lsb = 0
+            if !contours.isEmpty {
+              var gx0 = Int.max, gy0 = Int.max, gx1 = Int.min, gy1 = Int.min, count = 0
+              for contour in contours {
+                for p in contour {
+                  gx0 = min(gx0, p.x); gy0 = min(gy0, p.y); gx1 = max(gx1, p.x); gy1 = max(gy1, p.y)
+                }
+                count += contour.count
+              }
+              chunk.xMin = min(chunk.xMin, gx0); chunk.yMin = min(chunk.yMin, gy0)
+              chunk.xMax = max(chunk.xMax, gx1); chunk.yMax = max(chunk.yMax, gy1)
+              chunk.maxPoints = max(chunk.maxPoints, count)
+              chunk.maxContours = max(chunk.maxContours, contours.count)
+              lsb = gx0
+              encode(contours, bounds: (gx0, gy0, gx1, gy1), into: &chunk.glyf)
+            }
+            chunk.ends.append(chunk.glyf.count)
+            chunk.hmtx.appendU16(advance)
+            chunk.hmtx.appendI16(lsb)
+          }
+        }
+        out[chunkIndex] = chunk
+      }
+    }
+
     var glyf = Data()
-    glyf.reserveCapacity(sourceGlyphs.count * 400)
+    glyf.reserveCapacity(chunks.reduce(0) { $0 + $1.glyf.count })
     var loca: [UInt32] = [0, 0] // .notdef is empty
     loca.reserveCapacity(sourceGlyphs.count + 2)
     var hmtx = Data()
@@ -1610,32 +1663,15 @@ enum OutlineFontBuilder {
     hmtx.appendI16(0)
     var xMin = Int.max, yMin = Int.max, xMax = Int.min, yMax = Int.min
     var maxPoints = 0, maxContours = 0, advanceMax = upem / 2, advanceSum = 0
-    for (index, glyph) in sourceGlyphs.enumerated() {
-      // CoreText objects made per glyph are released as we go, not at the end.
-      autoreleasepool {
-        let contours = outline(font, glyph)
-        let advance = min(max(0, Int(advances[index].width.rounded())), 0xFFFF)
-        advanceMax = max(advanceMax, advance)
-        advanceSum += advance
-        var lsb = 0
-        if !contours.isEmpty {
-          var gx0 = Int.max, gy0 = Int.max, gx1 = Int.min, gy1 = Int.min, count = 0
-          for contour in contours {
-            for p in contour {
-              gx0 = min(gx0, p.x); gy0 = min(gy0, p.y); gx1 = max(gx1, p.x); gy1 = max(gy1, p.y)
-            }
-            count += contour.count
-          }
-          xMin = min(xMin, gx0); yMin = min(yMin, gy0); xMax = max(xMax, gx1); yMax = max(yMax, gy1)
-          maxPoints = max(maxPoints, count)
-          maxContours = max(maxContours, contours.count)
-          lsb = gx0
-          encode(contours, bounds: (gx0, gy0, gx1, gy1), into: &glyf)
-        }
-        loca.append(UInt32(glyf.count))
-        hmtx.appendU16(advance)
-        hmtx.appendI16(lsb)
-      }
+    for chunk in chunks {
+      let base = glyf.count
+      glyf.append(chunk.glyf)
+      for end in chunk.ends { loca.append(UInt32(base + end)) }
+      hmtx.append(chunk.hmtx)
+      xMin = min(xMin, chunk.xMin); yMin = min(yMin, chunk.yMin)
+      xMax = max(xMax, chunk.xMax); yMax = max(yMax, chunk.yMax)
+      maxPoints = max(maxPoints, chunk.maxPoints); maxContours = max(maxContours, chunk.maxContours)
+      advanceMax = max(advanceMax, chunk.advanceMax); advanceSum += chunk.advanceSum
     }
     // No outlines at all (a bitmap-only face): nothing PDFium could draw.
     guard !glyf.isEmpty else { return nil }

@@ -8,6 +8,19 @@ param(
   [Parameter(Mandatory)] [string] $ImageDir
 )
 $ErrorActionPreference = 'Stop'
+
+# PowerShell's COM binder keeps the argument type of the first call at a call
+# site, so text and numbers are assigned from separate statements.
+# Number formats with a colour: English codes, or the Japanese UI's local ones.
+function Set-NumberFormat($range, $format) {
+  try { $range.NumberFormat = $format } catch { $range.NumberFormatLocal = $format.Replace('[Red]', '[赤]') }
+}
+$yen = '"¥"#,##0;[Red]("¥"#,##0)'
+$pct = '0.0%;[Red]-0.0%'
+
+function Set-Cell($cell, $value) {
+  if ($value -is [string]) { $cell.Value2 = $value } else { $cell.Value2 = [double]$value }
+}
 $font = 'Noto Sans JP'
 $xlsx = Join-Path $OutDir 'excel_grid_chart.xlsx'
 $pdf = Join-Path $OutDir 'excel_grid_chart.pdf'
@@ -17,8 +30,6 @@ $xl.Visible = $false
 $xl.DisplayAlerts = $false
 try {
   $wb = $xl.Workbooks.Add()
-  $wb.BuiltinDocumentProperties.Item('Author').Value = 'pdf-no-app render corpus'
-  $wb.BuiltinDocumentProperties.Item('Title').Value = 'Render corpus: Excel grid and charts'
   # The built-in Normal style (named after the UI language, e.g. 標準).
   $normal = $wb.Styles | Where-Object { $_.BuiltIn -and $_.NameLocal -in 'Normal', '標準' } | Select-Object -First 1
   $normal.Font.Name = $font
@@ -28,7 +39,7 @@ try {
   # ---------------- Sheet 1: grid (borders, fills, merges, alignment, clipping)
   $ws = $wb.Worksheets.Item(1)
   $ws.Name = 'Grid'
-  foreach ($c in 1..8) { $ws.Columns.Item($c).ColumnWidth = 12 }
+  # Everything stays within the default A4 portrait margins (~440 pt wide), so the
   $ws.Rows.RowHeight = 20
 
   $t = $ws.Range('A1:H1'); $t.Merge(); $t.Value2 = '月次レポート（合成データ）Monthly report'
@@ -52,15 +63,15 @@ try {
   )
   for ($r = 0; $r -lt $rows.Count; $r++) {
     $row = 4 + $r
-    for ($c = 0; $c -lt 4; $c++) { $ws.Cells.Item($row, $c + 1).Value2 = $rows[$r][$c] }
+    for ($c = 0; $c -lt 4; $c++) { Set-Cell $ws.Cells.Item($row, $c + 1) $rows[$r][$c] }
     $ws.Cells.Item($row, 5).Formula = "=SUM(B${row}:D${row})"
     $ws.Cells.Item($row, 6).Formula = "=IFERROR(D${row}/B${row}-1,0)"
   }
-  $ws.Range('B4:E7').NumberFormat = '¥#,##0;[Red](¥#,##0)'
-  $ws.Range('F4:F7').NumberFormat = '0.0%;[Red]-0.0%'
+  Set-NumberFormat $ws.Range('B4:E7') $yen
+  Set-NumberFormat $ws.Range('F4:F7') $pct
   $ws.Range('A8').Value2 = '合計'
   foreach ($c in 2..5) { $col = [char](64 + $c); $ws.Cells.Item(8, $c).Formula = "=SUM(${col}4:${col}7)" }
-  $ws.Range('B8:E8').NumberFormat = '¥#,##0;[Red](¥#,##0)'
+  Set-NumberFormat $ws.Range('B8:E8') $yen
   $tot = $ws.Range('A8:H8'); $tot.Font.Bold = $true; $tot.Borders.Item(8).LineStyle = -4119   # double top
   $grid = $ws.Range('A3:H8')
   foreach ($b in 7, 8, 9, 10) { $grid.Borders.Item($b).Weight = -4138 }   # medium outline
@@ -121,15 +132,15 @@ try {
 
   # Shapes: transparency, gradient, picture with alpha, cropped picture
   $top = $ws.Rows.Item(21).Top
-  $o = $ws.Shapes.AddShape(9, 20, $top + 10, 110, 80); $o.Fill.ForeColor.RGB = 0xC07020; $o.Line.Visible = 0
-  $r = $ws.Shapes.AddShape(1, 70, $top + 40, 120, 70); $r.Fill.ForeColor.RGB = 0x2020E0; $r.Fill.Transparency = 0.5
+  $o = $ws.Shapes.AddShape(9, 10, $top + 10, 100, 75); $o.Fill.ForeColor.RGB = 0xC07020; $o.Line.Visible = 0
+  $r = $ws.Shapes.AddShape(1, 55, $top + 40, 110, 60); $r.Fill.ForeColor.RGB = 0x2020E0; $r.Fill.Transparency = 0.5
   $r.Line.ForeColor.RGB = 0x000000; $r.Line.Weight = 1.5
   $r.TextFrame2.TextRange.Text = '半透明 50%'; $r.TextFrame2.TextRange.Font.Name = $font; $r.TextFrame2.TextRange.Font.Size = 10
-  $s = $ws.Shapes.AddShape(92, 210, $top + 10, 90, 90); $s.Fill.TwoColorGradient(1, 1)
+  $s = $ws.Shapes.AddShape(92, 180, $top + 10, 80, 80); $s.Fill.TwoColorGradient(1, 1)
   $s.Fill.ForeColor.RGB = 0x00C0FF; $s.Fill.BackColor.RGB = 0x8000A0; $s.Line.DashStyle = 4; $s.Line.Weight = 2
-  $ln = $ws.Shapes.AddLine(20, $top + 110, 300, $top + 125); $ln.Line.Weight = 2; $ln.Line.EndArrowheadStyle = 2; $ln.Line.DashStyle = 7
-  $p = $ws.Shapes.AddPicture((Join-Path $ImageDir 'art_alpha.png'), 0, -1, 320, $top + 5, 150, 100)
-  $c = $ws.Shapes.AddPicture((Join-Path $ImageDir 'art_rgb.jpg'), 0, -1, 480, $top + 5, 150, 100)
+  $ln = $ws.Shapes.AddLine(10, $top + 110, 260, $top + 122); $ln.Line.Weight = 2; $ln.Line.EndArrowheadStyle = 2; $ln.Line.DashStyle = 7
+  $p = $ws.Shapes.AddPicture((Join-Path $ImageDir 'art_alpha.png'), 0, -1, 280, $top + 5, 150, 100)
+  $c = $ws.Shapes.AddPicture((Join-Path $ImageDir 'art_rgb.jpg'), 0, -1, 290, $top + 120, 140, 95)
   $c.PictureFormat.CropLeft = 40; $c.PictureFormat.CropTop = 20; $c.PictureFormat.CropRight = 30
   $c.Rotation = 8
 
@@ -141,7 +152,7 @@ try {
     @('1月', 120, 95, 60, 40), @('2月', 135, 88, 72, 45), @('3月', 150, 110, 65, 52),
     @('4月', 142, 125, 80, 61), @('5月', 168, 118, 91, 58), @('6月', 175, 132, 88, 70)
   )
-  for ($i = 0; $i -lt $data.Count; $i++) { for ($j = 0; $j -lt 5; $j++) { $cs.Cells.Item($i + 2, $j + 1).Value2 = $data[$i][$j] } }
+  for ($i = 0; $i -lt $data.Count; $i++) { for ($j = 0; $j -lt 5; $j++) { Set-Cell $cs.Cells.Item($i + 2, $j + 1) $data[$i][$j] } }
   $src = $cs.Range('A1:E7')
   $src.Borders.LineStyle = 1
 
@@ -149,7 +160,7 @@ try {
     $chart.ChartArea.Format.TextFrame2.TextRange.Font.Name = $font
     $chart.ChartArea.Format.TextFrame2.TextRange.Font.Size = 9
   }
-  $col = $cs.Shapes.AddChart2(201, 51, 10, 120, 280, 200).Chart
+  $col = $cs.Shapes.AddChart2(201, 51, 0, 110, 215, 190).Chart
   $col.SetSourceData($src); $col.HasTitle = $true; $col.ChartTitle.Text = '集合縦棒（凡例・目盛線・ラベル）'
   $col.SeriesCollection(1).HasDataLabels = $true
   $col.Axes(1).HasTitle = $true; $col.Axes(1).AxisTitle.Text = '月'
@@ -157,13 +168,13 @@ try {
   $col.Axes(2).HasMinorGridlines = $true
   Set-ChartFont $col
 
-  $line = $cs.Shapes.AddChart2(227, 65, 300, 120, 280, 200).Chart
+  $line = $cs.Shapes.AddChart2(227, 65, 225, 110, 215, 190).Chart
   $line.SetSourceData($src); $line.HasTitle = $true; $line.ChartTitle.Text = '折れ線（マーカー・平滑線）'
   $line.SeriesCollection(2).Smooth = $true
   $line.SeriesCollection(3).Format.Line.DashStyle = 4
   Set-ChartFont $line
 
-  $pie = $cs.Shapes.AddChart2(251, 5, 10, 330, 280, 220).Chart
+  $pie = $cs.Shapes.AddChart2(251, 5, 0, 310, 215, 200).Chart
   $pie.SetSourceData($cs.Range('A1:B7')); $pie.HasTitle = $true; $pie.ChartTitle.Text = '円（切り出し・割合ラベル）'
   $pie.SeriesCollection(1).Points(3).Explosion = 18
   $pie.SeriesCollection(1).HasDataLabels = $true
@@ -171,28 +182,27 @@ try {
   $pie.SeriesCollection(1).DataLabels().ShowValue = $false
   Set-ChartFont $pie
 
-  $area = $cs.Shapes.AddChart2(276, 1, 300, 330, 280, 220).Chart
+  $area = $cs.Shapes.AddChart2(276, 1, 225, 310, 215, 200).Chart
   $area.SetSourceData($src); $area.HasTitle = $true; $area.ChartTitle.Text = '面（系列ごとに半透明）'
   for ($k = 1; $k -le 4; $k++) { $area.SeriesCollection($k).Format.Fill.Transparency = 0.45 }
   $area.PlotArea.Format.Fill.TwoColorGradient(1, 1)
   $area.PlotArea.Format.Fill.ForeColor.RGB = 0xFFFFFF; $area.PlotArea.Format.Fill.BackColor.RGB = 0xF0E0D0
   Set-ChartFont $area
 
-  $sc = $cs.Shapes.AddChart2(240, 72, 10, 560, 570, 180).Chart
+  $sc = $cs.Shapes.AddChart2(240, 72, 0, 520, 440, 170).Chart
   $sc.SetSourceData($cs.Range('B1:C7')); $sc.HasTitle = $true; $sc.ChartTitle.Text = '散布図（平滑線）・対数目盛'
   $sc.Axes(2).ScaleType = -4133
   Set-ChartFont $sc
 
+  # Best effort: page setup needs a printer driver that answers (not always the case).
   foreach ($sheet in $ws, $cs) {
-    $ps = $sheet.PageSetup
-    $ps.PaperSize = 9; $ps.Orientation = 1
-    $ps.Zoom = $false; $ps.FitToPagesWide = 1; $ps.FitToPagesTall = 1
-    $ps.CenterHorizontally = $true
-    $ps.LeftMargin = $xl.CentimetersToPoints(1.2); $ps.RightMargin = $xl.CentimetersToPoints(1.2)
-    $ps.TopMargin = $xl.CentimetersToPoints(1.5); $ps.BottomMargin = $xl.CentimetersToPoints(1.5)
-    $ps.CenterFooter = '&P / &N'
+    try {
+      $ps = $sheet.PageSetup
+      $ps.PaperSize = 9; $ps.Orientation = 1; $ps.CenterHorizontally = $true; $ps.CenterFooter = '&P / &N'
+    } catch { Write-Warning "page setup skipped: $($_.Exception.Message)" }
   }
   $wb.SaveAs($xlsx, 51)
+  # IncludeDocProperties = false: no author or other document properties in the PDF.
   $wb.ExportAsFixedFormat(0, $pdf, 0, $false, $false)
   $wb.Close($false)
   "excel: $pdf"
