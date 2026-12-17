@@ -81,18 +81,18 @@ class EdgeSwipeTest {
         device.pressBack()
         waitGone("Thumbnails|サムネイル") ?: fail("Thumbnails did not close", "right-close")
 
-        // Outside the strip the edge keeps the system back gesture: the reader closes.
+        // Control: outside the strips the edge keeps the system back gesture. Open the
+        // tab list with its button; a back swipe higher up the left edge closes it. If
+        // it stays open, the swipes never reached a back-gesture handler and the edge
+        // checks above prove nothing.
         val outside = tabs.visibleBounds.bottom + (y - tabs.visibleBounds.bottom) / 4
-        // Back returns to the app's home, or leaves the app when the PDF came from outside.
+        tabs.click()
+        waitFor("Close tab|タブを閉じる", 10) ?: fail("Tabs button did not open the tab list", "button")
+        Thread.sleep(1_000)
         swipe(fromLeft = true, y = outside)
-        val backDeadline = System.currentTimeMillis() + 15_000
-        var backed = false
-        while (!backed && System.currentTimeMillis() < backDeadline) {
-            backed = device.currentPackageName != app || label("Open PDFs.*|PDFを開く.*") != null
-            if (!backed) Thread.sleep(300)
-        }
-        if (!backed) fail("A swipe outside the strip did not act as Back", "back")
-        Log.i(TAG, "edge swipes ok at y=$y, back at y=$outside, width=$width")
+        waitGone("Close tab|タブを閉じる")
+            ?: fail("A back swipe outside the strips did not close the tab list", "back")
+        assertInApp("back")        Log.i(TAG, "edge swipes ok at y=$y, back at y=$outside, width=$width")
     }
 
     private fun swipe(fromLeft: Boolean, y: Int) {
