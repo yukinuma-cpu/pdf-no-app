@@ -805,16 +805,30 @@ class _ReaderToolbarState extends State<ReaderToolbar> {
                       hidden.isNotEmpty ||
                       visibleWidth > constraints.maxWidth;
                   var remaining = constraints.maxWidth - (needsMenu ? 48 : 0);
+                  // The page number stays in the bar whenever it fits at all;
+                  // the other actions fill the rest in order.
+                  final keepPage =
+                      visible.contains(ReaderToolbarItem.page) &&
+                      remaining >= pageWidth;
+                  if (keepPage) remaining -= pageWidth;
                   final shown = <ReaderToolbarItem>[];
+                  var full = false;
                   for (final item in visible) {
-                    final width = item == ReaderToolbarItem.page
-                        ? pageWidth
-                        : 48.0;
-                    if (remaining < width) break;
-                    remaining -= width;
+                    if (item == ReaderToolbarItem.page) {
+                      if (keepPage) shown.add(item);
+                      continue;
+                    }
+                    if (full || remaining < 48) {
+                      full = true;
+                      continue;
+                    }
+                    remaining -= 48;
                     shown.add(item);
                   }
-                  final overflow = [...hidden, ...visible.skip(shown.length)];
+                  final overflow = [
+                    ...hidden,
+                    ...visible.where((item) => !shown.contains(item)),
+                  ];
                   final showMenu = needsMenu || overflow.isNotEmpty;
                   return Row(
                     children: [

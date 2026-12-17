@@ -122,7 +122,7 @@ void main() {
     await tap(tester, find.byKey(const Key('open-files')));
     await waitFor(tester, find.text('1 / 3'));
     await settle(tester);
-    await tap(tester, find.byTooltip('サムネイル'));
+    await readerAction(tester, 'サムネイル');
     await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
     await settle(tester);
     await tap(tester, find.text('3'));
@@ -266,7 +266,7 @@ void main() {
     // the editing state injected by enterText on the device.
     tester.testTextInput.register();
     addTearDown(tester.testTextInput.unregister);
-    await tap(tester, find.byTooltip('テキスト検索'));
+    await readerAction(tester, 'テキスト検索');
     // 検索欄にフォーカスがある間、iOS ではキーボード表示に伴うフレームが続き
     // settle() が終わらないことがある（決定的カーソルでも再発）。欄の出現だけを待つ。
     final searchField = find.byType(TextField).hitTestable();
@@ -307,13 +307,13 @@ void main() {
     );
     expect(opens.where((entry) => entry.docKey == key), hasLength(1));
 
-    await tap(tester, find.byTooltip('目次'));
+    await readerAction(tester, '目次');
     await settle(tester);
     await waitFor(tester, find.text('Go to page 3').hitTestable());
     await screenshot('viewer-outline');
     await tap(tester, find.text('Go to page 3'));
     await waitForPage(3);
-    await tap(tester, find.byTooltip('サムネイル'));
+    await readerAction(tester, 'サムネイル');
     await waitFor(tester, find.byKey(const Key('reader-thumbnails')));
     await settle(tester);
     expect(find.byType(PdfPageView), findsWidgets);

@@ -130,6 +130,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(tabs, findsNothing);
 
+    // The first drag in the page slid the top bar away; a tap restores it.
+    expect(find.byTooltip('開いているタブ（2）').hitTestable(), findsNothing);
+    await tester.tapAt(content.center);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('開いているタブ（2）').hitTestable(), findsOneWidget);
+
     // The button opens it too; a swipe back towards the edge closes it.
     await tester.tap(find.byTooltip('開いているタブ（2）'));
     await tester.pumpAndSettle();

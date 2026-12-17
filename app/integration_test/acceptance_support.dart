@@ -120,7 +120,18 @@ Finder _tabTile(String name) => find.ancestor(
   matching: find.byType(ListTile),
 );
 
-/// Opens the tab list (end drawer) from the top bar.
+/// Runs the reader toolbar action [label]: its button when the bar has
+/// room for it, otherwise the same entry in the reader menu (narrow phones).
+Future<void> readerAction(WidgetTester tester, String label) async {
+  final button = find.byTooltip(label).hitTestable();
+  if (button.evaluate().isNotEmpty) {
+    await tap(tester, button);
+    return;
+  }
+  await chooseMenuItem(tester, find.byTooltip('リーダーメニュー'), label);
+}
+
+/// Opens the tab list (side menu from the left) from the top bar.
 Future<void> openTabList(WidgetTester tester) async {
   await waitFor(tester, tabsButton.hitTestable());
   await tap(tester, tabsButton.hitTestable());

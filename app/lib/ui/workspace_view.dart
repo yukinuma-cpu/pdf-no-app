@@ -810,8 +810,13 @@ class WorkspacePageState extends State<WorkspacePage>
         ? l10n.noTabs
         : widget.documents.title(focused.documentKey);
     return ConstrainedBox(
+      // Phones leave most of the row to the reader toolbar.
       constraints: BoxConstraints(
-        maxWidth: math.max(96, MediaQuery.sizeOf(context).width * 0.32),
+        maxWidth: math.max(
+          72,
+          MediaQuery.sizeOf(context).width *
+              (MediaQuery.sizeOf(context).width < 600 ? 0.22 : 0.32),
+        ),
       ),
       child: Tooltip(
         message: l10n.openTabs(count),
