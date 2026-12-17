@@ -11,6 +11,7 @@ import 'forms_test.dart' as forms;
 import 'history_flow_test.dart' as history_flow;
 import 'home_acceptance_test.dart' as home_acceptance;
 import 'password_pdf_test.dart' as password_pdf;
+import 'render_corpus_test.dart' as render_corpus;
 import 'simple_test.dart' as simple;
 import 'viewer_test.dart' as viewer;
 
@@ -24,4 +25,5 @@ void main() {
   group('history_flow', history_flow.main);
   group('viewer', viewer.main);
   group('password_pdf', password_pdf.main);
+  group('render_corpus', render_corpus.main);
 }
