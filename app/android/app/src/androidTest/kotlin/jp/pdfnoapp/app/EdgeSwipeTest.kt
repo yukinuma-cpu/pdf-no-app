@@ -67,7 +67,9 @@ class EdgeSwipeTest {
 
         val width = device.displayWidth
         // The strips sit in the middle of the reader area, below the top bar.
-        val y = (tabs.visibleBounds.bottom + device.displayHeight) / 2
+        // Read the bounds now: the node goes stale once the screen changes.
+        val barBottom = tabs.visibleBounds.bottom
+        val y = (barBottom + device.displayHeight) / 2
 
         swipe(fromLeft = true, y = y)
         waitFor("Close tab|タブを閉じる", 10) ?: fail("Left edge swipe did not open the tab list", "left")
@@ -85,8 +87,8 @@ class EdgeSwipeTest {
         // tab list with its button; a back swipe higher up the left edge closes it. If
         // it stays open, the swipes never reached a back-gesture handler and the edge
         // checks above prove nothing.
-        val outside = tabs.visibleBounds.bottom + (y - tabs.visibleBounds.bottom) / 4
-        tabs.click()
+        val outside = barBottom + (y - barBottom) / 4
+        (label("Open tabs.*|開いているタブ.*") ?: fail("Tabs button not found", "button")).click()
         waitFor("Close tab|タブを閉じる", 10) ?: fail("Tabs button did not open the tab list", "button")
         Thread.sleep(1_000)
         swipe(fromLeft = true, y = outside)
