@@ -538,7 +538,7 @@ void main() {
     await capture('01-home');
     await tap(tester, resume);
     await waitForViewers(1);
-    expect(tabsButton, findsOneWidget);
+    expect(find.byTooltip(_screenshotStrings.openTabs(2)), findsOneWidget);
     Future<void> workspaceAction(String label) async {
       await chooseMenuItem(
         tester,
