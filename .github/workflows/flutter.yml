@@ -243,13 +243,12 @@ jobs:
           xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/ios-native.xcresult" \
             -only-testing:RunnerTests/WriteBackRecoveryTests \
-            -only-testing:RunnerTests/OutlineFontCacheTests/testColdBuildTimeMemoryAndReuse \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
             > "$RUNNER_TEMP/xctest.log" 2>&1 || status=$?
           xcodebuild -version
           xcrun simctl list devices booted
-          grep -E "Test Case|Test Suite|error:|\*\* TEST|\[font-cache\]" "$RUNNER_TEMP/xctest.log" || true
+          grep -E "Test Case|Test Suite|error:|\*\* TEST" "$RUNNER_TEMP/xctest.log" || true
           tail -40 "$RUNNER_TEMP/xctest.log"
           exit "$status"
       - name: iOS StoreKit refund tests
@@ -516,26 +515,6 @@ jobs:
           else
             run_suite ""
           fi
-      # The app run above built the TrueType copies of PingFang (iOS 18+) in its
-      # Caches. A new process (the XCTest host, installed over the app with its
-      # data kept, as an update would be) must find and reuse them unchanged.
-      - name: iOS font cache reused after relaunch
-        if: success() && !inputs.store_screenshots
-        timeout-minutes: 25
-        run: |
-          container=$(xcrun simctl get_app_container "$UDID" jp.pdfnoapp.app data)
-          ls -l "$container/Library/Caches/system-cjk-fonts" || true
-          xcrun simctl terminate "$UDID" jp.pdfnoapp.app || true
-          status=0
-          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
-            -destination "id=$UDID" \
-            -only-testing:RunnerTests/OutlineFontCacheTests/testCacheFromEarlierLaunchIsReused \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
-            > "$RUNNER_TEMP/xctest-font-cache.log" 2>&1 || status=$?
-          grep -E "Test Case|error:|\*\* TEST|\[font-cache\]" "$RUNNER_TEMP/xctest-font-cache.log" || true
-          [ "$status" -eq 0 ] || tail -60 "$RUNNER_TEMP/xctest-font-cache.log"
-          exit "$status"
       - &prepare_store_images
         name: Verify and convert store PNGs to RGB
         if: success() && inputs.store_screenshots

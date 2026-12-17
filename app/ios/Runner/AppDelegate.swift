@@ -1380,8 +1380,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 }
 
-/// Supplies CJK system fonts for PDF text set in fonts the PDF does not embed.
-/// PDFium has no CJK glyphs of its own, so the Dart side registers these as substitutes.
+/// Locates CJK fonts for PDF text set in fonts the PDF does not embed.
+/// PDFium has no CJK glyphs of its own, so the Dart side registers these as
+/// substitutes. Every font is used in place, as a file PDFium reads: system
+/// fonts are never copied or converted (Apple's licence does not allow derived
+/// copies), and Chinese uses the OFL Noto Sans SC/TC fonts bundled in the app.
 enum SystemFonts {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
@@ -1390,20 +1393,10 @@ enum SystemFonts {
     }
     switch call.method {
     case "fontFile":
-      // A rebuild runs for seconds; .utility keeps the UI and raster threads
-      // ahead of it (CI saw >1 s frames at .userInitiated on all cores).
-      DispatchQueue.global(qos: .utility).async {
-        var path: String?
-        if let font = SystemFonts.exactFont(named: name) {
-          if SystemFonts.hasDrawableOutlines(font) {
-            path = SystemFonts.fileURL(font)?.path
-          } else {
-            // Outlines PDFium cannot read (PingFang since iOS 18): rebuild them.
-            path = OutlineFontBuilder.cachedFile(for: font, name: name)?.path
-          }
-        }
-        DispatchQueue.main.async { result(path) }
-      }
+      result(font(named: name).flatMap(fileURL)?.path)
+    case "bundledFontFile":
+      // Fonts under Runner/CJKFonts (copied into the app bundle as a folder).
+      result(Bundle.main.url(forResource: name, withExtension: "otf", subdirectory: "CJKFonts")?.path)
     case "hasFont":
       result(font(named: name) != nil)
     case "fontInfo":
@@ -1412,13 +1405,6 @@ enum SystemFonts {
       let actual = CTFontCopyPostScriptName(raw) as String
       let url = (CTFontCopyAttribute(raw, kCTFontURLAttribute) as? URL)?.lastPathComponent ?? "-"
       result("actual=\(actual) file=\(url) tables=\(tableTags(raw).joined(separator: ","))")
-    case "fontData":
-      DispatchQueue.global(qos: .userInitiated).async {
-        let data = SystemFonts.font(named: name).flatMap(SystemFonts.sfntData)
-        DispatchQueue.main.async {
-          result(data.map { FlutterStandardTypedData(bytes: $0) })
-        }
-      }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -1426,17 +1412,12 @@ enum SystemFonts {
 
   /// The exact face, never CoreText's substitute for an unknown name, and only
   /// when its glyphs are TrueType or CFF outlines that PDFium (FreeType) can draw.
-  /// Faces stored in other outline formats are skipped so the next candidate is tried.
+  /// Faces stored in other outline formats (PingFang since iOS 18) are skipped
+  /// so the next candidate is tried.
   private static func font(named name: String) -> CTFont? {
-    guard let font = exactFont(named: name), hasDrawableOutlines(font) else { return nil }
-    return font
-  }
-
-  /// The exact face, never CoreText's substitute for an unknown name.
-  static func exactFont(named name: String) -> CTFont? {
     let font = CTFontCreateWithName(name as CFString, 12, nil)
     let actual = CTFontCopyPostScriptName(font) as String
-    return actual == name ? font : nil
+    return actual == name && hasDrawableOutlines(font) ? font : nil
   }
 
   private static func tableTags(_ font: CTFont) -> [String] {
@@ -1447,7 +1428,7 @@ enum SystemFonts {
     }
   }
 
-  static func hasDrawableOutlines(_ font: CTFont) -> Bool {
+  private static func hasDrawableOutlines(_ font: CTFont) -> Bool {
     guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return false }
     let drawable: Set<UInt32> = [0x676C_7966, 0x4346_4620, 0x4346_4632] // 'glyf', 'CFF ', 'CFF2'
     for index in 0..<CFArrayGetCount(tagArray) {
@@ -1457,512 +1438,9 @@ enum SystemFonts {
     return false
   }
 
-  static func fileURL(_ font: CTFont) -> URL? {
+  private static func fileURL(_ font: CTFont) -> URL? {
     guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
           FileManager.default.isReadableFile(atPath: url.path) else { return nil }
     return url
-  }
-
-  /// Rebuilds a standalone OpenType file from the face's tables.
-  private static func sfntData(_ font: CTFont) -> Data? {
-    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return nil }
-    var tables: [(tag: UInt32, data: Data)] = []
-    for index in 0..<CFArrayGetCount(tagArray) {
-      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
-      guard let table = CTFontCopyTable(font, CTFontTableTag(tag), CTFontTableOptions(rawValue: 0)) else { continue }
-      tables.append((tag, table as Data))
-    }
-    guard !tables.isEmpty else { return nil }
-    return assemble(tables)
-  }
-
-  /// A standalone sfnt file from its tables (sorted by tag here).
-  static func assemble(_ unsorted: [(tag: UInt32, data: Data)]) -> Data {
-    let tables = unsorted.sorted { $0.tag < $1.tag }
-    let isCFF = tables.contains { $0.tag == 0x4346_4620 || $0.tag == 0x4346_4632 } // 'CFF ', 'CFF2'
-    let count = tables.count
-    var entrySelector = 0
-    while (1 << (entrySelector + 1)) <= count { entrySelector += 1 }
-    let searchRange = (1 << entrySelector) * 16
-
-    var out = Data()
-    func u16(_ v: Int) { out.append(contentsOf: [UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]) }
-    func u32(_ v: UInt32) { out.append(contentsOf: [UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]) }
-    u32(isCFF ? 0x4F54_544F : 0x0001_0000) // 'OTTO' or TrueType
-    u16(count)
-    u16(searchRange)
-    u16(entrySelector)
-    u16(count * 16 - searchRange)
-    var offset = 12 + count * 16
-    for table in tables {
-      u32(table.tag)
-      u32(checksum(table.data))
-      u32(UInt32(offset))
-      u32(UInt32(table.data.count))
-      offset += (table.data.count + 3) & ~3
-    }
-    for table in tables {
-      out.append(table.data)
-      let pad = (4 - table.data.count % 4) % 4
-      if pad > 0 { out.append(Data(count: pad)) }
-    }
-    return out
-  }
-
-  static func checksum(_ data: Data) -> UInt32 {
-    var sum: UInt32 = 0
-    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-      let bytes = raw.bindMemory(to: UInt8.self)
-      var i = 0
-      while i < bytes.count {
-        var word: UInt32 = 0
-        for k in 0..<4 {
-          word <<= 8
-          if i + k < bytes.count { word |= UInt32(bytes[i + k]) }
-        }
-        sum = sum &+ word
-        i += 4
-      }
-    }
-    return sum
-  }
-}
-
-/// Rebuilds a CoreText face as a plain TrueType font from the glyph outlines
-/// CoreText draws. Since iOS 18 the only Chinese system font, PingFang, stores
-/// its outlines in Apple's private 'hvgl' table, which PDFium (FreeType) cannot
-/// read, so PDF text in non-embedded Chinese fonts would stay blank.
-/// The file covers Latin, common symbols, CJK punctuation, kana and the CJK
-/// ideograph blocks, and is cached per OS version.
-enum OutlineFontBuilder {
-  private static let version = 1
-  private static let lock = NSLock()
-  private static let ranges: [ClosedRange<UInt32>] = [
-    0x0020...0x007E, 0x00A0...0x00FF, 0x2000...0x206F, 0x2100...0x214F, 0x2190...0x21FF,
-    0x2200...0x22FF, 0x2460...0x24FF, 0x2500...0x257F, 0x25A0...0x25FF, 0x2600...0x26FF,
-    0x3000...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0xFE30...0xFE4F,
-    0xFF00...0xFFEF,
-  ]
-
-  static func cachedFile(for font: CTFont, name: String) -> URL? {
-    lock.lock()
-    defer { lock.unlock() }
-    let manager = FileManager.default
-    guard let caches = manager.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-    let dir = caches.appendingPathComponent("system-cjk-fonts", isDirectory: true)
-    let os = ProcessInfo.processInfo.operatingSystemVersion
-    let url = dir.appendingPathComponent(
-      "\(name)-\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)-v\(version).ttf")
-    if let size = (try? manager.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 0 {
-      return url
-    }
-    guard let data = build(font, name: name) else { return nil }
-    do {
-      try manager.createDirectory(at: dir, withIntermediateDirectories: true)
-      try data.write(to: url, options: .atomic)
-    } catch {
-      return nil
-    }
-    // Files from earlier OS versions or builder versions are not used again.
-    for old in (try? manager.contentsOfDirectory(atPath: dir.path)) ?? []
-    where old.hasPrefix("\(name)-") && old != url.lastPathComponent {
-      try? manager.removeItem(at: dir.appendingPathComponent(old))
-    }
-    return url
-  }
-
-  private struct Point {
-    var x: Int
-    var y: Int
-    var on: Bool
-  }
-
-  /// Encoded glyphs of one chunk and their metrics; `ends` are the glyf
-  /// offsets after each glyph, relative to the chunk.
-  private struct GlyphChunk {
-    var glyf = Data()
-    var ends: [Int] = []
-    var hmtx = Data()
-    var xMin = Int.max, yMin = Int.max, xMax = Int.min, yMax = Int.min
-    var maxPoints = 0, maxContours = 0, advanceMax = 0, advanceSum = 0
-  }
-
-  static func build(_ source: CTFont, name: String) -> Data? {
-    let upem = Int(CTFontGetUnitsPerEm(source))
-    guard upem >= 16, upem <= 16_384 else { return nil }
-    // At a size of one em, CoreText's coordinates are font units.
-    let font = CTFontCreateCopyWithAttributes(source, CGFloat(upem), nil, nil)
-
-    // Our glyph id is the code point's index + 1 (0 is .notdef), so runs of
-    // code points map to runs of glyph ids and the cmap stays small.
-    var codes: [UInt32] = []
-    var sourceGlyphs: [CGGlyph] = []
-    for range in ranges {
-      // All ranges are in the BMP, so one UTF-16 unit per code point.
-      var units = range.map { UniChar($0) }
-      var glyphs = [CGGlyph](repeating: 0, count: units.count)
-      _ = CTFontGetGlyphsForCharacters(font, &units, &glyphs, units.count)
-      for (index, glyph) in glyphs.enumerated() where glyph != 0 {
-        codes.append(range.lowerBound + UInt32(index))
-        sourceGlyphs.append(glyph)
-      }
-    }
-    guard !codes.isEmpty, codes.count < 65_000 else { return nil }
-    var advances = [CGSize](repeating: .zero, count: sourceGlyphs.count)
-    CTFontGetAdvancesForGlyphs(font, .horizontal, sourceGlyphs, &advances, sourceGlyphs.count)
-
-    let numGlyphs = codes.count + 1
-    // Outlines are taken in chunks on all but two cores (CTFont is immutable
-    // and thread-safe), leaving room for the UI and raster threads; each chunk
-    // encodes its glyphs, then the chunks are joined.
-    let chunkSize = 256
-    let chunkCount = (sourceGlyphs.count + chunkSize - 1) / chunkSize
-    var chunks = [GlyphChunk](repeating: GlyphChunk(), count: chunkCount)
-    let glyphList = sourceGlyphs, advanceList = advances
-    let workers = max(1, min(chunkCount, ProcessInfo.processInfo.activeProcessorCount - 2))
-    let nextChunk = NSLock()
-    var taken = 0
-    func takeChunk() -> Int? {
-      nextChunk.lock(); defer { nextChunk.unlock() }
-      guard taken < chunkCount else { return nil }
-      taken += 1
-      return taken - 1
-    }
-    chunks.withUnsafeMutableBufferPointer { buffer in
-      let out = buffer // each chunk index is written by exactly one worker
-      // One iteration per worker (not per chunk) bounds the threads in use;
-      // concurrentPerform runs at the caller's QoS (.utility, see fontFile).
-      DispatchQueue.concurrentPerform(iterations: workers) { _ in
-          while let chunkIndex = takeChunk() {
-        var chunk = GlyphChunk()
-        let first = chunkIndex * chunkSize
-        for index in first..<min(first + chunkSize, glyphList.count) {
-          // CoreText objects made per glyph are released as we go, not at the end.
-          autoreleasepool {
-            let contours = outline(font, glyphList[index])
-            let advance = min(max(0, Int(advanceList[index].width.rounded())), 0xFFFF)
-            chunk.advanceMax = max(chunk.advanceMax, advance)
-            chunk.advanceSum += advance
-            var lsb = 0
-            if !contours.isEmpty {
-              var gx0 = Int.max, gy0 = Int.max, gx1 = Int.min, gy1 = Int.min, count = 0
-              for contour in contours {
-                for p in contour {
-                  gx0 = min(gx0, p.x); gy0 = min(gy0, p.y); gx1 = max(gx1, p.x); gy1 = max(gy1, p.y)
-                }
-                count += contour.count
-              }
-              chunk.xMin = min(chunk.xMin, gx0); chunk.yMin = min(chunk.yMin, gy0)
-              chunk.xMax = max(chunk.xMax, gx1); chunk.yMax = max(chunk.yMax, gy1)
-              chunk.maxPoints = max(chunk.maxPoints, count)
-              chunk.maxContours = max(chunk.maxContours, contours.count)
-              lsb = gx0
-              encode(contours, bounds: (gx0, gy0, gx1, gy1), into: &chunk.glyf)
-            }
-            chunk.ends.append(chunk.glyf.count)
-            chunk.hmtx.appendU16(advance)
-            chunk.hmtx.appendI16(lsb)
-          }
-        }
-        out[chunkIndex] = chunk
-          }
-      }
-    }
-
-    var glyf = Data()
-    glyf.reserveCapacity(chunks.reduce(0) { $0 + $1.glyf.count })
-    var loca: [UInt32] = [0, 0] // .notdef is empty
-    loca.reserveCapacity(sourceGlyphs.count + 2)
-    var hmtx = Data()
-    hmtx.reserveCapacity((sourceGlyphs.count + 1) * 4)
-    hmtx.appendU16(upem / 2)
-    hmtx.appendI16(0)
-    var xMin = Int.max, yMin = Int.max, xMax = Int.min, yMax = Int.min
-    var maxPoints = 0, maxContours = 0, advanceMax = upem / 2, advanceSum = 0
-    for chunk in chunks {
-      let base = glyf.count
-      glyf.append(chunk.glyf)
-      for end in chunk.ends { loca.append(UInt32(base + end)) }
-      hmtx.append(chunk.hmtx)
-      xMin = min(xMin, chunk.xMin); yMin = min(yMin, chunk.yMin)
-      xMax = max(xMax, chunk.xMax); yMax = max(yMax, chunk.yMax)
-      maxPoints = max(maxPoints, chunk.maxPoints); maxContours = max(maxContours, chunk.maxContours)
-      advanceMax = max(advanceMax, chunk.advanceMax); advanceSum += chunk.advanceSum
-    }
-    // No outlines at all (a bitmap-only face): nothing PDFium could draw.
-    guard !glyf.isEmpty else { return nil }
-    let ascent = Int(CTFontGetAscent(font).rounded())
-    let descent = Int(CTFontGetDescent(font).rounded())
-
-    var head = Data()
-    head.appendU32(0x0001_0000)
-    head.appendU32(0x0001_0000)
-    head.appendU32(0) // checkSumAdjustment, set below
-    head.appendU32(0x5F0F_3CF5)
-    head.appendU16(0x000B)
-    head.appendU16(upem)
-    head.append(Data(count: 16)) // created, modified
-    head.appendI16(xMin); head.appendI16(yMin); head.appendI16(xMax); head.appendI16(yMax)
-    head.appendU16(0) // macStyle
-    head.appendU16(8) // lowestRecPPEM
-    head.appendI16(2) // fontDirectionHint
-    head.appendI16(1) // long loca
-    head.appendI16(0)
-
-    var hhea = Data()
-    hhea.appendU32(0x0001_0000)
-    hhea.appendI16(ascent); hhea.appendI16(-descent); hhea.appendI16(0)
-    hhea.appendU16(advanceMax)
-    hhea.appendI16(xMin); hhea.appendI16(0); hhea.appendI16(xMax)
-    hhea.appendI16(1); hhea.appendI16(0); hhea.appendI16(0)
-    hhea.append(Data(count: 8))
-    hhea.appendI16(0)
-    hhea.appendU16(numGlyphs)
-
-    var maxp = Data()
-    maxp.appendU32(0x0001_0000)
-    maxp.appendU16(numGlyphs)
-    maxp.appendU16(maxPoints)
-    maxp.appendU16(maxContours)
-    maxp.appendU16(0); maxp.appendU16(0)
-    maxp.appendU16(2) // maxZones
-    maxp.append(Data(count: 16))
-
-    var locaData = Data()
-    for offset in loca { locaData.appendU32(offset) }
-
-    var post = Data()
-    post.appendU32(0x0003_0000)
-    post.appendU32(0)
-    post.appendI16(-upem / 10); post.appendI16(upem / 20)
-    post.append(Data(count: 20))
-
-    var os2 = Data()
-    os2.appendU16(4)
-    os2.appendI16(advanceSum / max(1, codes.count))
-    os2.appendU16(400); os2.appendU16(5); os2.appendU16(0)
-    os2.append(Data(count: 20)) // sub/superscript and strikeout
-    os2.appendI16(0)
-    os2.append(Data(count: 10)) // panose
-    os2.appendU32(0x0000_0003) // Basic Latin, Latin-1
-    os2.appendU32((1 << 16) | (1 << 17) | (1 << 18) | (1 << 27)) // CJK symbols, kana, ideographs
-    os2.appendU32(0); os2.appendU32(0)
-    os2.append(contentsOf: Array("NONE".utf8))
-    os2.appendU16(0x0040) // regular
-    os2.appendU16(Int(min(codes.first!, 0xFFFF))); os2.appendU16(Int(min(codes.last!, 0xFFFF)))
-    os2.appendI16(ascent); os2.appendI16(-descent); os2.appendI16(0)
-    os2.appendU16(max(0, yMax)); os2.appendU16(max(0, -yMin))
-    os2.appendU32((1 << 0) | (1 << 17) | (1 << 18) | (1 << 20)) // Latin 1, JIS, GB2312, Big5
-    os2.appendU32(0)
-    os2.appendI16(0); os2.appendI16(0); os2.appendU16(0); os2.appendU16(32); os2.appendU16(0)
-
-    let tables: [(tag: UInt32, data: Data)] = [
-      (0x6865_6164, head), // head
-      (0x6868_6561, hhea), // hhea
-      (0x6D61_7870, maxp), // maxp
-      (0x686D_7478, hmtx), // hmtx
-      (0x6C6F_6361, locaData), // loca
-      (0x676C_7966, glyf), // glyf
-      (0x636D_6170, cmap(codes)), // cmap
-      (0x706F_7374, post), // post
-      (0x4F53_2F32, os2), // OS/2
-      (0x6E61_6D65, nameTable(name)), // name
-    ]
-    var out = SystemFonts.assemble(tables)
-    // checkSumAdjustment: head is found through the table directory.
-    let count = Int(out[4]) << 8 | Int(out[5])
-    for entry in 0..<count {
-      let base = 12 + entry * 16
-      let tag = out.readU32(base)
-      if tag == 0x6865_6164 {
-        let offset = Int(out.readU32(base + 8))
-        let adjustment = 0xB1B0_AFBA &- SystemFonts.checksum(out)
-        out.writeU32(offset + 8, adjustment)
-      }
-    }
-    return out
-  }
-
-  /// The glyph's contours as TrueType points (cubic curves split in two and
-  /// approximated by one quadratic each).
-  private static func outline(_ font: CTFont, _ glyph: CGGlyph) -> [[Point]] {
-    guard let path = CTFontCreatePathForGlyph(font, glyph, nil) else { return [] }
-    var contours: [[Point]] = []
-    var current: [Point] = []
-    var last = CGPoint.zero
-    // Within the Int16 range of glyf coordinates and of their deltas.
-    func point(_ p: CGPoint, _ on: Bool) -> Point {
-      func clamp(_ v: CGFloat) -> Int { Int(min(max(v.rounded(), -16_000), 16_000)) }
-      return Point(x: clamp(p.x), y: clamp(p.y), on: on)
-    }
-    func finish() {
-      if current.count > 1, let first = current.first, let end = current.last,
-         end.on, end.x == first.x, end.y == first.y {
-        current.removeLast()
-      }
-      if current.count >= 2 { contours.append(current) }
-      current = []
-    }
-    func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
-    func quadControl(_ p0: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ p3: CGPoint) -> CGPoint {
-      CGPoint(x: (3 * (c1.x + c2.x) - p0.x - p3.x) / 4, y: (3 * (c1.y + c2.y) - p0.y - p3.y) / 4)
-    }
-    path.applyWithBlock { element in
-      let pts = element.pointee.points
-      switch element.pointee.type {
-      case .moveToPoint:
-        finish()
-        current.append(point(pts[0], true))
-        last = pts[0]
-      case .addLineToPoint:
-        current.append(point(pts[0], true))
-        last = pts[0]
-      case .addQuadCurveToPoint:
-        current.append(point(pts[0], false))
-        current.append(point(pts[1], true))
-        last = pts[1]
-      case .addCurveToPoint:
-        let p0 = last, c1 = pts[0], c2 = pts[1], p3 = pts[2]
-        let a = mid(p0, c1), b = mid(c1, c2), c = mid(c2, p3)
-        let d = mid(a, b), e = mid(b, c), m = mid(d, e)
-        current.append(point(quadControl(p0, a, d, m), false))
-        current.append(point(m, true))
-        current.append(point(quadControl(m, e, c, p3), false))
-        current.append(point(p3, true))
-        last = p3
-      case .closeSubpath:
-        finish()
-      @unknown default:
-        break
-      }
-    }
-    finish()
-    return contours
-  }
-
-  private static func encode(_ contours: [[Point]], bounds: (Int, Int, Int, Int), into data: inout Data) {
-    data.appendI16(contours.count)
-    data.appendI16(bounds.0); data.appendI16(bounds.1); data.appendI16(bounds.2); data.appendI16(bounds.3)
-    var end = -1
-    for contour in contours {
-      end += contour.count
-      data.appendU16(end)
-    }
-    data.appendU16(0) // no instructions
-    var flags = Data(), xs = Data(), ys = Data()
-    var px = 0, py = 0
-    for p in contours.joined() {
-      var flag: UInt8 = p.on ? 0x01 : 0
-      let dx = p.x - px, dy = p.y - py
-      if dx == 0 {
-        flag |= 0x10
-      } else if abs(dx) < 256 {
-        flag |= 0x02 | (dx > 0 ? 0x10 : 0)
-        xs.append(UInt8(abs(dx)))
-      } else {
-        xs.appendI16(dx)
-      }
-      if dy == 0 {
-        flag |= 0x20
-      } else if abs(dy) < 256 {
-        flag |= 0x04 | (dy > 0 ? 0x20 : 0)
-        ys.append(UInt8(abs(dy)))
-      } else {
-        ys.appendI16(dy)
-      }
-      flags.append(flag)
-      px = p.x
-      py = p.y
-    }
-    data.append(flags)
-    data.append(xs)
-    data.append(ys)
-    while data.count % 4 != 0 { data.append(0) }
-  }
-
-  /// Format 4 for (3,1) when it fits, and format 12 for (3,10).
-  private static func cmap(_ codes: [UInt32]) -> Data {
-    var runs: [(start: UInt32, end: UInt32, glyph: Int)] = []
-    for (index, code) in codes.enumerated() {
-      if let lastRun = runs.last, lastRun.end + 1 == code {
-        runs[runs.count - 1].end = code
-      } else {
-        runs.append((code, code, index + 1))
-      }
-    }
-    var format12 = Data()
-    format12.appendU16(12); format12.appendU16(0)
-    format12.appendU32(UInt32(16 + runs.count * 12))
-    format12.appendU32(0)
-    format12.appendU32(UInt32(runs.count))
-    for run in runs {
-      format12.appendU32(run.start); format12.appendU32(run.end); format12.appendU32(UInt32(run.glyph))
-    }
-    let segCount = runs.count + 1
-    var format4: Data?
-    if 16 + segCount * 8 <= 0xFFFF {
-      var f = Data()
-      f.appendU16(4)
-      f.appendU16(16 + segCount * 8)
-      f.appendU16(0)
-      f.appendU16(segCount * 2)
-      var selector = 0
-      while (1 << (selector + 1)) <= segCount { selector += 1 }
-      f.appendU16((1 << selector) * 2); f.appendU16(selector); f.appendU16(segCount * 2 - (1 << selector) * 2)
-      for run in runs { f.appendU16(Int(run.end)) }
-      f.appendU16(0xFFFF)
-      f.appendU16(0)
-      for run in runs { f.appendU16(Int(run.start)) }
-      f.appendU16(0xFFFF)
-      for run in runs { f.appendU16((run.glyph - Int(run.start)) & 0xFFFF) }
-      f.appendU16(1)
-      for _ in 0...runs.count { f.appendU16(0) }
-      format4 = f
-    }
-    // (3,1) takes format 4 only; without one, just (3,10) with format 12.
-    var out = Data()
-    out.appendU16(0)
-    out.appendU16(format4 == nil ? 1 : 2)
-    let headerSize = 4 + (format4 == nil ? 1 : 2) * 8
-    let offset12 = headerSize + (format4?.count ?? 0)
-    if format4 != nil { out.appendU16(3); out.appendU16(1); out.appendU32(UInt32(headerSize)) }
-    out.appendU16(3); out.appendU16(10); out.appendU32(UInt32(offset12))
-    if let format4 { out.append(format4) }
-    out.append(format12)
-    return out
-  }
-
-  private static func nameTable(_ name: String) -> Data {
-    let records: [(id: Int, value: String)] = [(1, name), (2, "Regular"), (4, name), (6, name)]
-    var strings = Data()
-    var out = Data()
-    out.appendU16(0)
-    out.appendU16(records.count)
-    out.appendU16(6 + records.count * 12)
-    for record in records {
-      let bytes = Data(record.value.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
-      out.appendU16(3); out.appendU16(1); out.appendU16(0x0409); out.appendU16(record.id)
-      out.appendU16(bytes.count); out.appendU16(strings.count)
-      strings.append(bytes)
-    }
-    out.append(strings)
-    return out
-  }
-}
-
-private extension Data {
-  mutating func appendU16(_ v: Int) { append(contentsOf: [UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)]) }
-  mutating func appendI16(_ v: Int) { appendU16(v & 0xFFFF) }
-  mutating func appendU32(_ v: UInt32) {
-    append(contentsOf: [UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
-  }
-  func readU32(_ at: Int) -> UInt32 {
-    let i = startIndex + at
-    return UInt32(self[i]) << 24 | UInt32(self[i + 1]) << 16 | UInt32(self[i + 2]) << 8 | UInt32(self[i + 3])
-  }
-  mutating func writeU32(_ at: Int, _ v: UInt32) {
-    let i = startIndex + at
-    self[i] = UInt8(v >> 24); self[i + 1] = UInt8((v >> 16) & 0xFF)
-    self[i + 2] = UInt8((v >> 8) & 0xFF); self[i + 3] = UInt8(v & 0xFF)
   }
 }
