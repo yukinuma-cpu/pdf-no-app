@@ -1390,7 +1390,9 @@ enum SystemFonts {
     }
     switch call.method {
     case "fontFile":
-      DispatchQueue.global(qos: .userInitiated).async {
+      // A rebuild runs for seconds; .utility keeps the UI and raster threads
+      // ahead of it (CI saw >1 s frames at .userInitiated on all cores).
+      DispatchQueue.global(qos: .utility).async {
         var path: String?
         if let font = SystemFonts.exactFont(named: name) {
           if SystemFonts.hasDrawableOutlines(font) {
@@ -1610,15 +1612,28 @@ enum OutlineFontBuilder {
     CTFontGetAdvancesForGlyphs(font, .horizontal, sourceGlyphs, &advances, sourceGlyphs.count)
 
     let numGlyphs = codes.count + 1
-    // Outlines are taken in chunks on all cores (CTFont is immutable and
-    // thread-safe); each chunk encodes its glyphs, then the chunks are joined.
+    // Outlines are taken in chunks on all but two cores (CTFont is immutable
+    // and thread-safe), leaving room for the UI and raster threads; each chunk
+    // encodes its glyphs, then the chunks are joined.
     let chunkSize = 256
     let chunkCount = (sourceGlyphs.count + chunkSize - 1) / chunkSize
     var chunks = [GlyphChunk](repeating: GlyphChunk(), count: chunkCount)
     let glyphList = sourceGlyphs, advanceList = advances
+    let workers = max(1, min(chunkCount, ProcessInfo.processInfo.activeProcessorCount - 2))
+    let nextChunk = NSLock()
+    var taken = 0
+    func takeChunk() -> Int? {
+      nextChunk.lock(); defer { nextChunk.unlock() }
+      guard taken < chunkCount else { return nil }
+      taken += 1
+      return taken - 1
+    }
     chunks.withUnsafeMutableBufferPointer { buffer in
-      let out = buffer // each iteration writes its own element
-      DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIndex in
+      let out = buffer // each chunk index is written by exactly one worker
+      // One iteration per worker (not per chunk) bounds the threads in use;
+      // concurrentPerform runs at the caller's QoS (.utility, see fontFile).
+      DispatchQueue.concurrentPerform(iterations: workers) { _ in
+          while let chunkIndex = takeChunk() {
         var chunk = GlyphChunk()
         let first = chunkIndex * chunkSize
         for index in first..<min(first + chunkSize, glyphList.count) {
@@ -1650,6 +1665,7 @@ enum OutlineFontBuilder {
           }
         }
         out[chunkIndex] = chunk
+          }
       }
     }
 
