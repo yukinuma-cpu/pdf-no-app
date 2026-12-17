@@ -240,4 +240,21 @@ void main() {
     expect(calls.last.method, 'setGestureExclusion');
     expect(calls.last.arguments, isEmpty);
   });
+
+  testWidgets('the tab list opens scrolled to the shown tab', (tester) async {
+    final names = [for (var i = 1; i <= 30; i++) 'doc$i.pdf'];
+    await _show(tester, await _workspace(names));
+    await tester.tap(find.byTooltip('開いているタブ（30）'));
+    await tester.pumpAndSettle();
+    final tabs = find.byKey(const Key('workspace-tabs'));
+    // The last opened document is shown; its row is in view, the first is not.
+    expect(
+      find.descendant(of: tabs, matching: find.text('doc30.pdf')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tabs, matching: find.text('doc1.pdf')).hitTestable(),
+      findsNothing,
+    );
+  });
 }

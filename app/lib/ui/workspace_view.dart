@@ -1002,49 +1002,55 @@ class WorkspacePageState extends State<WorkspacePage>
               if (groups[gi].tabs.isEmpty)
                 ListTile(enabled: false, title: Text(l10n.noTabs)),
               for (var i = 0; i < groups[gi].tabs.length; i++)
-                ListTile(
-                  selected: i == groups[gi].activeIndex,
-                  leading: Icon(
-                    i == groups[gi].activeIndex &&
-                            groups[gi].id == _w.focusedGroupId
-                        ? Icons.check
-                        : Icons.description_outlined,
-                  ),
-                  title: Text(
-                    widget.documents.title(groups[gi].tabs[i].documentKey),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  onTap: () {
-                    final g = groups[gi];
-                    _scaffoldKey.currentState?.closeDrawer();
-                    _set(_w.activateTab(g.id, i));
-                    _showGroup(g.id);
-                  },
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (groups.length > 1)
-                        PopupMenuButton<String>(
-                          tooltip: l10n.moveTab,
-                          icon: const Icon(Icons.drive_file_move_outline),
-                          onSelected: (target) =>
-                              _set(_w.moveView(groups[gi].tabs[i].id, target)),
-                          itemBuilder: (_) => [
-                            for (var to = 0; to < groups.length; to++)
-                              if (to != gi)
-                                PopupMenuItem(
-                                  value: groups[to].id,
-                                  child: Text(l10n.moveTabToWindow(to + 1)),
-                                ),
-                          ],
+                _RevealOnOpen(
+                  reveal:
+                      i == groups[gi].activeIndex &&
+                      groups[gi].id == _w.focusedGroupId,
+                  child: ListTile(
+                    selected: i == groups[gi].activeIndex,
+                    leading: Icon(
+                      i == groups[gi].activeIndex &&
+                              groups[gi].id == _w.focusedGroupId
+                          ? Icons.check
+                          : Icons.description_outlined,
+                    ),
+                    title: Text(
+                      widget.documents.title(groups[gi].tabs[i].documentKey),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      final g = groups[gi];
+                      _scaffoldKey.currentState?.closeDrawer();
+                      _set(_w.activateTab(g.id, i));
+                      _showGroup(g.id);
+                    },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (groups.length > 1)
+                          PopupMenuButton<String>(
+                            tooltip: l10n.moveTab,
+                            icon: const Icon(Icons.drive_file_move_outline),
+                            onSelected: (target) => _set(
+                              _w.moveView(groups[gi].tabs[i].id, target),
+                            ),
+                            itemBuilder: (_) => [
+                              for (var to = 0; to < groups.length; to++)
+                                if (to != gi)
+                                  PopupMenuItem(
+                                    value: groups[to].id,
+                                    child: Text(l10n.moveTabToWindow(to + 1)),
+                                  ),
+                            ],
+                          ),
+                        IconButton(
+                          tooltip: l10n.closeTab,
+                          icon: const Icon(Icons.close),
+                          onPressed: () => _close(groups[gi].tabs[i].id),
                         ),
-                      IconButton(
-                        tooltip: l10n.closeTab,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => _close(groups[gi].tabs[i].id),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
             ],
@@ -2239,4 +2245,35 @@ class _EdgeSwipeState extends State<_EdgeSwipe> {
       ),
     );
   }
+}
+
+/// Scrolls the tab list so the shown tab is in view when the drawer opens
+/// (the drawer's list is built fresh each time it opens).
+class _RevealOnOpen extends StatefulWidget {
+  const _RevealOnOpen({required this.reveal, required this.child});
+
+  final bool reveal;
+  final Widget child;
+
+  @override
+  State<_RevealOnOpen> createState() => _RevealOnOpenState();
+}
+
+class _RevealOnOpenState extends State<_RevealOnOpen> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.reveal) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.4,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
