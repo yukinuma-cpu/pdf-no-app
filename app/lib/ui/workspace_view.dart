@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
+import '../pdf/search_pattern.dart';
 import '../annotations/annotation_flow.dart';
 import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
@@ -2145,7 +2146,7 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
     if (query.trim().isEmpty) {
       searcher.resetTextSearch();
     } else {
-      searcher.startTextSearch(query.trim());
+      searcher.startTextSearch(widthInsensitivePattern(query.trim()));
     }
   }
 
