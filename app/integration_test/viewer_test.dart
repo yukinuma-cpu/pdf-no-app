@@ -282,7 +282,7 @@ void main() {
     await waitFor(tester, find.text('1 / 1 件'));
     await waitForPage(2);
     await screenshot('viewer-search');
-    await tap(tester, find.byTooltip('検索を閉じる'));
+    await readerAction(tester, '検索を閉じる');
 
     ReadingPosition? position;
     final saved = await pumpUntil(
@@ -318,7 +318,14 @@ void main() {
     await settle(tester);
     expect(find.byType(PdfPageView), findsWidgets);
     await screenshot('viewer-thumbnails');
-    await tap(tester, find.text('2'));
+    // Only the thumbnail inside the drawer: the page counter can also read 2.
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byKey(const Key('reader-thumbnails')),
+        matching: find.text('2'),
+      ),
+    );
     await waitForPage(2);
     await settle(tester);
 
