@@ -94,7 +94,8 @@ class EdgeSwipeTest {
         swipe(fromLeft = true, y = outside)
         waitGone("Close tab|タブを閉じる")
             ?: fail("A back swipe outside the strips did not close the tab list", "back")
-        assertInApp("back")        Log.i(TAG, "edge swipes ok at y=$y, back at y=$outside, width=$width")
+        assertInApp("back")
+        Log.i(TAG, "edge swipes ok at y=$y, back at y=$outside, width=$width")
     }
 
     private fun swipe(fromLeft: Boolean, y: Int) {
