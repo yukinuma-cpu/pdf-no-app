@@ -28,10 +28,10 @@ void logTimeout(String step) {
         ? '${controller.pageNumber} / ${controller.pageCount}, zoom=${controller.currentZoom}'
         : 'loading';
   }).toList();
-  final tabs = find.byType(InputChip).evaluate().map((element) {
-    final chip = element.widget as InputChip;
-    return '${(chip.label as Text).data} (selected=${chip.selected})';
-  }).toList();
+  final tabs = tabsButton
+      .evaluate()
+      .map((element) => (element.widget as Tooltip).message)
+      .toList();
   debugPrint(
     'Viewer timeout ($step): page labels=$pages, controllers=$viewers, '
     'tabs=$tabs, SnackBars=$snackBars, labels=${labels.toList()}',
@@ -108,6 +108,57 @@ Future<void> chooseMenuItem(
   final target = label.hitTestable();
   await waitFor(tester, target);
   await tap(tester, target);
+}
+
+/// The top bar's open-document button; its tooltip carries the tab count.
+final Finder tabsButton = find.byWidgetPredicate(
+  (widget) => widget is Tooltip && (widget.message ?? '').startsWith('開いているタブ'),
+);
+
+Finder _tabTile(String name) => find.ancestor(
+  of: find.descendant(of: find.byType(Drawer), matching: find.text(name)),
+  matching: find.byType(ListTile),
+);
+
+/// Runs the reader toolbar action [label]: its button when the bar has
+/// room for it, otherwise the same entry in the reader menu (narrow phones).
+Future<void> readerAction(WidgetTester tester, String label) async {
+  final button = find.byTooltip(label).hitTestable();
+  if (button.evaluate().isNotEmpty) {
+    await tap(tester, button);
+    return;
+  }
+  await chooseMenuItem(tester, find.byTooltip('リーダーメニュー'), label);
+}
+
+/// Opens the tab list (side menu from the left) from the top bar.
+Future<void> openTabList(WidgetTester tester) async {
+  await waitFor(tester, tabsButton.hitTestable());
+  await tap(tester, tabsButton.hitTestable());
+  await waitFor(tester, find.byType(Drawer).hitTestable());
+  await settle(tester);
+}
+
+/// Activates the tab showing [name] through the tab list.
+Future<void> selectTab(WidgetTester tester, String name) async {
+  await openTabList(tester);
+  await tap(tester, _tabTile(name).first);
+  await settle(tester);
+}
+
+/// Closes the tab showing [name] through the tab list.
+Future<void> closeTabNamed(WidgetTester tester, String name) async {
+  await openTabList(tester);
+  await tap(
+    tester,
+    find.descendant(of: _tabTile(name), matching: find.byTooltip('タブを閉じる')),
+  );
+  await settle(tester);
+  final drawer = find.byType(Drawer);
+  if (drawer.evaluate().isNotEmpty) {
+    Navigator.of(tester.element(drawer)).pop();
+    await settle(tester);
+  }
 }
 
 Future<void> tap(WidgetTester tester, Finder target) =>

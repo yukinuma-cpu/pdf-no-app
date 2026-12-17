@@ -1622,5 +1622,40 @@
         "description": "Number displayed by itself."
       }
     }
+  },
+  "openTabs": "開いているタブ（{count}）",
+  "tabGroupLabel": "ウィンドウ {number}",
+  "@openTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@tabGroupLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "tabWindowFocused": "選択中",
+  "tabWindowFloating": "フローティング",
+  "openPdfInWindow": "ウィンドウ {number} でPDFを開く",
+  "moveTab": "別のウィンドウへ移動",
+  "moveTabToWindow": "ウィンドウ {number} へ移動",
+  "@openPdfInWindow": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@moveTabToWindow": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   }
 }

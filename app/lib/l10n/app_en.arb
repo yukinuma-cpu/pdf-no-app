@@ -1488,5 +1488,40 @@
         "description": "Number displayed by itself."
       }
     }
+  },
+  "openTabs": "Open tabs ({count})",
+  "tabGroupLabel": "Window {number}",
+  "tabWindowFocused": "Selected",
+  "tabWindowFloating": "Floating",
+  "openPdfInWindow": "Open PDFs in window {number}",
+  "moveTab": "Move to another window",
+  "moveTabToWindow": "Move to window {number}",
+  "@openTabs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@tabGroupLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@openPdfInWindow": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "@moveTabToWindow": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
   }
 }
