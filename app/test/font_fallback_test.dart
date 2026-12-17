@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/pdf/font_fallback.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -165,27 +168,129 @@ void main() {
     });
   });
 
-  test('Android resolver registers the file in place for the missing face', () {
-    final resolver = AndroidCjkFontResolver(
-      exists: (p) => p == '/system/fonts/NotoSansCJK-Regular.ttc',
-    );
-    final r = resolver.resolve(
-      q('HeiseiKakuGo-W5'),
-      const PdfFontResolveContext(),
-    );
-    expect(r?.fontFilePath, '/system/fonts/NotoSansCJK-Regular.ttc');
-    expect(r?.targetFace, 'HeiseiKakuGo-W5');
+  test(
+    'Android resolver registers the regional file for the missing face',
+    () async {
+      final asked = <String>[];
+      final resolver = AndroidCjkFontResolver(
+        exists: (p) => p == '/system/fonts/NotoSansCJK-Regular.ttc',
+        regionalFile: (path, script) async {
+          asked.add('$path ${script.name}');
+          return script == CjkScript.japanese ? path : '/cache/$script.otf';
+        },
+      );
+      final ja = await resolver.resolve(
+        q('HeiseiKakuGo-W5'),
+        const PdfFontResolveContext(),
+      );
+      expect(ja?.fontFilePath, '/system/fonts/NotoSansCJK-Regular.ttc');
+      expect(ja?.targetFace, 'HeiseiKakuGo-W5');
+      final sc = await resolver.resolve(
+        q('STHeiti', charset: PdfFontCharset.gb2312),
+        const PdfFontResolveContext(),
+      );
+      expect(sc?.fontFilePath, '/cache/${CjkScript.simplifiedChinese}.otf');
+      expect(asked, [
+        '/system/fonts/NotoSansCJK-Regular.ttc japanese',
+        '/system/fonts/NotoSansCJK-Regular.ttc simplifiedChinese',
+      ]);
+      expect(
+        await resolver.resolve(q('Helvetica'), const PdfFontResolveContext()),
+        isNull,
+      );
+    },
+  );
+
+  test('iOS fonts cover every script; Chinese only from the bundled Noto', () {
+    for (final script in CjkScript.values) {
+      for (final style in CjkStyle.values) {
+        final fonts = iosCjkFonts((script: script, style: style));
+        expect(fonts, isNotEmpty);
+        if (script == CjkScript.simplifiedChinese ||
+            script == CjkScript.traditionalChinese) {
+          expect(fonts.every((font) => font.bundled), isTrue);
+          expect(
+            fonts.any((font) => font.name.startsWith('PingFang')),
+            isFalse,
+          );
+        }
+      }
+    }
     expect(
-      resolver.resolve(q('Helvetica'), const PdfFontResolveContext()),
-      isNull,
+      iosCjkFonts((script: CjkScript.simplifiedChinese, style: CjkStyle.serif))
+          .first
+          .name,
+      'NotoSansSC-Regular',
+    );
+    expect(
+      iosCjkFonts((script: CjkScript.traditionalChinese, style: CjkStyle.sans))
+          .first
+          .name,
+      'NotoSansTC-Regular',
     );
   });
 
-  test('iOS names cover every script', () {
-    for (final script in CjkScript.values) {
-      for (final style in CjkStyle.values) {
-        expect(iosCjkFontNames((script: script, style: style)), isNotEmpty);
-      }
-    }
+  group('IosCjkFontResolver', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('pdfnoapp/system_fonts');
+    late Directory dir;
+    late List<String> calls;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('ios-fonts');
+      File('${dir.path}/NotoSansTC-Regular.otf').writeAsBytesSync([0]);
+      File('${dir.path}/HiraginoSans-W3.ttc').writeAsBytesSync([0]);
+      calls = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            final name = (call.arguments as Map)['name'] as String;
+            calls.add('${call.method} $name');
+            return switch ((call.method, name)) {
+              ('bundledFontFile', 'NotoSansTC-Regular') =>
+                '${dir.path}/NotoSansTC-Regular.otf',
+              ('fontFile', 'HiraginoSans-W3') =>
+                '${dir.path}/HiraginoSans-W3.ttc',
+              ('fontInfo', _) => 'actual=- file=- tables=',
+              _ => null,
+            };
+          });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      dir.deleteSync(recursive: true);
+    });
+
+    test('Traditional Chinese uses the bundled file in place', () async {
+      final r = await IosCjkFontResolver().resolve(
+        q('MSung-Light', charset: PdfFontCharset.chineseBig5),
+        const PdfFontResolveContext(),
+      );
+      expect(r?.fontFilePath, '${dir.path}/NotoSansTC-Regular.otf');
+      expect(r?.targetFace, 'MSung-Light');
+      expect(calls, ['bundledFontFile NotoSansTC-Regular']);
+    });
+
+    test('Japanese uses the system font in place', () async {
+      final r = await IosCjkFontResolver().resolve(
+        q('HeiseiKakuGo-W5'),
+        const PdfFontResolveContext(),
+      );
+      expect(r?.fontFilePath, '${dir.path}/HiraginoSans-W3.ttc');
+      expect(calls, ['fontFile HiraginoSans-W3']);
+    });
+
+    test('Korean without a usable system font stays unresolved', () async {
+      final r = await IosCjkFontResolver().resolve(
+        q('HYGothic-Medium', charset: PdfFontCharset.hangul),
+        const PdfFontResolveContext(),
+      );
+      expect(r, isNull);
+      expect(calls, [
+        'fontFile AppleSDGothicNeo-Regular',
+        'fontInfo AppleSDGothicNeo-Regular',
+      ]);
+    });
   });
 }

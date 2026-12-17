@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
+
+import 'font_collection.dart';
 
 /// CJK script a missing PDF font is meant for.
 enum CjkScript { japanese, simplifiedChinese, traditionalChinese, korean }
@@ -263,50 +267,108 @@ String? pickAndroidCjkFontFile(
   return null;
 }
 
-/// iOS system font PostScript names per request, most suitable first.
-List<String> iosCjkFontNames(CjkFontRequest request) => switch ((
-  request.script,
-  request.style,
-)) {
-  (CjkScript.japanese, CjkStyle.serif) => ['HiraMinProN-W3', 'HiraginoSans-W3'],
-  (CjkScript.japanese, CjkStyle.sans) => ['HiraginoSans-W3', 'HiraMinProN-W3'],
-  (CjkScript.simplifiedChinese, _) => [
-    'PingFangSC-Regular',
-    'STHeitiSC-Light',
-    'HiraginoSansGB-W3',
-  ],
-  (CjkScript.traditionalChinese, _) => [
-    'PingFangTC-Regular',
-    'STHeitiTC-Light',
-    'HiraginoSans-W3',
-  ],
-  (CjkScript.korean, _) => ['AppleSDGothicNeo-Regular'],
-};
+/// A font the iOS resolver may use: a system face by PostScript name, or a
+/// font bundled in the app (Runner/CJKFonts) by file name without extension.
+typedef IosCjkFont = ({String name, bool bundled});
+
+/// iOS fonts per request, most suitable first.
+///
+/// Chinese always uses the bundled OFL Noto Sans SC/TC: the only Chinese
+/// system font, PingFang, stores its outlines in a format PDFium cannot read
+/// since iOS 18, and Apple's licence does not allow converting it. Japanese and
+/// Korean use the system fonts in place, with Noto Sans SC (which has kana and
+/// the kanji, in Chinese shapes) as the last resort for Japanese.
+List<IosCjkFont> iosCjkFonts(CjkFontRequest request) {
+  const sc = (name: 'NotoSansSC-Regular', bundled: true);
+  const tc = (name: 'NotoSansTC-Regular', bundled: true);
+  IosCjkFont system(String name) => (name: name, bundled: false);
+  return switch ((request.script, request.style)) {
+    (CjkScript.japanese, CjkStyle.serif) => [
+      system('HiraMinProN-W3'),
+      system('HiraginoSans-W3'),
+      sc,
+    ],
+    (CjkScript.japanese, CjkStyle.sans) => [
+      system('HiraginoSans-W3'),
+      system('HiraMinProN-W3'),
+      sc,
+    ],
+    (CjkScript.simplifiedChinese, _) => [sc, tc],
+    (CjkScript.traditionalChinese, _) => [tc, sc],
+    (CjkScript.korean, _) => [system('AppleSDGothicNeo-Regular')],
+  };
+}
+
+/// Picks the file for a script from a system font file (see font_collection.dart).
+typedef RegionalFontFile = Future<String> Function(
+  String path,
+  CjkScript script,
+);
 
 class AndroidCjkFontResolver implements PdfFontResolver {
-  AndroidCjkFontResolver({bool Function(String path)? exists})
-    : _exists = exists ?? _fileExists;
+  AndroidCjkFontResolver({
+    bool Function(String path)? exists,
+    RegionalFontFile? regionalFile,
+  }) : _exists = exists ?? _fileExists,
+       _regionalFile = regionalFile ?? _regionalFontFile,
+       _ownsCache = regionalFile == null;
 
   final bool Function(String path) _exists;
+  final RegionalFontFile _regionalFile;
+  final bool _ownsCache;
 
   static bool _fileExists(String path) => File(path).existsSync();
 
+  static final _regional = <(String, CjkScript), Future<String>>{};
+
+  /// Each system file and script is looked at once per run, off the UI isolate.
+  static Future<String> _regionalFontFile(
+    String path,
+    CjkScript script,
+  ) => _regional[(path, script)] ??= () async {
+    try {
+      final cache = (await getApplicationCacheDirectory()).path;
+      final watch = Stopwatch()..start();
+      final file = await Isolate.run(
+        () => regionalFontFile(path, script, cache),
+      );
+      _logOnce(
+        'Regional face for ${script.name}: $file (${watch.elapsedMilliseconds} ms)',
+      );
+      return file;
+    } catch (error) {
+      _logOnce('Regional face of $path for ${script.name} failed: $error');
+      // Try again on the next request (e.g. after storage is freed).
+      _regional.remove((path, script));
+      return path;
+    }
+  }();
+
   @override
-  PdfFontResolution? resolve(
+  Future<PdfFontResolution?> resolve(
     PdfFontQuery query,
     PdfFontResolveContext context,
-  ) {
+  ) async {
     final request = classifyCjkFont(query);
     _logOnce(
       'Missing font ${query.face} (charset ${query.charset.name}) -> ${request ?? 'left to PDFium'}',
     );
     if (request == null) return null;
-    final path = pickAndroidCjkFontFile(request, _exists);
-    if (path != null) _logOnce('Substituting $path for ${query.face}');
-    if (path == null) {
+    final system = pickAndroidCjkFontFile(request, _exists);
+    if (system == null) {
       _logOnce('No CJK system font found for ${query.face}');
       return null;
     }
+    var path = await _regionalFile(system, request.script);
+    if (_ownsCache && path != system && !File(path).existsSync()) {
+      // The OS may clear the app cache while the app runs: extract again.
+      _regional.remove((system, request.script));
+      path = await _regionalFile(system, request.script);
+      if (!File(path).existsSync()) path = system;
+    }
+    _logOnce(
+      'Substituting $path for ${query.face}${path == system ? '' : ' (face of $system)'}',
+    );
     return PdfFontResolution.localFontFile(
       fontFilePath: path,
       targetFace: query.face,
@@ -314,10 +376,9 @@ class AndroidCjkFontResolver implements PdfFontResolver {
   }
 }
 
-/// Resolves CJK fonts on iOS through CoreText (see AppDelegate.swift).
+/// Resolves CJK fonts on iOS (see AppDelegate.swift, SystemFonts).
 ///
-/// A readable system font file is registered in place; otherwise CoreText
-/// rebuilds the face from its tables and pdfrx caches the bytes.
+/// Every font is registered in place as a file PDFium reads; nothing is copied.
 class IosCjkFontResolver implements PdfFontResolver {
   IosCjkFontResolver({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel('pdfnoapp/system_fonts');
@@ -330,44 +391,41 @@ class IosCjkFontResolver implements PdfFontResolver {
     PdfFontResolveContext context,
   ) async {
     final request = classifyCjkFont(query);
+    _logOnce(
+      'Missing font ${query.face} (charset ${query.charset.name}) -> ${request ?? 'left to PDFium'}',
+    );
     if (request == null) return null;
-    for (final name in iosCjkFontNames(request)) {
+    for (final font in iosCjkFonts(request)) {
       try {
-        final path = await _channel.invokeMethod<String>('fontFile', {
-          'name': name,
-        });
+        final path = await _channel.invokeMethod<String>(
+          font.bundled ? 'bundledFontFile' : 'fontFile',
+          {'name': font.name},
+        );
         if (path != null && _readable(path)) {
+          _logOnce(
+            'Substituting ${font.bundled ? 'bundled' : 'system'} ${font.name} for ${query.face}',
+          );
           return PdfFontResolution.localFontFile(
             fontFilePath: path,
             targetFace: query.face,
-            resolvedFace: name,
+            resolvedFace: font.name,
           );
         }
-        final available =
-            await _channel.invokeMethod<bool>('hasFont', {'name': name}) ??
-            false;
-        if (!available) continue;
-        return PdfFontResolution(
-          targetFace: query.face,
-          resolvedFace: name,
-          source: Uri(scheme: 'coretext', path: name),
-          loadData: ({onProgress}) async {
-            final data = await _channel.invokeMethod<Uint8List>('fontData', {
-              'name': name,
-            });
-            if (data == null || data.isEmpty) {
-              throw StateError('CoreText returned no data for $name');
-            }
-            return data;
-          },
-        );
+        if (font.bundled) {
+          _logOnce('Bundled font ${font.name} missing');
+        } else {
+          final info = await _channel.invokeMethod<String>('fontInfo', {
+            'name': font.name,
+          });
+          _logOnce('System font ${font.name} not usable: $info');
+        }
       } on PlatformException catch (error) {
-        _logOnce('System font $name unavailable: ${error.message}');
+        _logOnce('Font ${font.name} unavailable: ${error.message}');
       } on MissingPluginException {
         return null;
       }
     }
-    _logOnce('No CJK system font found for ${query.face}');
+    _logOnce('No CJK font found for ${query.face}');
     return null;
   }
 

@@ -1380,8 +1380,11 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
   }
 }
 
-/// Supplies CJK system fonts for PDF text set in fonts the PDF does not embed.
-/// PDFium has no CJK glyphs of its own, so the Dart side registers these as substitutes.
+/// Locates CJK fonts for PDF text set in fonts the PDF does not embed.
+/// PDFium has no CJK glyphs of its own, so the Dart side registers these as
+/// substitutes. Every font is used in place, as a file PDFium reads: system
+/// fonts are never copied or converted (Apple's licence does not allow derived
+/// copies), and Chinese uses the OFL Noto Sans SC/TC fonts bundled in the app.
 enum SystemFonts {
   static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
@@ -1391,15 +1394,17 @@ enum SystemFonts {
     switch call.method {
     case "fontFile":
       result(font(named: name).flatMap(fileURL)?.path)
+    case "bundledFontFile":
+      // Fonts under Runner/CJKFonts (copied into the app bundle as a folder).
+      result(Bundle.main.url(forResource: name, withExtension: "otf", subdirectory: "CJKFonts")?.path)
     case "hasFont":
       result(font(named: name) != nil)
-    case "fontData":
-      DispatchQueue.global(qos: .userInitiated).async {
-        let data = SystemFonts.font(named: name).flatMap(SystemFonts.sfntData)
-        DispatchQueue.main.async {
-          result(data.map { FlutterStandardTypedData(bytes: $0) })
-        }
-      }
+    case "fontInfo":
+      // Why a candidate was not used, for the [fonts] log.
+      let raw = CTFontCreateWithName(name as CFString, 12, nil)
+      let actual = CTFontCopyPostScriptName(raw) as String
+      let url = (CTFontCopyAttribute(raw, kCTFontURLAttribute) as? URL)?.lastPathComponent ?? "-"
+      result("actual=\(actual) file=\(url) tables=\(tableTags(raw).joined(separator: ","))")
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -1407,11 +1412,20 @@ enum SystemFonts {
 
   /// The exact face, never CoreText's substitute for an unknown name, and only
   /// when its glyphs are TrueType or CFF outlines that PDFium (FreeType) can draw.
-  /// Faces stored in other outline formats are skipped so the next candidate is tried.
+  /// Faces stored in other outline formats (PingFang since iOS 18) are skipped
+  /// so the next candidate is tried.
   private static func font(named name: String) -> CTFont? {
     let font = CTFontCreateWithName(name as CFString, 12, nil)
     let actual = CTFontCopyPostScriptName(font) as String
     return actual == name && hasDrawableOutlines(font) ? font : nil
+  }
+
+  private static func tableTags(_ font: CTFont) -> [String] {
+    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return [] }
+    return (0..<CFArrayGetCount(tagArray)).map { index in
+      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
+      return String(bytes: [UInt8(tag >> 24), UInt8((tag >> 16) & 0xff), UInt8((tag >> 8) & 0xff), UInt8(tag & 0xff)], encoding: .ascii) ?? "?"
+    }
   }
 
   private static func hasDrawableOutlines(_ font: CTFont) -> Bool {
@@ -1428,64 +1442,5 @@ enum SystemFonts {
     guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
           FileManager.default.isReadableFile(atPath: url.path) else { return nil }
     return url
-  }
-
-  /// Rebuilds a standalone OpenType file from the face's tables.
-  private static func sfntData(_ font: CTFont) -> Data? {
-    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return nil }
-    var tables: [(tag: UInt32, data: Data)] = []
-    for index in 0..<CFArrayGetCount(tagArray) {
-      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
-      guard let table = CTFontCopyTable(font, CTFontTableTag(tag), CTFontTableOptions(rawValue: 0)) else { continue }
-      tables.append((tag, table as Data))
-    }
-    guard !tables.isEmpty else { return nil }
-    tables.sort { $0.tag < $1.tag }
-    let isCFF = tables.contains { $0.tag == 0x4346_4620 || $0.tag == 0x4346_4632 } // 'CFF ', 'CFF2'
-    let count = tables.count
-    var entrySelector = 0
-    while (1 << (entrySelector + 1)) <= count { entrySelector += 1 }
-    let searchRange = (1 << entrySelector) * 16
-
-    var out = Data()
-    func u16(_ v: Int) { out.append(contentsOf: [UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]) }
-    func u32(_ v: UInt32) { out.append(contentsOf: [UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]) }
-    u32(isCFF ? 0x4F54_544F : 0x0001_0000) // 'OTTO' or TrueType
-    u16(count)
-    u16(searchRange)
-    u16(entrySelector)
-    u16(count * 16 - searchRange)
-    var offset = 12 + count * 16
-    for table in tables {
-      u32(table.tag)
-      u32(checksum(table.data))
-      u32(UInt32(offset))
-      u32(UInt32(table.data.count))
-      offset += (table.data.count + 3) & ~3
-    }
-    for table in tables {
-      out.append(table.data)
-      let pad = (4 - table.data.count % 4) % 4
-      if pad > 0 { out.append(Data(count: pad)) }
-    }
-    return out
-  }
-
-  private static func checksum(_ data: Data) -> UInt32 {
-    var sum: UInt32 = 0
-    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-      let bytes = raw.bindMemory(to: UInt8.self)
-      var i = 0
-      while i < bytes.count {
-        var word: UInt32 = 0
-        for k in 0..<4 {
-          word <<= 8
-          if i + k < bytes.count { word |= UInt32(bytes[i + k]) }
-        }
-        sum = sum &+ word
-        i += 4
-      }
-    }
-    return sum
   }
 }
