@@ -538,7 +538,7 @@ void main() {
     await capture('01-home');
     await tap(tester, resume);
     await waitForViewers(1);
-    expect(find.byType(InputChip), findsNWidgets(2));
+    expect(find.byTooltip(_screenshotStrings.openTabs(2)), findsOneWidget);
     Future<void> workspaceAction(String label) async {
       await chooseMenuItem(
         tester,
@@ -619,7 +619,7 @@ void main() {
     await openPdfs([selection.first]);
     await chooseMenuItem(
       tester,
-      find.byTooltip(_screenshotStrings.documentActions),
+      find.byTooltip(_screenshotStrings.workspaceActions),
       _screenshotStrings.organizePages,
     );
     for (final index in [0, 1]) {

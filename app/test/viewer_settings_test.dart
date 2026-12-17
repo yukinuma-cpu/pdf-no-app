@@ -253,18 +253,25 @@ void main() {
     );
     await tester.tap(find.text('開く'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('全画面'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AppBar), findsNothing);
+    final menu = find.byTooltip('ワークスペースの表示と操作');
+    Future<void> enterFullScreen() async {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('全画面'));
+      await tester.tap(find.text('全画面'));
+      await tester.pumpAndSettle();
+    }
+
+    await enterFullScreen();
+    expect(menu, findsNothing);
     expect(calls.last.arguments, 'SystemUiMode.immersive');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(AppBar), findsOneWidget);
+    expect(menu, findsOneWidget);
     expect(calls.last.arguments, 'SystemUiMode.edgeToEdge');
-    await tester.tap(find.byTooltip('全画面'));
-    await tester.pumpAndSettle();
+    await enterFullScreen();
     await tester.tap(find.byTooltip('全画面を終了'));
     await tester.pumpAndSettle();
-    expect(find.byType(AppBar), findsOneWidget);
+    expect(menu, findsOneWidget);
   }, timeout: const Timeout(Duration(seconds: 60)));
 }

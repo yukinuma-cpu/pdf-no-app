@@ -1,0 +1,5 @@
+# Pinned pure-Python dependencies for Office fixture generation in CI.
+# System/native packages (python3-reportlab, python3-pil, python3-fonttools,
+# python3-gi, python3-cairo) are installed from Ubuntu apt in render-corpus.yml.
+python-docx==1.1.2
+openpyxl==3.1.5

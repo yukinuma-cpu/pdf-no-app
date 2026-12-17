@@ -3,7 +3,7 @@
 
 - Rust: app/rust の依存（ターゲット: Android/iOS で実際にリンクされうる通常依存）を cargo metadata から列挙し、
   各クレートのライセンス原文ファイルを連結して app/assets/licenses/rust.txt に出力する。
-- フォント: Rust に同梱する Noto Sans JP の表示項目を rust.txt に加える。
+- フォント: Rust に同梱する Noto Sans JP と、iOS に同梱する Noto Sans SC/TC の表示項目を rust.txt に加える。
 - PDFium: pdfrx が同梱する PDFium（bblanchon/pdfium-binaries chromium/8125）の licenses/ を
   third_party/pdfium-licenses/ から連結して app/assets/licenses/pdfium.txt に出力する。
 - Android: Google Maven の AAR が配布する第三者通知を android_sdk_notices.json に収録する。
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "app/assets/licenses"
 PDFIUM_SRC = ROOT / "third_party/pdfium-licenses"
 NOTO_LICENSE = ROOT / "app/rust/assets/fonts/OFL.txt"
+IOS_NOTO_LICENSE = ROOT / "app/ios/Runner/CJKFonts/OFL.txt"
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 SEP = "\n" + "=" * 78 + "\n"
 # 原文ファイルを同梱しないクレートの著作権者（上流リポジトリの LICENSE で確認、2026-12-09）
@@ -165,6 +166,14 @@ def rust_text(offline: bool) -> str:
         "Copyright 2014-2021 Adobe (http://www.adobe.com/).\n"
         "Repository: https://github.com/notofonts/noto-cjk\n\n"
         f"--- OFL.txt ---\n{NOTO_LICENSE.read_text(encoding='utf-8').strip()}\n"
+    )
+    # iOS のアプリに同梱する中国語フォント（app/ios/Runner/CJKFonts、OFL 原文を同じ場所に同梱）
+    parts.append(
+        "Noto Sans SC Regular / Noto Sans TC Regular (Sans2.004, iOS)\n"
+        "License: OFL-1.1\n"
+        "Copyright 2014-2021 Adobe (http://www.adobe.com/).\n"
+        "Repository: https://github.com/notofonts/noto-cjk\n\n"
+        f"--- OFL.txt ---\n{IOS_NOTO_LICENSE.read_text(encoding='utf-8').strip()}\n"
     )
     return SEP.join(parts) + "\n"
 

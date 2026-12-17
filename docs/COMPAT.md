@@ -103,3 +103,49 @@ python3 tool/compat/check.py "$overlays" --manifest overlays_manifest.json
 - Poppler の `pdftotext`（デフォルトのレイアウト解析）は Noto Sans JP の狭い空白グリフを `/` の前後で詰めるため、`"1 / 5"` が `"1/5"` として抽出されることがある（`-raw` では `"1 / 5"` として抽出される）。検証では空白の有無を許容しつつ数字境界で厳密に照合する。
 - pdf.js はネイティブ canvas 依存を追加しない方針のため、ピクセルラスタライズではなく `getTextContent` と `getOperatorList`（`setGState` / `showText`）で検査し、ピクセル単位の配置・半透明性照合は Poppler と MuPDF で実施する。
 - CI 上での Poppler（`pdftoppm`/`pdfinfo`）・MuPDF・pdf.js・qpdf による初回実測、および Acrobat・iOS プレビュー・Chrome（PDFium）での目視確認は未検証（CI 実行後に差異が見つかればここに追記する）。
+
+## 描画回帰テストコーパス（Issue #262）
+
+従来の統合テスト（`app/integration_test/viewer_test.dart`）は「ページが開けて白以外の画素が 1 点以上あること」しか検証しておらず、Android 実機で非埋め込み日本語 CID フォント（ReportLab の `HeiseiKakuGo-W5` / `UniJIS-UCS2-H`）の文字だけが白抜けし、欧文・色帯・ラスタ画像だけが描画される不具合を見逃した。これを防ぐため、[`tool/fixtures/render_corpus/`](../tool/fixtures/render_corpus/README.md) と [`.github/workflows/render-corpus.yml`](../.github/workflows/render-corpus.yml) で「ページが正しく表示されていること」を検証する描画回帰コーパスを管理する。
+
+### 検証する内容（アサーション）
+
+1. **フォント事実のプリフライト（`preflight.py`）**: 全 15 件の合成 PDF について、`pdfinfo`・`pdffonts`・`mutool show` で次を必須検証し、ツールやフォント更新で試験条件が静かに変化するのを防ぐ。
+   - 埋め込み有無（`emb`）・サブセット有無（`sub` と 6 文字接頭辞 `ABCDEF+` の整合）
+   - エンコーディング・縦書き指定（`UniJIS-UCS2-V` 等）・`/CIDSystemInfo /Ordering`（`Japan1` / `GB1` / `CNS1` / `Korea1` / `Identity`）
+   - ページ数とファイルサイズ上限（コミット対象は 300 KiB 未満、完全埋め込み版のみ CI 生成専用）
+2. **参照レンダリングの相互検証（`render_refs.py`）**: Ubuntu 上で `fonts-noto-cjk` を導入した状態で、全ページを Poppler（`pdftoppm -png -r 150`）と MuPDF（`mutool draw -r 150 -c rgb`）の 2 エンジンで描画する。`24×34` の粗いインクグリッドと、座標既知フィクスチャの名前付き領域（色付き背景帯の上の文字領域は背景色との差分で計測）を算出し、両エンジンの差が許容値を超えた場合は生成ジョブを失敗させる。
+3. **アプリ描画の比較基準（`manifest.json` スキーマ v1）**: 結合テスト（Dart 比較器）が参照する基準値は `manifest.json` の `recommended_comparator_defaults` に記録する。
+   - 参照インク `>= 0.025` のタイルはアプリ側インクが参照の `40%` 以上であること
+   - 参照インク `<= 0.001` かつ 8 近傍 `< 0.01` の空白タイルはアプリ側インクが `<= 0.03` に収まること
+   - 名前付きテキスト／画像領域（参照インク `>= 0.005`）はアプリ側インクが参照の `40%` 以上であること（色帯上の日本語だけが白抜けした場合も必ず失敗する）
+4. **鮮度検査（`check_stale.py`）**: コミット済みの `manifest.json` または `generated/*.pdf` が存在する場合、CI で再生成した内容とフォント事実・ページ寸法・インクグリッドを比較し、古いまま放置されていれば失敗させる。
+
+### フィクスチャ構成（計 15 件）
+
+すべてプロジェクト独自の合成テキストと OFL フォント（`fonts-noto-cjk` および同梱 `NotoSansJP-Regular.otf`）または非埋め込み参照のみを使う。
+
+| 区分 | 件数 | 主な対象 |
+|---|---:|---|
+| ReportLab 非埋め込み CID | 6 | `HeiseiKakuGo-W5` / `HeiseiMin-W3`（`UniJIS-UCS2-H`・`UniJIS-UCS2-V` 縦書き）、`STSong-Light`（`UniGB-UCS2-H`）、`MSung-Light`（`UniCNS-UCS2-H`）、`HYSMyeongJo-Medium` / `HYGothic-Medium`（`UniKS-UCS2-H`）＋ `Helvetica` / `Times-Roman`。報告事例を再現した色帯・数式ラスタ画像付きページ（`cid_ja_report`）を含む |
+| 埋め込み（サブセット・完全） | 2 | PangoCairo による `fonts-noto-cjk` サブセット埋め込み（JA/ZH-Hans/ZH-Hant/KO/EN）と、純 Python Type0/CIDFontType0C による完全埋め込み（`NotoSansJP-Regular.otf`、`sub=no`・接頭辞なし、CI 生成専用） |
+| LaTeX | 4 | `pdfLaTeX`（英文＋数式）、`LuaLaTeX` + `luatexja`（日本語埋め込み）、`upLaTeX` + `dvipdfmx`（`-f` マップによる Noto CJK 埋め込み版と `!Ryumin-Light`/`!GothicBBB-Medium` 非埋め込み版の 2 種） |
+| Office 相当（LibreOffice） | 2 | `python-docx` / `openpyxl` で生成した `.docx` / `.xlsx`（JA/EN/ZH/KO＋表・グリッド）の LibreOffice ヘッドレス PDF 出力（LibreOffice 生成と明示） |
+| Chromium Print-to-PDF | 1 | バージョン固定の Playwright Chromium による多言語 HTML（JA/EN/ZH/KO＋帯・表）の PDF 出力 |
+
+### CI 運用と成果物
+
+- ローカル Windows には TeX Live・LibreOffice・Poppler・MuPDF がないため、偽のフィクスチャはコミットせず **CI 生成方式**を採る。
+- [`.github/workflows/render-corpus.yml`](../.github/workflows/render-corpus.yml) が `ubuntu-latest` で全 15 件を生成・プリフライト・参照描画・Dart バンドル化（`embed_corpus.py`）・鮮度検査を行い、`render-corpus` artifact（`pdfs/`、`manifest.json`、`preflight_report.json`、`render_corpus_data.g.dart`）を公開する。`workflow_call` にも対応しており、`flutter.yml` の結合テストジョブから直接呼び出して `app/integration_test/` へ取り込める（リリースバンドルの Flutter assets には含めない）。
+
+### フィクスチャを追加する手順
+
+#### 合成フィクスチャを追加する場合
+1. `tool/fixtures/render_corpus/corpus_spec.py` の `FIXTURES` に `FixtureSpec`（ID・カテゴリ・サイズ上限・期待する `FontExpectation`・参照許容プロファイル）を追加する。
+2. 対応する生成器（`tool/fixtures/render_corpus/generators/` 配下）に PDF 生成処理を追加する。座標が既知の場合は `layout_regions.json` へ正規化座標 `[x0, y0, x1, y1]` と `background_rgb` を出力する。
+3. ユニットテスト（`python3 -m unittest discover -s tool/fixtures/render_corpus -p 'test_*.py' -v`）と `render-corpus.yml` CI で生成・プリフライト・Poppler/MuPDF 相互検証が通ることを確認する。
+
+#### 実アプリ出力（Word / Excel / Google Docs 等）を外部フィクスチャとして追加する場合
+1. 利用者の実 PDF や個人情報は厳禁（`docs/LICENSE_POLICY.md`）。プロジェクト独自の合成文面だけを 1 ページで作成し、PDF を `tool/fixtures/render_corpus/external/` に配置する（目安 300 KiB 未満）。
+2. [`tool/fixtures/render_corpus/external/README.md`](../tool/fixtures/render_corpus/external/README.md) の一覧表に Producer・アプリバージョン・OS・フォント事実を追記し、同ディレクトリの `registry.json` に登録する。
+3. `render-corpus` ワークフローを実行し、Poppler/MuPDF 相互検証と `manifest.json` への取り込みが成功することを確認する。

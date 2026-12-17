@@ -701,6 +701,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('home banner is released while another screen covers home', (
+    tester,
+  ) async {
+    final fixture = await _fixture();
+    addTearDown(fixture.dispose);
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+
+    await tester.pumpWidget(_home(fixture, display));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+    final first = fixture.adsGateway.banners.single;
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    // A covered banner would keep refreshing and reporting impressions.
+    expect(first.disposed, isTrue);
+    final loadsWhileCovered = fixture.adsGateway.loadCalls;
+    await tester.pump(const Duration(minutes: 2));
+    expect(fixture.adsGateway.loadCalls, loadsWhileCovered);
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(fixture.adsGateway.loadCalls, loadsWhileCovered + 1);
+    expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+    expect(fixture.adsGateway.banners.last.disposed, isFalse);
+  });
   testWidgets('workspace does not contain a home ad slot', (tester) async {
     final fixture = await _fixture();
     addTearDown(fixture.dispose);

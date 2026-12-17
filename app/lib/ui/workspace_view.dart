@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
 
+import '../pdf/search_pattern.dart';
 import '../annotations/annotation_flow.dart';
 import '../conversion/image_export_dialog.dart';
 import '../documents/workspace_documents.dart';
@@ -25,6 +26,7 @@ import '../workspace/workspace.dart';
 import 'page_layout.dart';
 import 'pdf_password.dart';
 import 'reader_toolbar.dart';
+import '../pdf/font_fallback.dart';
 
 typedef PdfDirectionReader = Future<String?> Function({required String path});
 
@@ -109,6 +111,14 @@ class WorkspacePageState extends State<WorkspacePage>
   Future<void> _passwordDialogs = Future.value();
   bool _returningHome = false;
   bool _fullScreen = false;
+  // Reading chrome (the one-row top bar) slides away while the page is
+  // dragged and returns on a tap, unless a screen reader is in use.
+  bool _chromeHidden = false;
+  ({int pointer, Offset start, bool moved})? _gesture;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+  final _leftEdge = GlobalKey(debugLabel: 'left-edge-swipe');
+  final _rightEdge = GlobalKey(debugLabel: 'right-edge-swipe');
+  String? _exclusionSignature;
   bool _fileAction = false;
   final _toolbarLayout = ValueNotifier(ReaderToolbarLayout.defaults);
   bool _toolbarLayoutChanged = false;
@@ -151,7 +161,10 @@ class WorkspacePageState extends State<WorkspacePage>
 
   void _toggleFullScreen() {
     FocusScope.of(context).unfocus();
-    setState(() => _fullScreen = !_fullScreen);
+    setState(() {
+      _fullScreen = !_fullScreen;
+      _chromeHidden = false;
+    });
     _setSystemUi(_fullScreen);
   }
 
@@ -180,6 +193,15 @@ class WorkspacePageState extends State<WorkspacePage>
     WidgetsBinding.instance.removeObserver(this);
     _toolbarLayout.dispose();
     if (_fullScreen) _setSystemUi(false);
+    if (_exclusionSignature?.isNotEmpty ?? false) {
+      unawaited(
+        const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
+            .invokeMethod<void>('setGestureExclusion', const <List<double>>[])
+            .catchError(
+              (Object error) => debugPrint('gesture exclusion: $error'),
+            ),
+      );
+    }
     if (widget.passwords == null) {
       for (final password in _passwords.values) {
         password.close();
@@ -341,6 +363,7 @@ class WorkspacePageState extends State<WorkspacePage>
       await action();
     } on PlatformException catch (error) {
       if (error.code != 'cancelled') {
+        debugPrint('$failure ${error.code}: ${error.message}');
         _notice(pdfReadMessage(l10n, error.code) ?? failure);
       }
     } catch (error) {
@@ -591,89 +614,22 @@ class WorkspacePageState extends State<WorkspacePage>
     final reader = focused == null || !visible.contains(focused.id)
         ? null
         : _readers[focused.id];
+    _syncGestureExclusion();
     return PopScope<void>(
       canPop: !_fullScreen && !_fileAction,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _fullScreen && !_fileAction) _toggleFullScreen();
       },
       child: Scaffold(
-        appBar: _fullScreen
+        key: _scaffoldKey,
+        drawer: _fullScreen ? null : _tabsDrawer(),
+        endDrawer: _fullScreen || reader == null || reader.pageCount == 0
             ? null
-            : AppBar(
-                toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
-                    ? 112
-                    : null,
-                titleTextStyle: Theme.of(context).textTheme.titleMedium,
-                title: Text(
-                  l10n.workspace,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  IconButton(
-                    tooltip: l10n.fullScreen,
-                    icon: const Icon(Icons.fullscreen),
-                    onPressed: _fileAction ? null : _toggleFullScreen,
-                  ),
-                  PopupMenuButton<VoidCallback>(
-                    enabled: !_fileAction,
-                    tooltip: l10n.workspaceActions,
-                    onSelected: (action) => action(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: _merge, child: Text(l10n.mergePdfs)),
-                      if (reader != null && reader.pageCount > 0)
-                        PopupMenuItem(
-                          value: () => _exportImages(reader),
-                          child: Text(l10n.exportAsImages),
-                        ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.splitFocused(SplitAxis.horizontal, widget.ids),
-                        ),
-                        child: Text(l10n.splitSideBySide),
-                      ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.splitFocused(SplitAxis.vertical, widget.ids),
-                        ),
-                        child: Text(l10n.splitTopAndBottom),
-                      ),
-                      PopupMenuItem(
-                        value: () => _set(
-                          _w.addFloating(focused?.documentKey, widget.ids),
-                        ),
-                        child: Text(l10n.openFloatingWindow),
-                      ),
-                      for (final window in _w.floats.where(
-                        (window) => window.minimized,
-                      ))
-                        PopupMenuItem(
-                          value: () => _set(
-                            _w
-                                .updateFloating(
-                                  window.group.id,
-                                  (f) => f.copyWith(minimized: false),
-                                )
-                                .bringToFront(window.group.id),
-                          ),
-                          child: Text(
-                            l10n.restoreFloatingWindow(
-                              window.group.active == null
-                                  ? l10n.emptyWindow
-                                  : widget.documents.title(
-                                      window.group.active!.documentKey,
-                                    ),
-                            ),
-                          ),
-                        ),
-                      PopupMenuItem(
-                        value: _showDisplaySettings,
-                        child: Text(l10n.displaySettings),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            : _thumbnailsDrawer(reader),
+        // The edge strips (_edgeSwipes) open the menus; the full-height
+        // edge areas stay with the document and the system gestures.
+        drawerEnableOpenDragGesture: false,
+        endDrawerEnableOpenDragGesture: false,
         body: AbsorbPointer(
           absorbing: _fileAction,
           child: SafeArea(
@@ -682,8 +638,85 @@ class WorkspacePageState extends State<WorkspacePage>
             child: Column(
               children: [
                 if (_fileAction) const LinearProgressIndicator(),
-                if (!_fullScreen && focused != null && reader != null)
-                  ValueListenableBuilder<DisplaySettings>(
+                if (!_fullScreen) _topBar(focused, reader),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) => Stack(
+                      children: [
+                        Positioned.fill(child: _pane(_w.root, visible)),
+                        for (final f in _w.floats)
+                          if (!f.minimized) _floating(f, box.biggest, visible),
+                        if (!_fullScreen)
+                          ..._edgeSwipes(
+                            box.biggest,
+                            thumbnails: reader != null && reader.pageCount > 0,
+                          ),
+                        if (_fullScreen)
+                          PositionedDirectional(
+                            end: 12,
+                            bottom: 12,
+                            child: SafeArea(
+                              child: IconButton.filledTonal(
+                                tooltip: l10n.exitFullScreen,
+                                icon: const Icon(Icons.fullscreen_exit),
+                                onPressed: _fileAction
+                                    ? null
+                                    : _toggleFullScreen,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _readerPointerMove(PointerMoveEvent event) {
+    final gesture = _gesture;
+    if (gesture == null || gesture.pointer != event.pointer || gesture.moved) {
+      return;
+    }
+    if ((event.position - gesture.start).distance < 24) return;
+    _gesture = (pointer: gesture.pointer, start: gesture.start, moved: true);
+    // Keep the bar while the keyboard is up (typing a search) or while a
+    // screen reader navigates, which needs the controls in place.
+    if (_chromeHidden ||
+        MediaQuery.accessibleNavigationOf(context) ||
+        MediaQuery.viewInsetsOf(context).bottom > 0) {
+      return;
+    }
+    setState(() => _chromeHidden = true);
+  }
+
+  void _readerPointerUp(PointerUpEvent event) {
+    final gesture = _gesture;
+    _gesture = null;
+    if (gesture == null || gesture.pointer != event.pointer) return;
+    if (!gesture.moved && _chromeHidden) {
+      setState(() => _chromeHidden = false);
+    }
+  }
+
+  /// One row: back, the reader toolbar (overflowing into its menu), the open
+  /// document's name (opens the tab list) and the workspace menu.
+  Widget _topBar(ViewState? focused, _PdfReader? reader) {
+    final hidden = _chromeHidden && !MediaQuery.accessibleNavigationOf(context);
+    final bar = Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (Navigator.canPop(context)) const BackButton(),
+          _tabsButton(focused),
+          Expanded(
+            child: focused != null && reader != null
+                ? ValueListenableBuilder<DisplaySettings>(
                     key: ValueKey(focused.id),
                     valueListenable: widget.display,
                     builder: (_, display, _) =>
@@ -698,6 +731,8 @@ class WorkspacePageState extends State<WorkspacePage>
                               _toolbarLayout.value = layout;
                             },
                             onOrganize: () => _organize(focused),
+                            onThumbnails: () =>
+                                _scaffoldKey.currentState?.openEndDrawer(),
                             onOcr: () => _recognizeText(focused, reader),
                             onAnnotations: () =>
                                 _annotate(focused, reader.page - 1),
@@ -749,38 +784,388 @@ class WorkspacePageState extends State<WorkspacePage>
                             ),
                           ),
                         ),
-                  ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, box) => Stack(
-                      children: [
-                        Positioned.fill(child: _pane(_w.root, visible)),
-                        for (final f in _w.floats)
-                          if (!f.minimized) _floating(f, box.biggest, visible),
-                        if (_fullScreen)
-                          PositionedDirectional(
-                            end: 12,
-                            bottom: 12,
-                            child: SafeArea(
-                              child: IconButton.filledTonal(
-                                tooltip: l10n.exitFullScreen,
-                                icon: const Icon(Icons.fullscreen_exit),
-                                onPressed: _fileAction
-                                    ? null
-                                    : _toggleFullScreen,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                  )
+                : const SizedBox(height: 48),
+          ),
+          _workspaceMenu(focused, reader),
+        ],
+      ),
+    );
+    return ClipRect(
+      child: AnimatedAlign(
+        alignment: Alignment.bottomCenter,
+        heightFactor: hidden ? 0 : 1,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        child: IgnorePointer(
+          ignoring: hidden,
+          child: ExcludeFocus(excluding: hidden, child: bar),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabsButton(ViewState? focused) {
+    final count = _w.allViews.length;
+    final title = focused == null
+        ? l10n.noTabs
+        : widget.documents.title(focused.documentKey);
+    return ConstrainedBox(
+      // Phones leave most of the row to the reader toolbar.
+      constraints: BoxConstraints(
+        maxWidth: math.max(
+          72,
+          MediaQuery.sizeOf(context).width *
+              (MediaQuery.sizeOf(context).width < 600 ? 0.22 : 0.32),
+        ),
+      ),
+      child: Tooltip(
+        message: l10n.openTabs(count),
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+          onPressed: _fileAction
+              ? null
+              : () => _scaffoldKey.currentState?.openDrawer(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 4),
+              Badge.count(count: count, child: const Icon(Icons.tab_outlined)),
+            ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _workspaceMenu(ViewState? focused, _PdfReader? reader) {
+    final active = focused;
+    return PopupMenuButton<VoidCallback>(
+      enabled: !_fileAction,
+      tooltip: l10n.workspaceActions,
+      icon: const Icon(Icons.dashboard_customize_outlined),
+      onSelected: (action) => action(),
+      itemBuilder: (_) => [
+        if (active != null) ...[
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _organize(active),
+            child: Text(l10n.organizePages),
+          ),
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _processPdf(active, compress: false),
+            child: Text(l10n.impositionTitle),
+          ),
+          PopupMenuItem(
+            enabled: _readers[active.id] != null,
+            value: () => _processPdf(active, compress: true),
+            child: Text(l10n.compressionTitle),
+          ),
+          if (Uri.tryParse(active.documentKey)?.scheme == 'file')
+            PopupMenuItem(
+              value: () => _export(active),
+              child: Text(l10n.exportPdf),
+            ),
+          const PopupMenuDivider(),
+        ],
+        PopupMenuItem(value: _merge, child: Text(l10n.mergePdfs)),
+        if (reader != null && reader.pageCount > 0)
+          PopupMenuItem(
+            value: () => _exportImages(reader),
+            child: Text(l10n.exportAsImages),
+          ),
+        PopupMenuItem(
+          value: () => _set(_w.splitFocused(SplitAxis.horizontal, widget.ids)),
+          child: Text(l10n.splitSideBySide),
+        ),
+        PopupMenuItem(
+          value: () => _set(_w.splitFocused(SplitAxis.vertical, widget.ids)),
+          child: Text(l10n.splitTopAndBottom),
+        ),
+        PopupMenuItem(
+          value: () => _set(_w.addFloating(focused?.documentKey, widget.ids)),
+          child: Text(l10n.openFloatingWindow),
+        ),
+        for (final window in _w.floats.where((window) => window.minimized))
+          PopupMenuItem(
+            value: () => _set(
+              _w
+                  .updateFloating(
+                    window.group.id,
+                    (f) => f.copyWith(minimized: false),
+                  )
+                  .bringToFront(window.group.id),
+            ),
+            child: Text(
+              l10n.restoreFloatingWindow(
+                window.group.active == null
+                    ? l10n.emptyWindow
+                    : widget.documents.title(window.group.active!.documentKey),
+              ),
+            ),
+          ),
+        PopupMenuItem(
+          value: _showDisplaySettings,
+          child: Text(l10n.displaySettings),
+        ),
+        PopupMenuItem(value: _toggleFullScreen, child: Text(l10n.fullScreen)),
+      ],
+    );
+  }
+
+  /// Opens PDFs in the window [groupId] (the focused one when null).
+  Future<void> _addTabs(String? groupId) => _runFileAction(() async {
+    if (groupId != null) _set(_w.copyWith(focusedGroupId: groupId));
+    final picked = await widget.documents.services.fileAccess.pickPdfs();
+    for (final document in picked) {
+      if (!mounted) return;
+      await openIncoming(document);
+    }
+  }, l10n.openPdfFailed);
+
+  void _showGroup(String groupId) {
+    if (_w.floats.any((f) => f.group.id == groupId)) {
+      _set(
+        _w
+            .updateFloating(groupId, (f) => f.copyWith(minimized: false))
+            .bringToFront(groupId),
+      );
+    } else {
+      _set(_w.copyWith(focusedGroupId: groupId));
+    }
+  }
+
+  /// Side menu from the left: every tab, grouped per window (pane or floating
+  /// window), to switch, open, close or move between windows.
+  Widget _tabsDrawer() {
+    final groups = _w.allGroups.toList();
+    final floating = {for (final f in _w.floats) f.group.id};
+    final theme = Theme.of(context);
+    return Drawer(
+      child: SafeArea(
+        // Not a lazy ListView: every row is built, so the shown tab can be
+        // scrolled into view when the drawer opens (_RevealOnOpen).
+        child: SingleChildScrollView(
+          key: const Key('workspace-tabs'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                title: Text(
+                  l10n.openTabs(_w.allViews.length),
+                  style: theme.textTheme.titleMedium,
+                ),
+                trailing: groups.length > 1
+                    ? null
+                    : IconButton(
+                        tooltip: l10n.openPdfs,
+                        icon: const Icon(Icons.add),
+                        onPressed: _fileAction
+                            ? null
+                            : () {
+                                _scaffoldKey.currentState?.closeDrawer();
+                                _addTabs(null);
+                              },
+                      ),
+              ),
+              for (var gi = 0; gi < groups.length; gi++) ...[
+                if (groups.length > 1)
+                  ListTile(
+                    dense: true,
+                    title: Text(
+                      [
+                        l10n.tabGroupLabel(gi + 1),
+                        if (floating.contains(groups[gi].id))
+                          l10n.tabWindowFloating,
+                        if (groups[gi].id == _w.focusedGroupId)
+                          l10n.tabWindowFocused,
+                      ].join(' · '),
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    trailing: IconButton(
+                      tooltip: l10n.openPdfInWindow(gi + 1),
+                      icon: const Icon(Icons.add),
+                      onPressed: _fileAction
+                          ? null
+                          : () {
+                              _scaffoldKey.currentState?.closeDrawer();
+                              _addTabs(groups[gi].id);
+                            },
+                    ),
+                  ),
+                if (groups[gi].tabs.isEmpty)
+                  ListTile(enabled: false, title: Text(l10n.noTabs)),
+                for (var i = 0; i < groups[gi].tabs.length; i++)
+                  _RevealOnOpen(
+                    reveal:
+                        i == groups[gi].activeIndex &&
+                        groups[gi].id == _w.focusedGroupId,
+                    child: ListTile(
+                      selected: i == groups[gi].activeIndex,
+                      leading: Icon(
+                        i == groups[gi].activeIndex &&
+                                groups[gi].id == _w.focusedGroupId
+                            ? Icons.check
+                            : Icons.description_outlined,
+                      ),
+                      title: Text(
+                        widget.documents.title(groups[gi].tabs[i].documentKey),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () {
+                        final g = groups[gi];
+                        _scaffoldKey.currentState?.closeDrawer();
+                        _set(_w.activateTab(g.id, i));
+                        _showGroup(g.id);
+                      },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (groups.length > 1)
+                            PopupMenuButton<String>(
+                              tooltip: l10n.moveTab,
+                              icon: const Icon(Icons.drive_file_move_outline),
+                              onSelected: (target) => _set(
+                                _w.moveView(groups[gi].tabs[i].id, target),
+                              ),
+                              itemBuilder: (_) => [
+                                for (var to = 0; to < groups.length; to++)
+                                  if (to != gi)
+                                    PopupMenuItem(
+                                      value: groups[to].id,
+                                      child: Text(l10n.moveTabToWindow(to + 1)),
+                                    ),
+                              ],
+                            ),
+                          IconButton(
+                            tooltip: l10n.closeTab,
+                            icon: const Icon(Icons.close),
+                            onPressed: () => _close(groups[gi].tabs[i].id),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Side menu from the right: thumbnails of the focused document's pages.
+  Widget _thumbnailsDrawer(_PdfReader reader) {
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              title: Text(
+                l10n.thumbnails,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            Expanded(
+              child: ListenableBuilder(
+                listenable: reader,
+                builder: (_, _) => ReaderThumbnailGrid(
+                  reader: reader,
+                  onSelected: (page) {
+                    _scaffoldKey.currentState?.closeEndDrawer();
+                    reader.goToPage(page);
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Edge strips that open the side menus with a swipe: from the left edge
+  /// (swipe right) the tabs, from the right edge (swipe left) the thumbnails.
+  ///
+  /// They cover only a 24dp strip in the middle of each edge, so drags that
+  /// start elsewhere keep panning, zooming and turning pages. On Android the
+  /// strips are excluded from the system back gesture (the rest of the edge
+  /// keeps it); on iOS the left strip starts after the back-swipe area.
+  List<Widget> _edgeSwipes(Size area, {required bool thumbnails}) {
+    final band = math.min(160.0, area.height * 0.4);
+    final top = (area.height - band) / 2;
+    final iosBackInset = defaultTargetPlatform == TargetPlatform.iOS
+        ? 20.0
+        : 0.0;
+    Widget strip(Key key, {required bool fromLeft}) => _EdgeSwipe(
+      key: key,
+      fromLeft: fromLeft,
+      onOpen: () => fromLeft
+          ? _scaffoldKey.currentState?.openDrawer()
+          : _scaffoldKey.currentState?.openEndDrawer(),
+    );
+    return [
+      Positioned(
+        left: iosBackInset,
+        top: top,
+        width: 24,
+        height: band,
+        child: strip(_leftEdge, fromLeft: true),
+      ),
+      if (thumbnails)
+        Positioned(
+          right: 0,
+          top: top,
+          width: 24,
+          height: band,
+          child: strip(_rightEdge, fromLeft: false),
+        ),
+    ];
+  }
+
+  void _syncGestureExclusion() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ratio = MediaQuery.devicePixelRatioOf(context);
+      final rects = <List<double>>[];
+      for (final key in [_leftEdge, _rightEdge]) {
+        final box = key.currentContext?.findRenderObject() as RenderBox?;
+        if (box == null || !box.attached || !box.hasSize) continue;
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        rects.add([
+          rect.left * ratio,
+          rect.top * ratio,
+          rect.right * ratio,
+          rect.bottom * ratio,
+        ]);
+      }
+      final signature = rects
+          .map((r) => r.map((v) => v.round()).join(','))
+          .join(';');
+      if (signature == _exclusionSignature) return;
+      _exclusionSignature = signature;
+      unawaited(
+        const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
+            .invokeMethod<void>('setGestureExclusion', rects)
+            .catchError(
+              (Object error) => debugPrint('gesture exclusion: $error'),
+            ),
+      );
+    });
   }
 
   Future<void> _setPageLayout(PageLayoutMode mode) async {
@@ -1036,68 +1421,6 @@ class WorkspacePageState extends State<WorkspacePage>
       ),
       child: Column(
         children: [
-          SizedBox(
-            height: math.max(
-              48,
-              MediaQuery.textScalerOf(context).scale(20) + 20,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (var i = 0; i < g.tabs.length; i++)
-                          ConstrainedBox(
-                            // Fit long filenames to the strip. Very narrow
-                            // panes can still scroll to the close target.
-                            constraints: BoxConstraints(
-                              maxWidth: math.max(144, constraints.maxWidth),
-                            ),
-                            child: _TabChip(
-                              label: widget.documents.title(
-                                g.tabs[i].documentKey,
-                              ),
-                              selected: i == g.activeIndex,
-                              onTap: () => _set(_w.activateTab(g.id, i)),
-                              onClose: () => _close(g.tabs[i].id),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (active != null && !_fullScreen)
-                  PopupMenuButton<VoidCallback>(
-                    tooltip: l10n.documentActions,
-                    onSelected: (action) => action(),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _organize(active),
-                        child: Text(l10n.organizePages),
-                      ),
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _processPdf(active, compress: false),
-                        child: Text(l10n.impositionTitle),
-                      ),
-                      PopupMenuItem(
-                        enabled: _readers[active.id] != null,
-                        value: () => _processPdf(active, compress: true),
-                        child: Text(l10n.compressionTitle),
-                      ),
-                      if (Uri.tryParse(active.documentKey)?.scheme == 'file')
-                        PopupMenuItem(
-                          value: () => _export(active),
-                          child: Text(l10n.exportPdf),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
           Expanded(
             child: active == null || !visible.contains(active.id)
                 ? Center(child: Text(l10n.noTabs))
@@ -1105,7 +1428,15 @@ class WorkspacePageState extends State<WorkspacePage>
                 ? const Center(child: CircularProgressIndicator())
                 : Listener(
                     behavior: HitTestBehavior.translucent,
-                    onPointerDown: (_) {
+                    onPointerMove: _readerPointerMove,
+                    onPointerUp: _readerPointerUp,
+                    onPointerCancel: (_) => _gesture = null,
+                    onPointerDown: (event) {
+                      _gesture = (
+                        pointer: event.pointer,
+                        start: event.position,
+                        moved: false,
+                      );
                       if (focused) return;
                       _set(
                         _w.floats.any((f) => f.group.id == g.id)
@@ -1172,35 +1503,53 @@ class WorkspacePageState extends State<WorkspacePage>
       height: math.min(f.height, area.height),
       child: Material(
         elevation: 8,
-        borderRadius: BorderRadius.circular(8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: Theme.of(context).colorScheme.outline),
+        ),
         clipBehavior: Clip.antiAlias,
-        child: Column(
+        child: Stack(
           children: [
+            Positioned.fill(child: _tabGroup(f.group, visible)),
             if (!_fullScreen)
-              GestureDetector(
-                onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
-                onPanUpdate: (d) => _set(
-                  _w.updateFloating(
-                    f.group.id,
-                    (fw) => fw.copyWith(
-                      x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(0, maxX),
-                      y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(0, maxY),
-                    ),
-                  ),
-                ),
-                child: Container(
-                  height: 48,
-                  color: Theme.of(context).colorScheme.secondaryContainer,
+              PositionedDirectional(
+                top: 4,
+                end: 4,
+                child: Material(
+                  color: Theme.of(context).colorScheme.surface
+                      .withValues(alpha: 0.85),
+                  shape: const StadiumBorder(),
+                  elevation: 2,
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(width: 8),
-                      const ExcludeSemantics(
-                        child: Icon(Icons.drag_indicator, size: 16),
+                      GestureDetector(
+                        onTapDown: (_) => _set(_w.bringToFront(f.group.id)),
+                        onPanUpdate: (d) => _set(
+                          _w.updateFloating(
+                            f.group.id,
+                            (fw) => fw.copyWith(
+                              x: (fw.x.clamp(0, maxX) + d.delta.dx).clamp(
+                                0,
+                                maxX,
+                              ),
+                              y: (fw.y.clamp(0, maxY) + d.delta.dy).clamp(
+                                0,
+                                maxY,
+                              ),
+                            ),
+                          ),
+                        ),
+                        child: const SizedBox.square(
+                          dimension: 48,
+                          child: ExcludeSemantics(
+                            child: Icon(Icons.open_with, size: 20),
+                          ),
+                        ),
                       ),
-                      const Spacer(),
                       IconButton(
                         tooltip: l10n.minimizeWindow,
-                        iconSize: 16,
+                        iconSize: 20,
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.minimize),
                         onPressed: () {
@@ -1221,42 +1570,8 @@ class WorkspacePageState extends State<WorkspacePage>
                   ),
                 ),
               ),
-            Expanded(child: _tabGroup(f.group, visible)),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _TabChip extends StatelessWidget {
-  const _TabChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.onClose,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: InputChip(
-        padding: EdgeInsets.zero,
-        labelPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        deleteIconBoxConstraints: const BoxConstraints.tightFor(
-          width: 48,
-          height: 48,
-        ),
-        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        selected: selected,
-        onPressed: onTap,
-        onDeleted: onClose,
-        deleteButtonTooltipMessage: AppLocalizations.of(context).closeTab,
       ),
     );
   }
@@ -1390,6 +1705,33 @@ class _SpreadPageLayout extends PdfPageLayoutStrategy {
   int get hashCode => Object.hash(mode, bindingDirection);
 }
 
+final _linkPaint = Paint()
+  ..color = Colors.blue.withAlpha(50)
+  ..style = PaintingStyle.fill;
+
+/// Tints only links the viewer can follow (a URL or a page destination).
+///
+/// pdfrx also reports annotations that merely carry a comment, such as
+/// highlights and sticky notes, as links. Tinting those paints blue over the
+/// annotation's own colour, so a saved yellow highlight looked green.
+@visibleForTesting
+void paintNavigableLinks(
+  Canvas canvas,
+  Rect pageRect,
+  PdfPage page,
+  List<PdfLink> links,
+) {
+  for (final link in links) {
+    if (link.url == null && link.dest == null) continue;
+    for (final rect in link.rects) {
+      canvas.drawRect(
+        rect.toRectInDocument(page: page, pageRect: pageRect),
+        _linkPaint,
+      );
+    }
+  }
+}
+
 class _DocumentViewState extends State<_DocumentView> {
   AppLocalizations get l10n => AppLocalizations.of(context);
 
@@ -1435,9 +1777,30 @@ class _DocumentViewState extends State<_DocumentView> {
         );
       }
     },
-    linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _openLink),
+    linkHandlerParams: PdfLinkHandlerParams(
+      onLinkTap: _openLink,
+      customPainter: paintNavigableLinks,
+    ),
     pagePaintCallbacks: [_reader.searcher.pageTextMatchPaintCallback],
   );
+  PdfDocumentRef? _documentRef;
+
+  // PdfViewer reopens a document after missing fonts load only while it still
+  // shows the same PdfDocumentRef instance (refs compare by identity), so the
+  // ref is kept across rebuilds and replaced only when its key changes.
+  PdfDocumentRef _documentRefFor(String localPath) {
+    final ref = _viewerDocumentRef(
+      localPath,
+      widget.password,
+      widget.revision,
+      widget.openPdf,
+      widget.requestPassword,
+    );
+    final current = _documentRef;
+    if (current != null && current.key == ref.key) return current;
+    return _documentRef = ref;
+  }
+
   bool _restoring = true;
   bool _layoutJumpPending = false;
   bool _positionQueued = false;
@@ -1662,14 +2025,9 @@ class _DocumentViewState extends State<_DocumentView> {
                   ? _invertedPages
                   : _originalPages,
               child: PdfViewer(
-                _viewerDocumentRef(
-                  localPath,
-                  widget.password,
-                  widget.revision,
-                  widget.openPdf,
-                  widget.requestPassword,
-                ),
+                _documentRefFor(localPath),
                 controller: _controller,
+                fontManager: appPdfFontManager,
                 initialPageNumber: _initialPage,
                 params: _params,
               ),
@@ -1788,7 +2146,7 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
     if (query.trim().isEmpty) {
       searcher.resetTextSearch();
     } else {
-      searcher.startTextSearch(query.trim());
+      searcher.startTextSearch(widthInsensitivePattern(query.trim()));
     }
   }
 
@@ -1838,4 +2196,90 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
     searcher.dispose();
     super.dispose();
   }
+}
+
+/// A strip at a screen edge that opens a side menu when swiped inward.
+///
+/// It takes only horizontal drags (taps and vertical drags reach the page
+/// below) and has no semantics: the toolbar buttons open the same menus.
+class _EdgeSwipe extends StatefulWidget {
+  const _EdgeSwipe({super.key, required this.fromLeft, required this.onOpen});
+
+  final bool fromLeft;
+  final VoidCallback onOpen;
+
+  @override
+  State<_EdgeSwipe> createState() => _EdgeSwipeState();
+}
+
+class _EdgeSwipeState extends State<_EdgeSwipe> {
+  double _dx = 0;
+  bool _opened = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.outline.withValues(alpha: 0.5);
+    return ExcludeSemantics(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) {
+          _dx = 0;
+          _opened = false;
+        },
+        onHorizontalDragUpdate: (details) {
+          _dx += details.delta.dx;
+          final inward = widget.fromLeft ? _dx : -_dx;
+          if (!_opened && inward > 24) {
+            _opened = true;
+            widget.onOpen();
+          }
+        },
+        child: Align(
+          alignment: widget.fromLeft
+              ? Alignment.centerLeft
+              : Alignment.centerRight,
+          child: Container(
+            width: 4,
+            height: 40,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Scrolls the tab list so the shown tab is in view when the drawer opens
+/// (the drawer's list is built fresh each time it opens).
+class _RevealOnOpen extends StatefulWidget {
+  const _RevealOnOpen({required this.reveal, required this.child});
+
+  final bool reveal;
+  final Widget child;
+
+  @override
+  State<_RevealOnOpen> createState() => _RevealOnOpenState();
+}
+
+class _RevealOnOpenState extends State<_RevealOnOpen> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.reveal) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.4,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

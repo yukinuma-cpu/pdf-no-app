@@ -185,10 +185,23 @@ void main() {
         openPdf: (_, _) async => throw const FormatException('test PDF'),
       ),
     );
-    expect(tester.widget<InputChip>(find.byType(InputChip)).selected, isTrue);
+    final tabs = find.byTooltip('開いているタブ（1）');
+    expect(tabs.hitTestable(), findsOneWidget);
+    await _check(tester);
+    await tester.tap(tabs);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.text('long-document-name-for-the-workspace-tab.pdf'),
+      ),
+      findsOneWidget,
+    );
     final closeTab = find.byTooltip('タブを閉じる');
     expect(closeTab.hitTestable(), findsOneWidget);
     await _check(tester);
+    Navigator.of(tester.element(find.byType(Drawer))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('ワークスペースの表示と操作'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('表示設定'));
@@ -198,9 +211,11 @@ void main() {
     await _check(tester);
     Navigator.of(tester.element(find.text('ページ色を反転'))).pop();
     await tester.pumpAndSettle();
+    await tester.tap(tabs);
+    await tester.pumpAndSettle();
     await tester.tap(closeTab.hitTestable());
     await tester.pumpAndSettle();
-    expect(find.byType(InputChip), findsNothing);
+    expect(find.byTooltip('開いているタブ（0）'), findsOneWidget);
   }, timeout: _timeout);
 
   testWidgets('reader controls at 320dp and 200% in dark mode', (tester) async {

@@ -1,5 +1,6 @@
 import AVFoundation
 import AppTrackingTransparency
+import CoreText
 import CryptoKit
 import Darwin
 import Flutter
@@ -15,6 +16,7 @@ import VisionKit
   private var fileAccess: FileAccessChannel?
   private var entitlements: EntitlementsChannel?
   private var tracking: FlutterMethodChannel?
+  private var systemFonts: FlutterMethodChannel?
   private var pendingIncomingURLBatches: [[URL]] = []
 
   func receiveIncomingURLs(_ urls: [URL]) {
@@ -53,6 +55,13 @@ import VisionKit
         Self.handleTracking(call, result: result)
       }
       tracking = channel
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfNoAppSystemFonts") {
+      let channel = FlutterMethodChannel(name: "pdfnoapp/system_fonts", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        SystemFonts.handle(call, result: result)
+      }
+      systemFonts = channel
     }
   }
 
@@ -1368,5 +1377,70 @@ final class FileAccessChannel: NSObject, UIDocumentPickerDelegate,
       throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
     return original
+  }
+}
+
+/// Locates CJK fonts for PDF text set in fonts the PDF does not embed.
+/// PDFium has no CJK glyphs of its own, so the Dart side registers these as
+/// substitutes. Every font is used in place, as a file PDFium reads: system
+/// fonts are never copied or converted (Apple's licence does not allow derived
+/// copies), and Chinese uses the OFL Noto Sans SC/TC fonts bundled in the app.
+enum SystemFonts {
+  static func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any], let name = args["name"] as? String else {
+      result(FlutterError(code: "args", message: "name is required", details: nil))
+      return
+    }
+    switch call.method {
+    case "fontFile":
+      result(font(named: name).flatMap(fileURL)?.path)
+    case "bundledFontFile":
+      // Fonts under Runner/CJKFonts (copied into the app bundle as a folder).
+      result(Bundle.main.url(forResource: name, withExtension: "otf", subdirectory: "CJKFonts")?.path)
+    case "hasFont":
+      result(font(named: name) != nil)
+    case "fontInfo":
+      // Why a candidate was not used, for the [fonts] log.
+      let raw = CTFontCreateWithName(name as CFString, 12, nil)
+      let actual = CTFontCopyPostScriptName(raw) as String
+      let url = (CTFontCopyAttribute(raw, kCTFontURLAttribute) as? URL)?.lastPathComponent ?? "-"
+      result("actual=\(actual) file=\(url) tables=\(tableTags(raw).joined(separator: ","))")
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// The exact face, never CoreText's substitute for an unknown name, and only
+  /// when its glyphs are TrueType or CFF outlines that PDFium (FreeType) can draw.
+  /// Faces stored in other outline formats (PingFang since iOS 18) are skipped
+  /// so the next candidate is tried.
+  private static func font(named name: String) -> CTFont? {
+    let font = CTFontCreateWithName(name as CFString, 12, nil)
+    let actual = CTFontCopyPostScriptName(font) as String
+    return actual == name && hasDrawableOutlines(font) ? font : nil
+  }
+
+  private static func tableTags(_ font: CTFont) -> [String] {
+    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return [] }
+    return (0..<CFArrayGetCount(tagArray)).map { index in
+      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
+      return String(bytes: [UInt8(tag >> 24), UInt8((tag >> 16) & 0xff), UInt8((tag >> 8) & 0xff), UInt8(tag & 0xff)], encoding: .ascii) ?? "?"
+    }
+  }
+
+  private static func hasDrawableOutlines(_ font: CTFont) -> Bool {
+    guard let tagArray = CTFontCopyAvailableTables(font, CTFontTableOptions(rawValue: 0)) else { return false }
+    let drawable: Set<UInt32> = [0x676C_7966, 0x4346_4620, 0x4346_4632] // 'glyf', 'CFF ', 'CFF2'
+    for index in 0..<CFArrayGetCount(tagArray) {
+      let tag = UInt32(UInt(bitPattern: CFArrayGetValueAtIndex(tagArray, index)))
+      if drawable.contains(tag) { return true }
+    }
+    return false
+  }
+
+  private static func fileURL(_ font: CTFont) -> URL? {
+    guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
+          FileManager.default.isReadableFile(atPath: url.path) else { return nil }
+    return url
   }
 }

@@ -93,6 +93,7 @@
 | R14 | Noto Sans JP Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/JP） | `app/rust/assets/fonts/NotoSansJP-Regular.otf` | アプリ同梱フォント | OFL-1.1 | Android/iOS | FreeText のグリフ | 同梱ファイルと OFL 原文を確認。SHA-256 は `dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073` |
 | R15 | image 0.25.10 | `JpegEncoder` | `pdf_optimize` の通常依存（既定機能を無効化、`jpeg` のみ） | MIT OR Apache-2.0 | 純 Rust | 画像の非可逆圧縮 | オフラインキャッシュの配布物を確認。代替候補の `jpeg-encoder` はキャッシュになし |
 | R16 | zune-jpeg 0.5.15 / zune-core 0.5.4 | `JpegDecoder`、寸法制限と出力色空間 | `pdf_optimize` の通常依存 | MIT OR Apache-2.0 OR Zlib | 純 Rust | ヘッダー検査付き JPEG デコード | オフラインキャッシュの配布物を確認 |
+| R17 | Noto Sans SC Regular / Noto Sans TC Regular（notofonts/noto-cjk、Sans2.004 の SubsetOTF/SC・TC） | `app/ios/Runner/CJKFonts/`（OFL 原文 `OFL.txt` を同じフォルダに同梱） | iOS アプリ同梱フォント（Xcode のフォルダ参照でバンドルに複製、Android には含めない） | OFL-1.1 | iOS | 非埋め込みの中国語フォントの代替（PDFium がファイルをそのまま読む） | 公式リポジトリのタグ Sans2.004 から取得し、GitHub の blob SHA と一致を確認。無改変。SHA-256 は SC `faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9`、TC `5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537`。収録は SC が GB2312・GBK・Big5 の漢字すべて、TC が Big5・HKSCS の漢字すべて |
 
 ### 3.1 `printing 5.15.1` ライセンス・推移的依存・モバイル使用経路（2026-12-09 確認）
 

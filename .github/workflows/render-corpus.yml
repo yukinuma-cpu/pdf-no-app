@@ -1,0 +1,175 @@
+name: render-corpus
+
+on:
+  pull_request:
+    paths:
+      - tool/fixtures/render_corpus/**
+      - app/rust/assets/fonts/**
+      - .github/workflows/render-corpus.yml
+  push:
+    branches: [main, develop]
+    paths:
+      - tool/fixtures/render_corpus/**
+      - app/rust/assets/fonts/**
+      - .github/workflows/render-corpus.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  corpus:
+    name: Generate & verify render corpus
+    # Pinned: Playwright 1.52 Chromium does not support newer Ubuntu images.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Restore Python pip deps cache
+        id: pydeps-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/corpus-pydeps
+          key: render-corpus-pydeps-${{ runner.os }}-${{ hashFiles('tool/fixtures/render_corpus/requirements.txt') }}
+
+      - name: Restore Playwright & npm cache
+        id: playwright-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            tool/fixtures/render_corpus/node_modules
+            ~/.cache/ms-playwright
+          key: render-corpus-playwright-${{ runner.os }}-${{ hashFiles('tool/fixtures/render_corpus/package.json') }}
+
+      - name: Install system packages (fonts, Poppler, MuPDF, TeX Live, LibreOffice, PangoCairo)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-noto-cjk \
+            fontconfig \
+            poppler-utils \
+            mupdf-tools \
+            texlive-luatex \
+            texlive-lang-japanese \
+            texlive-latex-recommended \
+            texlive-fonts-recommended \
+            libreoffice-writer \
+            libreoffice-calc \
+            python3-reportlab \
+            python3-pil \
+            python3-fonttools \
+            python3-gi \
+            python3-gi-cairo \
+            python3-cairo \
+            gir1.2-pango-1.0 \
+            gir1.2-pangocairo-1.0
+          fc-cache -f
+          luaotfload-tool --update || true
+
+      - name: Install pinned Python Office generators
+        if: steps.pydeps-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --disable-pip-version-check \
+            --target "$RUNNER_TEMP/corpus-pydeps" \
+            -r tool/fixtures/render_corpus/requirements.txt
+
+      - name: Install pinned Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: |
+          npm install --prefix tool/fixtures/render_corpus --no-audit --no-fund
+          npx --prefix tool/fixtures/render_corpus playwright install chromium
+          npx --prefix tool/fixtures/render_corpus playwright install-deps chromium
+
+      - name: Ensure Playwright Chromium system libs
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: |
+          npx --prefix tool/fixtures/render_corpus playwright install-deps chromium
+
+      - name: Run corpus tooling unit tests
+        env:
+          PYTHONPATH: ${{ runner.temp }}/corpus-pydeps
+        run: |
+          python3 -m unittest discover -s tool/fixtures/render_corpus -p 'test_*.py' -v
+
+      - name: Generate full synthetic PDF corpus
+        env:
+          PYTHONPATH: ${{ runner.temp }}/corpus-pydeps
+        run: |
+          python3 tool/fixtures/render_corpus/generate.py --out "$RUNNER_TEMP/render-corpus"
+
+      - name: Run font-fact preflight assertions
+        env:
+          PYTHONPATH: ${{ runner.temp }}/corpus-pydeps
+        run: |
+          python3 tool/fixtures/render_corpus/preflight.py "$RUNNER_TEMP/render-corpus"
+
+      - name: Render Poppler & MuPDF references and cross-check agreement
+        env:
+          PYTHONPATH: ${{ runner.temp }}/corpus-pydeps
+        run: |
+          python3 tool/fixtures/render_corpus/render_refs.py \
+            "$RUNNER_TEMP/render-corpus" \
+            --debug-png-dir "$RUNNER_TEMP/render-corpus-pngs" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate Dart integration-test bundle
+        run: |
+          python3 tool/fixtures/render_corpus/embed_corpus.py \
+            --corpus "$RUNNER_TEMP/render-corpus" \
+            --out "$RUNNER_TEMP/render-corpus/render_corpus_data.g.dart"
+
+      - name: Fail if committed manifest or fixtures are stale
+        run: |
+          python3 tool/fixtures/render_corpus/check_stale.py \
+            --generated "$RUNNER_TEMP/render-corpus"
+
+      - name: Upload render-corpus artifact
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: render-corpus
+          path: |
+            ${{ runner.temp }}/render-corpus/pdfs/
+            ${{ runner.temp }}/render-corpus/manifest.json
+            ${{ runner.temp }}/render-corpus/preflight_report.json
+            ${{ runner.temp }}/render-corpus/render_corpus_data.g.dart
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload diagnostic reference PNGs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: render-corpus-debug-pngs
+          path: |
+            ${{ runner.temp }}/render-corpus-pngs/
+            ${{ runner.temp }}/render-corpus/preflight_report.json
+            ${{ runner.temp }}/render-corpus/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save Python pip deps cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.pydeps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/corpus-pydeps
+          key: ${{ steps.pydeps-cache.outputs.cache-primary-key }}
+
+      - name: Save Playwright & npm cache
+        if: success() && github.ref == 'refs/heads/develop' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            tool/fixtures/render_corpus/node_modules
+            ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
