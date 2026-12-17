@@ -1,0 +1,139 @@
+name: play-publish
+# Google Play Developer API: internal-track releases and store listings.
+# Authentication is Workload Identity Federation into a publishing-only service
+# account (no key files). This workflow never touches production, open or
+# closed testing, and never sends changes for review. See docs/PLAY_PUBLISHING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'internal: release an AAB to internal testing / listing: update store listing / pull: read the current listing'
+        type: choice
+        options: [internal, listing, pull]
+        default: internal
+      aab_run_id:
+        description: 'internal: run id of the release-candidate run whose android-release-candidate artifact to release'
+        type: string
+        default: ''
+      screenshots_run_id:
+        description: 'listing: run id of a flutter-app run with store_screenshots artifacts (empty = text only)'
+        type: string
+        default: ''
+      update_text:
+        description: 'listing: also update title and descriptions from docs/store/play/listings'
+        type: boolean
+        default: false
+      commit:
+        description: 'listing: save the changes (otherwise validate only). Never sent for review.'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      aab_run_id:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+env:
+  WIF_PROVIDER: projects/273459635638/locations/global/workloadIdentityPools/github-actions/providers/github
+  WIF_SERVICE_ACCOUNT: play-publisher@pdf-app-testing.iam.gserviceaccount.com
+  PLAY_CONFIG: docs/store/play/config.json
+jobs:
+  publish:
+    # The environment only accepts main, and its OIDC subject
+    # (repo:<owner>/<repo>:environment:play-publish) is the only one the
+    # publishing service account trusts.
+    environment: play-publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: play-publish
+      cancel-in-progress: false
+    env:
+      MODE: ${{ inputs.mode || 'internal' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download the signed App Bundle
+        if: env.MODE == 'internal'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-release-candidate
+          # Called from release-candidate, the bundle is in this same run.
+          run-id: ${{ inputs.aab_run_id != github.run_id && inputs.aab_run_id || '' }}
+          github-token: ${{ inputs.aab_run_id != github.run_id && github.token || '' }}
+          path: aab
+      - name: Check the App Bundle came from release-candidate on main
+        if: env.MODE == 'internal'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.aab_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r wf branch conclusion < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            --jq '[.path, .head_branch, (.conclusion // "running")] | @tsv')
+          echo "source run: $wf $branch $conclusion"
+          if [[ "$wf" != ".github/workflows/release-candidate.yml" || "$branch" != main ]]; then
+            echo "::error::The App Bundle must come from release-candidate on main"
+            exit 1
+          fi
+          ls -l aab/app-release.aab
+      - name: Download store screenshots
+        if: env.MODE == 'listing' && inputs.screenshots_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.screenshots_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # store-android-screenshots-{phone,tablet}-{lang} -> images/<locale>/<type>/
+          for lang in $(jq -r '.locales | keys[]' "$PLAY_CONFIG"); do
+            locale=$(jq -r --arg l "$lang" '.locales[$l]' "$PLAY_CONFIG")
+            gh run download "$RUN_ID" -n "store-android-screenshots-phone-$lang" -D "shots/phone-$lang"
+            gh run download "$RUN_ID" -n "store-android-screenshots-tablet-$lang" -D "shots/tablet-$lang"
+            mkdir -p "images/$locale/phoneScreenshots" "images/$locale/sevenInchScreenshots" "images/$locale/tenInchScreenshots"
+            cp shots/phone-$lang/*.png "images/$locale/phoneScreenshots/"
+            cp shots/tablet-$lang/*.png "images/$locale/sevenInchScreenshots/"
+            cp shots/tablet-$lang/*.png "images/$locale/tenInchScreenshots/"
+          done
+          find images -type f | sort
+      - id: auth
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 1800s
+      - name: Release to internal testing
+        if: env.MODE == 'internal'
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: node tool/play/publish.mjs internal --config "$PLAY_CONFIG" --aab aab/app-release.aab --notes docs/store/play/release-notes
+      - name: Update the store listing
+        if: env.MODE == 'listing'
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          TEXT: ${{ inputs.update_text && 'docs/store/play/listings' || '' }}
+          COMMIT: ${{ inputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(listing --config "$PLAY_CONFIG")
+          [[ -n "$TEXT" ]] && args+=(--text "$TEXT")
+          [[ -d images ]] && args+=(--images images)
+          [[ "$COMMIT" == true ]] && args+=(--commit)
+          node tool/play/publish.mjs "${args[@]}"
+      - name: Read the current listing
+        if: env.MODE == 'pull'
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: node tool/play/publish.mjs pull --config "$PLAY_CONFIG" --out pulled
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: env.MODE == 'pull'
+        with:
+          name: play-listing
+          path: pulled
