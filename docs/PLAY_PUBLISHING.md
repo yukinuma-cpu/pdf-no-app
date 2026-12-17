@@ -19,7 +19,7 @@ GitHub Actions から Google Play の**内部テスト**へ AAB を配信し、�
 | 配信用サービスアカウント | `play-publisher@pdf-app-testing.iam.gserviceaccount.com`（Cloud の IAM ロールなし） |
 | 信頼する主体 | `repo:yukinuma-cpu/pdf-no-app:environment:play-publish` の OIDC subject だけ |
 | GitHub environment | `play-publish`（デプロイ元は `main` だけ） |
-| Play Console の権限 | このアプリだけ: 「テストトラックへのアプリのリリース」「ストアでの表示の管理」 |
+| Play Console の権限 | このアプリだけ: 「テスト版トラックとしてのアプリのリリース」「ストアでの表示の管理」（閲覧系は自動付与） |
 | 設定ファイル | `docs/store/play/config.json`（パッケージ名・言語・画像の並び順） |
 
 Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信用の `play-publisher@` は Test Lab の権限を持たない。
@@ -59,9 +59,9 @@ Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信�
      --role=roles/iam.workloadIdentityUser \
      --member="principal://iam.googleapis.com/projects/<番号>/locations/global/workloadIdentityPools/<プール>/subject/repo:<owner>/<repo>:environment:play-publish"
    ```
-   アクセストークンを発行させるため、同じサービスアカウントに対して同じプリンシパルへ「サービス アカウント トークン作成者」（`roles/iam.serviceAccountTokenCreator`）も付ける。
-4. **Play Console で招待**: ユーザーと権限 → 新しいユーザーを招待 → メールアドレスにサービスアカウントのアドレス。「アカウントの権限」は付けず、「アプリの権限」で対象アプリだけを追加し、次の 2 つだけにチェックする。
-   - リリース: 「テストトラックへのアプリのリリース」
+   `roles/iam.workloadIdentityUser` にアクセストークン発行の権限が含まれるので、トークン作成者ロールは付けない。プロジェクト単位で「サービス アカウント トークン作成者」や「編集者」を持つ別のアカウントは、このサービスアカウントも借用できる。分離を保つため、プロジェクトの IAM にそうした広いロールを増やさない。
+4. **Play Console で招待**: ユーザーと権限 → 新しいユーザーを招待 → メールアドレスにサービスアカウントのアドレス。アカウント管理者にせず、「アカウント全体に対する権限」も付けない。「アプリの権限」で対象アプリだけを追加し、次の 2 つだけにチェックする（「アプリ情報の閲覧」「アプリの品質情報の閲覧」「ポリシーに関する申告」は自動で付く）。
+   - リリース: 「テスト版トラックとしてのアプリのリリース」（「製品版としてのリリース」と「テスト版トラックの管理、テスターリストの編集」は付けない）
    - ストアでの表示: 「ストアでの表示の管理」
 5. **GitHub environment**: Settings → Environments → `play-publish` を作り、Deployment branches を `main` だけにする。シークレットは不要。
 6. **ワークフロー**: `.github/workflows/play-publish.yml` と `tool/play/publish.mjs` をコピーし、`env` の `WIF_PROVIDER`・`WIF_SERVICE_ACCOUNT` と `docs/store/play/config.json` を書き換える。
