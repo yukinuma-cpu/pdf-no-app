@@ -26,6 +26,7 @@ const UPLOAD = 'https://androidpublisher.googleapis.com/upload/androidpublisher/
 
 // The only track this tool writes to. Widening it is a deliberate code change.
 const ALLOWED_TRACK = 'internal';
+const AUTO_REVIEW = /changesNotSentForReview must not be set/;
 const IMAGE_TYPES = ['phoneScreenshots', 'sevenInchScreenshots', 'tenInchScreenshots', 'featureGraphic', 'icon'];
 const TEXT_FIELDS = { title: 'title.txt', shortDescription: 'short_description.txt', fullDescription: 'full_description.txt' };
 const LIMITS = { title: 30, shortDescription: 80, fullDescription: 4000, releaseNotes: 500 };
@@ -142,9 +143,16 @@ async function releaseInternal(cfg, opts) {
       await edit.discard();
       return;
     }
-    // Internal-track releases are not reviewed; the flag only matters for apps
-    // whose other pending changes would otherwise go out with this commit.
-    await edit.commit({ notForReview: true });
+    // Prefer not to send anything for review. Apps without managed publishing
+    // reject that flag; this edit holds only the internal-track release, so
+    // committing it there is the same as "Roll out to internal testing".
+    try {
+      await edit.commit({ notForReview: true });
+    } catch (e) {
+      if (!AUTO_REVIEW.test(e.message)) throw e;
+      console.log('this app sends changes for review automatically; committing the internal release without the flag');
+      await edit.commit({ notForReview: false });
+    }
   } catch (e) {
     await edit.discard();
     throw e;
