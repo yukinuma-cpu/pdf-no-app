@@ -1,0 +1,4 @@
+- Improved text rendering in Chinese, Korean and other PDFs
+- One-row viewer toolbar that hides while you read
+- Open the tab list and page thumbnails by edge swipe or button
+- Search now matches full-width and half-width characters

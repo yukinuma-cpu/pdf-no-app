@@ -14,6 +14,10 @@ on:
         description: 'Upload the signed IPA to TestFlight'
         type: boolean
         default: false
+      release_play_internal:
+        description: 'Release the signed AAB to Google Play internal testing (never production; docs/PLAY_PUBLISHING.md)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -172,6 +176,16 @@ jobs:
       - name: Remove Android signing files
         if: always()
         run: rm -rf -- "${RUNNER_TEMP:?}/rc-android"
+  play-internal:
+    needs: android
+    if: inputs.release_play_internal && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/play-publish.yml
+    with:
+      aab_run_id: ${{ github.run_id }}
   ios:
     needs: validate
     environment: release-candidate
