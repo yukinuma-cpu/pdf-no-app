@@ -45,6 +45,16 @@ class EdgeSwipeTest {
         assumeTrue(Build.VERSION.SDK_INT >= 31) // executeShellCommandRw; exclusion needs 29+
         if (!shell("cmd overlay list").contains(GESTURAL)) fail("No gesture navigation overlay", "overlay")
         shell("cmd overlay enable-exclusive --category $GESTURAL")
+        // navigation_mode 2 is gesture navigation; the swipes prove nothing without it.
+        val modeDeadline = System.currentTimeMillis() + 20_000
+        var mode = ""
+        while (System.currentTimeMillis() < modeDeadline) {
+            mode = shell("settings get secure navigation_mode").trim()
+            if (mode == "2") break
+            Thread.sleep(500)
+        }
+        Log.i(TAG, "navigation_mode=$mode overlays=${shell("cmd overlay list").lines().filter { "navbar" in it }}")
+        if (mode != "2") fail("Gesture navigation did not turn on (navigation_mode=$mode)", "mode")
         Thread.sleep(3_000)
 
         writeAsShell(sharedPath, onePagePdf())
@@ -73,9 +83,15 @@ class EdgeSwipeTest {
 
         // Outside the strip the edge keeps the system back gesture: the reader closes.
         val outside = tabs.visibleBounds.bottom + (y - tabs.visibleBounds.bottom) / 4
+        // Back returns to the app's home, or leaves the app when the PDF came from outside.
         swipe(fromLeft = true, y = outside)
-        waitFor("Open PDFs.*|PDFを開く.*", 15)
-            ?: fail("A swipe outside the strip did not act as Back (is gesture navigation on?)", "back")
+        val backDeadline = System.currentTimeMillis() + 15_000
+        var backed = false
+        while (!backed && System.currentTimeMillis() < backDeadline) {
+            backed = device.currentPackageName != app || label("Open PDFs.*|PDFを開く.*") != null
+            if (!backed) Thread.sleep(300)
+        }
+        if (!backed) fail("A swipe outside the strip did not act as Back", "back")
         Log.i(TAG, "edge swipes ok at y=$y, back at y=$outside, width=$width")
     }
 
