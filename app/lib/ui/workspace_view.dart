@@ -953,108 +953,113 @@ class WorkspacePageState extends State<WorkspacePage>
     final theme = Theme.of(context);
     return Drawer(
       child: SafeArea(
-        child: ListView(
+        // Not a lazy ListView: every row is built, so the shown tab can be
+        // scrolled into view when the drawer opens (_RevealOnOpen).
+        child: SingleChildScrollView(
           key: const Key('workspace-tabs'),
-          children: [
-            ListTile(
-              title: Text(
-                l10n.openTabs(_w.allViews.length),
-                style: theme.textTheme.titleMedium,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                title: Text(
+                  l10n.openTabs(_w.allViews.length),
+                  style: theme.textTheme.titleMedium,
+                ),
+                trailing: groups.length > 1
+                    ? null
+                    : IconButton(
+                        tooltip: l10n.openPdfs,
+                        icon: const Icon(Icons.add),
+                        onPressed: _fileAction
+                            ? null
+                            : () {
+                                _scaffoldKey.currentState?.closeDrawer();
+                                _addTabs(null);
+                              },
+                      ),
               ),
-              trailing: groups.length > 1
-                  ? null
-                  : IconButton(
-                      tooltip: l10n.openPdfs,
+              for (var gi = 0; gi < groups.length; gi++) ...[
+                if (groups.length > 1)
+                  ListTile(
+                    dense: true,
+                    title: Text(
+                      [
+                        l10n.tabGroupLabel(gi + 1),
+                        if (floating.contains(groups[gi].id))
+                          l10n.tabWindowFloating,
+                        if (groups[gi].id == _w.focusedGroupId)
+                          l10n.tabWindowFocused,
+                      ].join(' · '),
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    trailing: IconButton(
+                      tooltip: l10n.openPdfInWindow(gi + 1),
                       icon: const Icon(Icons.add),
                       onPressed: _fileAction
                           ? null
                           : () {
                               _scaffoldKey.currentState?.closeDrawer();
-                              _addTabs(null);
+                              _addTabs(groups[gi].id);
                             },
                     ),
-            ),
-            for (var gi = 0; gi < groups.length; gi++) ...[
-              if (groups.length > 1)
-                ListTile(
-                  dense: true,
-                  title: Text(
-                    [
-                      l10n.tabGroupLabel(gi + 1),
-                      if (floating.contains(groups[gi].id))
-                        l10n.tabWindowFloating,
-                      if (groups[gi].id == _w.focusedGroupId)
-                        l10n.tabWindowFocused,
-                    ].join(' · '),
-                    style: theme.textTheme.labelLarge,
                   ),
-                  trailing: IconButton(
-                    tooltip: l10n.openPdfInWindow(gi + 1),
-                    icon: const Icon(Icons.add),
-                    onPressed: _fileAction
-                        ? null
-                        : () {
-                            _scaffoldKey.currentState?.closeDrawer();
-                            _addTabs(groups[gi].id);
-                          },
-                  ),
-                ),
-              if (groups[gi].tabs.isEmpty)
-                ListTile(enabled: false, title: Text(l10n.noTabs)),
-              for (var i = 0; i < groups[gi].tabs.length; i++)
-                _RevealOnOpen(
-                  reveal:
-                      i == groups[gi].activeIndex &&
-                      groups[gi].id == _w.focusedGroupId,
-                  child: ListTile(
-                    selected: i == groups[gi].activeIndex,
-                    leading: Icon(
-                      i == groups[gi].activeIndex &&
-                              groups[gi].id == _w.focusedGroupId
-                          ? Icons.check
-                          : Icons.description_outlined,
-                    ),
-                    title: Text(
-                      widget.documents.title(groups[gi].tabs[i].documentKey),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onTap: () {
-                      final g = groups[gi];
-                      _scaffoldKey.currentState?.closeDrawer();
-                      _set(_w.activateTab(g.id, i));
-                      _showGroup(g.id);
-                    },
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (groups.length > 1)
-                          PopupMenuButton<String>(
-                            tooltip: l10n.moveTab,
-                            icon: const Icon(Icons.drive_file_move_outline),
-                            onSelected: (target) => _set(
-                              _w.moveView(groups[gi].tabs[i].id, target),
+                if (groups[gi].tabs.isEmpty)
+                  ListTile(enabled: false, title: Text(l10n.noTabs)),
+                for (var i = 0; i < groups[gi].tabs.length; i++)
+                  _RevealOnOpen(
+                    reveal:
+                        i == groups[gi].activeIndex &&
+                        groups[gi].id == _w.focusedGroupId,
+                    child: ListTile(
+                      selected: i == groups[gi].activeIndex,
+                      leading: Icon(
+                        i == groups[gi].activeIndex &&
+                                groups[gi].id == _w.focusedGroupId
+                            ? Icons.check
+                            : Icons.description_outlined,
+                      ),
+                      title: Text(
+                        widget.documents.title(groups[gi].tabs[i].documentKey),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () {
+                        final g = groups[gi];
+                        _scaffoldKey.currentState?.closeDrawer();
+                        _set(_w.activateTab(g.id, i));
+                        _showGroup(g.id);
+                      },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (groups.length > 1)
+                            PopupMenuButton<String>(
+                              tooltip: l10n.moveTab,
+                              icon: const Icon(Icons.drive_file_move_outline),
+                              onSelected: (target) => _set(
+                                _w.moveView(groups[gi].tabs[i].id, target),
+                              ),
+                              itemBuilder: (_) => [
+                                for (var to = 0; to < groups.length; to++)
+                                  if (to != gi)
+                                    PopupMenuItem(
+                                      value: groups[to].id,
+                                      child: Text(l10n.moveTabToWindow(to + 1)),
+                                    ),
+                              ],
                             ),
-                            itemBuilder: (_) => [
-                              for (var to = 0; to < groups.length; to++)
-                                if (to != gi)
-                                  PopupMenuItem(
-                                    value: groups[to].id,
-                                    child: Text(l10n.moveTabToWindow(to + 1)),
-                                  ),
-                            ],
+                          IconButton(
+                            tooltip: l10n.closeTab,
+                            icon: const Icon(Icons.close),
+                            onPressed: () => _close(groups[gi].tabs[i].id),
                           ),
-                        IconButton(
-                          tooltip: l10n.closeTab,
-                          icon: const Icon(Icons.close),
-                          onPressed: () => _close(groups[gi].tabs[i].id),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
