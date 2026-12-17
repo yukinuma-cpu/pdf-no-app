@@ -310,10 +310,12 @@ class AndroidCjkFontResolver implements PdfFontResolver {
     bool Function(String path)? exists,
     RegionalFontFile? regionalFile,
   }) : _exists = exists ?? _fileExists,
-       _regionalFile = regionalFile ?? _regionalFontFile;
+       _regionalFile = regionalFile ?? _regionalFontFile,
+       _ownsCache = regionalFile == null;
 
   final bool Function(String path) _exists;
   final RegionalFontFile _regionalFile;
+  final bool _ownsCache;
 
   static bool _fileExists(String path) => File(path).existsSync();
 
@@ -336,6 +338,8 @@ class AndroidCjkFontResolver implements PdfFontResolver {
       return file;
     } catch (error) {
       _logOnce('Regional face of $path for ${script.name} failed: $error');
+      // Try again on the next request (e.g. after storage is freed).
+      _regional.remove((path, script));
       return path;
     }
   }();
@@ -355,7 +359,13 @@ class AndroidCjkFontResolver implements PdfFontResolver {
       _logOnce('No CJK system font found for ${query.face}');
       return null;
     }
-    final path = await _regionalFile(system, request.script);
+    var path = await _regionalFile(system, request.script);
+    if (_ownsCache && path != system && !File(path).existsSync()) {
+      // The OS may clear the app cache while the app runs: extract again.
+      _regional.remove((system, request.script));
+      path = await _regionalFile(system, request.script);
+      if (!File(path).existsSync()) path = system;
+    }
     _logOnce(
       'Substituting $path for ${query.face}${path == system ? '' : ' (face of $system)'}',
     );

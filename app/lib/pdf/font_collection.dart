@@ -59,11 +59,18 @@ Uint8List extractCollectionFace(Uint8List data, int index) {
   if (data.length < 12 || _u32(data, 0) != _ttcf) {
     throw const FormatException('not a font collection');
   }
-  if (index < 0 || index >= _u32(data, 8)) {
-    throw RangeError.index(index, data, 'face');
+  final faces = _u32(data, 8);
+  if (index < 0 || index >= faces || 16 + 4 * index > data.length) {
+    throw RangeError.range(index, 0, faces - 1, 'face');
   }
   final dir = _u32(data, 12 + 4 * index);
+  if (dir + 12 > data.length) {
+    throw const FormatException('face outside the collection');
+  }
   final count = _u16(data, dir + 4);
+  if (dir + 12 + 16 * count > data.length) {
+    throw const FormatException('table directory outside the collection');
+  }
   final records = <({int tag, int checksum, int offset, int length})>[];
   for (var i = 0; i < count; i++) {
     final at = dir + 12 + 16 * i;
@@ -121,26 +128,70 @@ String regionalFontFile(String path, CjkScript script, String cacheDir) {
   if (families == null) return path;
   final index = pickCollectionFace(families, script);
   if (index == null || index == 0) return path;
+  final expected = _faceSize(source, index);
   final stat = source.statSync();
   final base = source.uri.pathSegments.last.replaceAll(RegExp(r'\.ttc$'), '');
   final family = families[index].replaceAll(RegExp('[^A-Za-z0-9]+'), '');
-  final prefix = '$base-$family-';
+  final prefix = '$base-$family-v$_extractorVersion-';
   final dir = Directory('$cacheDir/cjk-faces')..createSync(recursive: true);
   final name =
       '$prefix${stat.size}-${stat.modified.millisecondsSinceEpoch}.otf';
   final target = File('${dir.path}/$name');
+  final stem = '$base-$family-';
   for (final old in dir.listSync().whereType<File>()) {
     final oldName = old.uri.pathSegments.last;
-    if (oldName.startsWith(prefix) && oldName != name) {
-      old.deleteSync();
+    // Older system files or extractor versions; never another writer's .tmp.
+    if (oldName.startsWith(stem) &&
+        oldName.endsWith('.otf') &&
+        oldName != name) {
+      try {
+        old.deleteSync();
+      } on FileSystemException {
+        // Already gone.
+      }
     }
   }
-  if (target.existsSync()) return target.path;
+  if (target.existsSync() && target.lengthSync() == expected) {
+    return target.path;
+  }
   final face = extractCollectionFace(source.readAsBytesSync(), index);
-  final temporary = File('${target.path}.tmp')
-    ..writeAsBytesSync(face, flush: true);
-  temporary.renameSync(target.path);
+  // A name of its own, so concurrent writers never share or truncate a file.
+  final temporary = File(
+    '${target.path}.$pid-${DateTime.now().microsecondsSinceEpoch}.tmp',
+  );
+  try {
+    temporary.writeAsBytesSync(face, flush: true);
+    temporary.renameSync(target.path);
+  } finally {
+    if (temporary.existsSync()) temporary.deleteSync();
+  }
   return target.path;
+}
+
+/// Bumped when [extractCollectionFace] changes, so old cache files are redone.
+const _extractorVersion = 1;
+
+/// Byte size [extractCollectionFace] gives for face [index] of [file].
+int _faceSize(File file, int index) {
+  final raf = file.openSync();
+  try {
+    raf.setPositionSync(12 + 4 * index);
+    final dir = _u32(raf.readSync(4), 0);
+    raf.setPositionSync(dir + 4);
+    final count = _u16(raf.readSync(2), 0);
+    raf.setPositionSync(dir + 12);
+    final records = raf.readSync(16 * count);
+    if (records.length < 16 * count) {
+      throw const FormatException('table directory outside the collection');
+    }
+    var size = 12 + 16 * count;
+    for (var i = 0; i < count; i++) {
+      size += (_u32(records, 16 * i + 12) + 3) & ~3;
+    }
+    return size;
+  } finally {
+    raf.closeSync();
+  }
 }
 
 const _ttcf = 0x74746366; // 'ttcf'
@@ -174,10 +225,12 @@ String? _family(Uint8List table) {
     final at = 6 + 12 * i;
     if (at + 12 > table.length) break;
     final platform = _u16(table, at);
+    final encoding = _u16(table, at + 2);
     final language = _u16(table, at + 4);
-    if (_u16(table, at + 6) != 1 || (platform != 0 && platform != 3)) {
-      continue;
-    }
+    // UTF-16BE only: Unicode platform, or Windows Unicode BMP / full.
+    final utf16 =
+        platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10));
+    if (_u16(table, at + 6) != 1 || !utf16) continue;
     final length = _u16(table, at + 8);
     final start = strings + _u16(table, at + 10);
     if (start + length > table.length) continue;
@@ -195,7 +248,13 @@ String? _asciiFamily(Uint8List table, int count, int strings) {
   for (var i = 0; i < count; i++) {
     final at = 6 + 12 * i;
     if (at + 12 > table.length) break;
-    if (_u16(table, at) != 1 || _u16(table, at + 6) != 1) continue;
+    // Macintosh, Roman encoding, English.
+    if (_u16(table, at) != 1 ||
+        _u16(table, at + 2) != 0 ||
+        _u16(table, at + 4) != 0 ||
+        _u16(table, at + 6) != 1) {
+      continue;
+    }
     final start = strings + _u16(table, at + 10);
     final end = start + _u16(table, at + 8);
     if (end > table.length) continue;

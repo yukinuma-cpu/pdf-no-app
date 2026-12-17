@@ -149,6 +149,7 @@ void main() {
     final sc = regionalFontFile(ttc.path, CjkScript.simplifiedChinese, cache);
     expect(sc, isNot(ttc.path));
     expect(sc, contains('/cjk-faces/NotoSansCJK-Regular-NotoSansCJKSC-'));
+    File(sc).setLastModifiedSync(DateTime(2001));
     final written = File(sc).lastModifiedSync();
     expect(regionalFontFile(ttc.path, CjkScript.simplifiedChinese, cache), sc);
     expect(File(sc).lastModifiedSync(), written);
