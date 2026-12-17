@@ -1,0 +1,5 @@
+{
+  "packageName": "jp.pdfnoapp.app",
+  "locales": { "ja": "ja-JP", "en": "en-US" },
+  "screenshotOrder": ["02-split", "01-home", "03-floating", "04-history", "05-organizer", "06-annotations"]
+}
