@@ -5,7 +5,8 @@ GitHub Actions から Google Play の**内部テスト**へ AAB を配信し、�
 ## 安全上の約束
 
 - 書き込むトラックは `internal` だけ（`tool/play/publish.mjs` の `ALLOWED_TRACK`）。製品版・オープン/クローズドテストには触れない。広げるのはコード変更とレビューを経た場合だけ。
-- 掲載情報の変更は `changesNotSentForReview=true` で保存する。審査への送信と一般公開は Play Console で人が行う。
+- 掲載情報の変更は `changesNotSentForReview=true` で保存する。審査への送信と一般公開は Play Console で人が行う。変更が自動で審査に送られる設定のアプリ（管理公開がオフ）では API がこの指定を拒否するので、掲載情報の更新は失敗のまま止める。
+- 内部テストのリリースは、同じ理由で拒否されたときだけ指定なしでコミットする。その編集に含まれるのは内部テストのリリースだけで、Play Console の「内部テストとして公開」と同じ操作になる。
 - 認証は短命のアクセストークン（30 分）だけ。JSON 鍵は発行しない。組織ポリシーで鍵作成を禁止してもよい。
 - 配信用サービスアカウントは Test Lab 用と別にし、Play Console では対象アプリだけに最小限の権限を与える。
 - 費用: Play Developer API・IAM・Workload Identity Federation は無料。Cloud の課金を有効にする必要はない。
@@ -17,7 +18,7 @@ GitHub Actions から Google Play の**内部テスト**へ AAB を配信し、�
 | Google Cloud プロジェクト | `pdf-app-testing`（番号 273459635638。Test Lab と共用。課金なし） |
 | WIF プール / プロバイダ | `github-actions` / `github`（Test Lab と共用。リポジトリを CEL 条件で制限） |
 | 配信用サービスアカウント | `play-publisher@pdf-app-testing.iam.gserviceaccount.com`（Cloud の IAM ロールなし） |
-| 信頼する主体 | `repo:yukinuma-cpu/pdf-no-app:environment:play-publish` の OIDC subject だけ |
+| 信頼する主体 | OIDC subject `repo:yukinuma-cpu@288662866/pdf-no-app@1488866578:environment:play-publish` だけ（このリポジトリは GitHub の immutable subject を使う） |
 | GitHub environment | `play-publish`（デプロイ元は `main` だけ） |
 | Play Console の権限 | このアプリだけ: 「テスト版トラックとしてのアプリのリリース」「ストアでの表示の管理」（閲覧系は自動付与） |
 | 設定ファイル | `docs/store/play/config.json`（パッケージ名・言語・画像の並び順） |
@@ -53,6 +54,8 @@ Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信�
    ```
    principal://iam.googleapis.com/projects/<プロジェクト番号>/locations/global/workloadIdentityPools/<プール>/subject/repo:<owner>/<repo>:environment:play-publish
    ```
+   `<owner>/<repo>` の部分は実際の OIDC subject に合わせる。immutable subject を使うリポジトリでは `<owner>@<owner_id>/<repo>@<repo_id>` になる。`gh api repos/<owner>/<repo>/actions/oidc/customization/sub` の `sub_claim_prefix` で確認できる。
+
    gcloud の場合:
    ```
    gcloud iam service-accounts add-iam-policy-binding play-publisher@<プロジェクト>.iam.gserviceaccount.com \
@@ -77,4 +80,5 @@ Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信�
 | API が 403 `The caller does not have permission` | Play Console の招待が未承認・権限不足、または別アプリに付けた。反映に最大 24 時間かかることがある。 |
 | API が 403 `has not been used in project` | 手順 1 の API 有効化がない。 |
 | 400 `APK specifies a version code that has already been used` | versionCode を上げて再ビルドする。 |
-| `changesNotSentForReview` に関する 400 | このアプリは変更が自動で審査に送られる設定。自動送信を避けるため、ツールは失敗のまま止める。Play Console で扱う。 |
+| `changesNotSentForReview` に関する 400（掲載情報） | このアプリは変更が自動で審査に送られる設定。自動送信を避けるため、掲載情報の更新は失敗のまま止める。Play Console で扱うか、管理公開をオンにする。 |
+| `auth` が `getAccessToken denied` で subject は合っているように見える | リポジトリが immutable subject を使っている。上記のコマンドで実際の prefix を確認し、プリンシパルを作り直す。 |
