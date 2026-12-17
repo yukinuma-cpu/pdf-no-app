@@ -1,6 +1,7 @@
 package jp.pdfnoapp.app
 
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -47,13 +48,10 @@ class EdgeSwipeTest {
         Thread.sleep(3_000)
 
         writeAsShell(sharedPath, onePagePdf())
-        scan(sharedPath)
-        val row = shell("content query --uri content://media/external/file --projection _id --where \"_data='$sharedPath'\"")
-        val id = Regex("_id=(\\d+)").find(row)?.groupValues?.get(1) ?: fail("Not in MediaStore: $row", "mediastore")
-        shell(
-            "am start -W -a android.intent.action.VIEW -d content://media/external/file/$id " +
-                "-t application/pdf --grant-read-uri-permission -p $app",
-        )
+        // executeShellCommand does not parse quotes, so take the URI from the scan
+        // instead of a MediaStore query with a where clause.
+        val uri = scan(sharedPath) ?: fail("Not in MediaStore after the scan", "mediastore")
+        shell("am start -W -a android.intent.action.VIEW -d $uri -t application/pdf --grant-read-uri-permission -p $app")
         val tabs = waitFor("Open tabs.*|開いているタブ.*", 60) ?: fail("Reader did not open", "reader")
         Thread.sleep(2_000) // let the exclusion rects reach the window
 
@@ -138,12 +136,15 @@ class EdgeSwipeTest {
             instrumentation.uiAutomation.executeShellCommand(command),
         ).use { String(it.readBytes()) }
 
-    private fun scan(path: String) {
+    private fun scan(path: String): Uri? {
         val done = CountDownLatch(1)
-        MediaScannerConnection.scanFile(instrumentation.targetContext, arrayOf(path), null) { _, _ ->
+        var scanned: Uri? = null
+        MediaScannerConnection.scanFile(instrumentation.targetContext, arrayOf(path), null) { _, uri ->
+            scanned = uri
             done.countDown()
         }
         done.await(20, TimeUnit.SECONDS)
+        return scanned
     }
 
     private fun onePagePdf(): ByteArray {
