@@ -312,7 +312,7 @@ jobs:
             if ! timeout 120s gcloud storage cp -r "gs://${url%/}/" raw/ --no-user-output-enabled; then
               echo 'The raw results download failed or timed out. Any downloaded logs are checked below.'
             fi
-            pattern='AndroidRuntime|FATAL EXCEPTION|INSTRUMENTATION_(FAILED|STATUS|RESULT|CODE)|AndroidJUnitRunner|FlutterTestRunner|INSTALL_FAILED|Unable to instantiate|UnsatisfiedLinkError|No tests found|Infrastructure error'
+            pattern='TestRunner: failed|AssertionError|Exception: |FATAL EXCEPTION|INSTRUMENTATION_(FAILED|STATUS|RESULT|CODE)|AndroidJUnitRunner|FlutterTestRunner|INSTALL_FAILED|Unable to instantiate|UnsatisfiedLinkError|No tests found|Infrastructure error'
             echo '~~~text'
             if ! find raw -type f \( -iname '*logcat*' -o -iname '*instrumentation*.txt' -o -iname '*instrumentation*.log' -o -name 'output.log' \) \
               -exec grep -aHim 40 -E "$pattern" {} + | awk 'NR <= 100 {print substr($0, 1, 500)} END {exit NR == 0}'; then
