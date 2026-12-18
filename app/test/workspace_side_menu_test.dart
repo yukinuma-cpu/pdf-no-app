@@ -406,6 +406,12 @@ void main() {
     const fitted = Rect.fromLTWH(0, 0, 600, 800);
     expect(readerCanPanInward(fitted, document, 1, fromLeft: true), isFalse);
     expect(readerCanPanInward(fitted, document, 1, fromLeft: false), isFalse);
+    // At fit width the page fills the view and only the layout margins (8)
+    // lie outside it: that is not room to pan.
+    const withMargins = Size(616, 800);
+    const page = Rect.fromLTWH(8, 0, 600, 780);
+    expect(readerCanPanInward(page, withMargins, 1, fromLeft: true), isFalse);
+    expect(readerCanPanInward(page, withMargins, 1, fromLeft: false), isFalse);
   });
 
   testWidgets('iOS reserves the first 20 logical pixels for Back', (

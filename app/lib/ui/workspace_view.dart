@@ -2251,10 +2251,13 @@ bool readerCanPanInward(
   Size document,
   double zoom, {
   required bool fromLeft,
+  double margin = 8, // the reader layout's page margin (_gap)
 }) {
-  // Allow one logical pixel of rounding error at either horizontal boundary.
-  final tolerance = 1 / zoom;
-  if (visible.width >= document.width - tolerance) return false;
+  // The layout margin around the pages is part of the document size but is
+  // not content worth panning to (at fit width the page fills the view while
+  // the margins stay outside it). Allow it and one pixel of rounding error.
+  final tolerance = margin + 1 / zoom;
+  if (visible.width >= document.width - margin - tolerance) return false;
   return fromLeft
       ? visible.left > tolerance
       : visible.right < document.width - tolerance;
