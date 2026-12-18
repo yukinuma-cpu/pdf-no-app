@@ -1,5 +1,6 @@
 {
   "@@locale": "en",
+  "homeTab": "Home",
   "appName": "PDF App",
   "openPdfs": "Open PDFs (multiple selection)",
   "recentFiles": "Recent files",

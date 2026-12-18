@@ -15,19 +15,29 @@ class HistoryPage extends StatefulWidget {
     required this.services,
     required this.onOpen,
     this.initialTab = 0,
+    this.onContentChanged,
+    this.onHistoryChanged,
+    this.revision = 0,
     this.initialFavoritesOnly = false,
   });
 
   final AppServices services;
   final OpenHistoryDocument onOpen;
   final int initialTab;
+  final ValueChanged<bool?>? onContentChanged;
+  final VoidCallback? onHistoryChanged;
+  final int revision;
+  bool get embedded => onContentChanged != null;
   final bool initialFavoritesOnly;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
 }
 
-class _HistoryPageState extends State<HistoryPage> {
+class _HistoryPageState extends State<HistoryPage>
+    with AutomaticKeepAliveClientMixin<HistoryPage> {
+  @override
+  bool get wantKeepAlive => widget.embedded;
   AppLocalizations get l10n => AppLocalizations.of(context);
 
   static const _pageSize = 40;
@@ -47,6 +57,13 @@ class _HistoryPageState extends State<HistoryPage> {
   bool _more = true;
   bool _timelineError = false;
   bool _calendarError = false;
+  bool _calendarLoading = true;
+
+  @override
+  void didUpdateWidget(HistoryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) _refresh();
+  }
 
   HistoryRepository get _history => widget.services.history;
   bool get _filtered => _favorites || _query.isNotEmpty;
@@ -124,6 +141,7 @@ class _HistoryPageState extends State<HistoryPage> {
 
   Future<void> _loadCalendar() async {
     final request = ++_calendarRequest;
+    setState(() => _calendarLoading = true);
     final month = _month;
     final day = _day;
     try {
@@ -140,6 +158,7 @@ class _HistoryPageState extends State<HistoryPage> {
             );
       if (!mounted || request != _calendarRequest) return;
       setState(() {
+        _calendarLoading = false;
         _calendarError = false;
         _counts = {for (final day in days) day.day: day.count};
         _dayEntries = entries
@@ -154,14 +173,22 @@ class _HistoryPageState extends State<HistoryPage> {
       });
     } catch (_) {
       if (!mounted || request != _calendarRequest) return;
-      setState(() => _calendarError = true);
+      setState(() {
+        _calendarLoading = false;
+        _calendarError = true;
+      });
     }
   }
 
   Future<void> _change(Future<void> Function() write) async {
     try {
       await write();
-      if (mounted) await _refresh();
+      if (!mounted) return;
+      if (widget.onHistoryChanged case final notify?) {
+        notify();
+      } else {
+        await _refresh();
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -283,12 +310,24 @@ class _HistoryPageState extends State<HistoryPage> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    if (widget.embedded) {
+      final content = _loading || (widget.initialTab == 1 && _calendarLoading)
+          ? null
+          : !_timelineError &&
+                _timeline.isNotEmpty &&
+                (widget.initialTab != 1 || !_calendarError);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onContentChanged?.call(content);
+      });
+    }
     final largeText = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return DefaultTabController(
       length: 2,
       initialIndex: widget.initialTab,
       child: Scaffold(
         appBar: AppBar(
+          automaticallyImplyLeading: !widget.embedded,
           toolbarHeight: largeText ? 80 : null,
           titleTextStyle: Theme.of(context).textTheme.titleMedium,
           title: _searchVisible
@@ -305,7 +344,13 @@ class _HistoryPageState extends State<HistoryPage> {
                   },
                 )
               : Text(
-                  l10n.readingHistory,
+                  !widget.embedded
+                      ? l10n.readingHistory
+                      : widget.initialFavoritesOnly
+                      ? l10n.favorites
+                      : widget.initialTab == 1
+                      ? l10n.calendar
+                      : l10n.timeline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -338,18 +383,20 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
           ],
-          bottom: TabBar(
-            tabs: [
-              Tab(
-                height: largeText ? 88 : 56,
-                child: Text(l10n.timeline, textAlign: TextAlign.center),
-              ),
-              Tab(
-                height: largeText ? 88 : 56,
-                child: Text(l10n.calendar, textAlign: TextAlign.center),
-              ),
-            ],
-          ),
+          bottom: widget.embedded
+              ? null
+              : TabBar(
+                  tabs: [
+                    Tab(
+                      height: largeText ? 88 : 56,
+                      child: Text(l10n.timeline, textAlign: TextAlign.center),
+                    ),
+                    Tab(
+                      height: largeText ? 88 : 56,
+                      child: Text(l10n.calendar, textAlign: TextAlign.center),
+                    ),
+                  ],
+                ),
         ),
         body: SafeArea(
           child: Center(
@@ -357,25 +404,30 @@ class _HistoryPageState extends State<HistoryPage> {
               constraints: const BoxConstraints(maxWidth: 800),
               child: Column(
                 children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      child: FilterChip(
-                        label: Text(l10n.favoritesOnly),
-                        selected: _favorites,
-                        onSelected: (selected) {
-                          _favorites = selected;
-                          _refresh();
-                        },
+                  if (!widget.initialFavoritesOnly || !widget.embedded)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        child: FilterChip(
+                          label: Text(l10n.favoritesOnly),
+                          selected: _favorites,
+                          onSelected: (selected) {
+                            _favorites = selected;
+                            _refresh();
+                          },
+                        ),
                       ),
                     ),
-                  ),
                   Expanded(
-                    child: TabBarView(children: [_timelineView(), _calendar()]),
+                    child: widget.embedded
+                        ? (widget.initialTab == 1
+                              ? _calendar()
+                              : _timelineView())
+                        : TabBarView(children: [_timelineView(), _calendar()]),
                   ),
                 ],
               ),

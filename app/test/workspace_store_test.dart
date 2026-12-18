@@ -76,7 +76,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    await tester.tap(find.text('PDFを開く'));
     await tester.pumpAndSettle();
     expect(find.text(reviewTitle), findsOneWidget);
     expect(find.text('バックアップを書き出す'), findsOneWidget);
@@ -322,8 +322,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(access.requests, isEmpty);
-    expect(find.text('PDFを開く（複数選択可）').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    expect(find.text('PDFを開く').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('PDFを開く'));
     await tester.pumpAndSettle();
     expect(access.picks, 1);
     final resume = find.text('続きから（1 タブ）');

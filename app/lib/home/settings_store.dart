@@ -274,7 +274,11 @@ class JsonSettingsStore implements SettingsStore {
     }
     try {
       final data = jsonDecode(await file.readAsString());
-      return data is List ? HomeLayout.fromJson(data) : HomeLayout.defaults;
+      if (data is List) return HomeLayout.fromJson(data, legacy: true);
+      if (data case {'items': final List items}) {
+        return HomeLayout.fromJson(items);
+      }
+      return HomeLayout.defaults;
     } on FormatException {
       return HomeLayout.defaults;
     }
@@ -282,7 +286,7 @@ class JsonSettingsStore implements SettingsStore {
 
   @override
   Future<void> saveHomeLayout(HomeLayout layout) =>
-      _write(file, layout.toJson());
+      _write(file, {'items': layout.toJson()});
 
   @override
   Future<ReaderToolbarLayout> loadReaderToolbarLayout() async {

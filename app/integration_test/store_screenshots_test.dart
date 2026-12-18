@@ -577,11 +577,6 @@ void main() {
     await capture('03-floating');
 
     await tester.binding.handlePopRoute();
-    await waitFor(
-      tester,
-      find.byTooltip(_screenshotStrings.history).hitTestable(),
-    );
-    await tap(tester, find.byTooltip(_screenshotStrings.history).hitTestable());
     await waitFor(tester, find.text(_screenshotStrings.calendar).hitTestable());
     await tap(tester, find.text(_screenshotStrings.calendar).hitTestable());
     final day = find.byKey(const ValueKey('calendar-day-15'));

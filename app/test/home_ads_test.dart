@@ -11,6 +11,7 @@ import 'package:pdf_no_app/ads/ads_controller.dart';
 import 'package:pdf_no_app/ads/google_mobile_ads_gateway.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
+import 'package:pdf_no_app/history/history_repository.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/l10n/app_localizations.dart';
@@ -20,6 +21,16 @@ import 'package:pdf_no_app/purchase/purchase_gateway.dart';
 import 'package:pdf_no_app/ui/app.dart';
 import 'package:pdf_no_app/ui/workspace_view.dart';
 import 'package:pdf_no_app/workspace/workspace.dart';
+
+class _DelayedTimeline extends InMemoryHistoryRepository {
+  final ready = Completer<void>();
+
+  @override
+  Future<List<HistoryEntry>> timeline({required int limit}) async {
+    await ready.future;
+    return super.timeline(limit: limit);
+  }
+}
 
 class _PurchaseGateway implements PurchaseGateway {
   final updates = StreamController<StorePurchaseUpdate>.broadcast(sync: true);
@@ -224,23 +235,26 @@ Future<_Fixture> _fixture({
   );
 }
 
-Widget _home(_Fixture fixture, ValueNotifier<DisplaySettings> display) =>
-    MaterialApp(
-      locale: const Locale('ja'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: HomePage(
-        services: AppServices(
-          history: InMemoryHistoryRepository(),
-          fileAccess: FakeFileAccess(),
-          settings: fixture.settings,
-          purchases: fixture.purchases,
-          ads: fixture.ads,
-        ),
-        display: display,
-        onDisplayChanged: (_) async {},
-      ),
-    );
+Widget _home(
+  _Fixture fixture,
+  ValueNotifier<DisplaySettings> display, {
+  InMemoryHistoryRepository? history,
+}) => MaterialApp(
+  locale: const Locale('ja'),
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: HomePage(
+    services: AppServices(
+      history: history ?? InMemoryHistoryRepository(),
+      fileAccess: FakeFileAccess(),
+      settings: fixture.settings,
+      purchases: fixture.purchases,
+      ads: fixture.ads,
+    ),
+    display: display,
+    onDisplayChanged: (_) async {},
+  ),
+);
 
 void main() {
   test(
@@ -700,6 +714,99 @@ void main() {
     expect(fixture.adsGateway.heightWidths, [320]);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'shell shares a banner and reserves its height on empty favorites',
+    (tester) async {
+      final fixture = await _fixture();
+      addTearDown(fixture.dispose);
+      final display = ValueNotifier(const DisplaySettings());
+      addTearDown(display.dispose);
+      final history = InMemoryHistoryRepository();
+      await history.recordOpen(
+        docKey: 'doc',
+        displayName: 'Document.pdf',
+        nowMs: 0,
+        utcOffsetMin: 0,
+      );
+      await tester.pumpWidget(_home(fixture, display, history: history));
+      await tester.pumpAndSettle();
+      final first = fixture.adsGateway.banners.single;
+      final height = tester.getSize(find.byType(HomeAdSlot)).height;
+      for (final label in ['タイムライン', 'カレンダー', 'ホーム']) {
+        await tester.tap(find.widgetWithText(NavigationDestination, label));
+        await tester.pumpAndSettle();
+        expect(fixture.adsGateway.loadCalls, 1);
+        expect(first.disposed, isFalse);
+        expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+      }
+      await tester.tap(find.widgetWithText(NavigationDestination, 'お気に入り'));
+      await tester.pumpAndSettle();
+      expect(first.disposed, isTrue);
+      expect(find.byKey(const Key('loaded-test-banner')), findsNothing);
+      expect(tester.getSize(find.byType(HomeAdSlot)).height, height);
+      expect(fixture.adsGateway.loadCalls, 1);
+    },
+  );
+
+  testWidgets('empty timeline and calendar do not request ads', (tester) async {
+    final fixture = await _fixture();
+    addTearDown(fixture.dispose);
+    final display = ValueNotifier(const DisplaySettings());
+    addTearDown(display.dispose);
+    await tester.pumpWidget(_home(fixture, display));
+    await tester.pumpAndSettle();
+    for (final label in ['タイムライン', 'カレンダー']) {
+      await tester.tap(find.widgetWithText(NavigationDestination, label));
+      await tester.pumpAndSettle();
+      expect(fixture.adsGateway.loadCalls, 1);
+      expect(find.byKey(const Key('loaded-test-banner')), findsNothing);
+    }
+  });
+
+  testWidgets(
+    'loading timeline waits and an unfinished swipe keeps its banner',
+    (tester) async {
+      final fixture = await _fixture();
+      addTearDown(fixture.dispose);
+      final display = ValueNotifier(const DisplaySettings());
+      addTearDown(display.dispose);
+      final history = _DelayedTimeline();
+      await history.recordOpen(
+        docKey: 'doc',
+        displayName: 'Document.pdf',
+        nowMs: 0,
+        utcOffsetMin: 0,
+      );
+      await tester.pumpWidget(_home(fixture, display, history: history));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NavigationDestination, 'お気に入り'));
+      await tester.pumpAndSettle();
+      final loads = fixture.adsGateway.loadCalls;
+      await tester.tap(find.widgetWithText(NavigationDestination, 'タイムライン'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('loaded-test-banner')), findsNothing);
+      expect(fixture.adsGateway.loadCalls, loads);
+      history.ready.complete();
+      await tester.pumpAndSettle();
+      final banner = fixture.adsGateway.banners.last;
+      final bounds = tester.getRect(find.byType(PageView));
+      final drag = await tester.startGesture(
+        bounds.centerLeft + const Offset(24, 0),
+      );
+      final offset = Offset(bounds.width * 0.7, 0);
+      await drag.moveBy(offset);
+      await tester.pump();
+      expect(banner.disposed, isFalse);
+      await drag.moveBy(-offset);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('loaded-test-banner')), findsOneWidget);
+      expect(banner.disposed, isFalse);
+      expect(fixture.adsGateway.loadCalls, loads + 1);
+    },
+  );
 
   testWidgets('home banner is released while another screen covers home', (
     tester,
