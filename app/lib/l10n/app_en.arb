@@ -68,6 +68,7 @@
   "favoritesOnly": "Favorites only",
   "reloadHistory": "Reload history",
   "noHistory": "No history",
+  "noFavorites": "No favorites",
   "previousMonth": "Previous month",
   "nextMonth": "Next month",
   "reloadCalendar": "Reload calendar",
