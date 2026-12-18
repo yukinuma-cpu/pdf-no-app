@@ -139,7 +139,7 @@ void main() {
         onDisplayChanged: (_) async {},
       ),
     );
-    expect(find.text('PDFを開く（複数選択可）').hitTestable(), findsOneWidget);
+    expect(find.text('PDFを開く').hitTestable(), findsOneWidget);
     await _check(tester);
     await tester.tap(find.byTooltip('その他'));
     await tester.pumpAndSettle();

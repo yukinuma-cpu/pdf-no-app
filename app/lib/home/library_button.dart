@@ -44,9 +44,39 @@ class HomeLibraryButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
+  Widget build(BuildContext context) => HomeActionBox(
+    icon: Icons.folder_outlined,
+    label: AppLocalizations.of(context).library,
     onPressed: enabled ? () => _browse(context) : null,
-    icon: const Icon(Icons.folder_outlined),
-    label: Text(AppLocalizations.of(context).library),
+  );
+}
+
+class HomeActionBox extends StatelessWidget {
+  const HomeActionBox({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+    style: OutlinedButton.styleFrom(
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+    ),
+    onPressed: onPressed,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon),
+        Text(label, textAlign: TextAlign.center),
+      ],
+    ),
   );
 }

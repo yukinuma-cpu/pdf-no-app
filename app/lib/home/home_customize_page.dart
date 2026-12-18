@@ -9,9 +9,9 @@ Map<HomeItemType, String> homeItemLabels(AppLocalizations l10n) => {
   HomeItemType.openFiles: l10n.openPdf,
   HomeItemType.folders: l10n.library,
   HomeItemType.recentFiles: l10n.recentFiles,
-  HomeItemType.favorites: l10n.favorites,
-  HomeItemType.historyTimeline: l10n.historyTimeline,
-  HomeItemType.historyCalendar: l10n.historyCalendar,
+  HomeItemType.workspaces: l10n.workspace,
+  HomeItemType.mergePdfs: l10n.mergePdfs,
+  HomeItemType.createBlankPdf: l10n.createBlankPdf,
 };
 
 class HomeCustomizePage extends StatefulWidget {
