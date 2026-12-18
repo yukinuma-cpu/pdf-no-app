@@ -80,6 +80,25 @@ class EdgeSwipeTest {
         device.pressBack()
         waitGone("Thumbnails|サムネイル") ?: fail("Thumbnails did not close", "right-close")
 
+        // The start zones are thirds of the reader area, so they must work in
+        // landscape too.
+        device.setOrientationLeft()
+        try {
+            Thread.sleep(2_000)
+            val tabsLand = waitFor("Open tabs.*|開いているタブ.*", 20) ?: fail("Reader lost after rotation", "rotate")
+            val yLand = (tabsLand.visibleBounds.bottom + device.displayHeight) / 2
+            swipe(fromLeft = true, y = yLand)
+            waitFor("Close tab|タブを閉じる", 10) ?: fail("Left swipe did not open the tab list in landscape", "left-land")
+            device.pressBack()
+            waitGone("Close tab|タブを閉じる") ?: fail("Tab list did not close in landscape", "left-land-close")
+            swipe(fromLeft = false, y = yLand)
+            waitFor("Thumbnails|サムネイル", 10) ?: fail("Right swipe did not open the thumbnails in landscape", "right-land")
+            device.pressBack()
+        } finally {
+            device.setOrientationNatural()
+            device.unfreezeRotation()
+        }
+
         // System Back at the physical edge requires a phone check.
         Log.i(TAG, "edge swipes ok at y=$y, width=$width")
     }
