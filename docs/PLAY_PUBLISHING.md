@@ -5,7 +5,7 @@ GitHub Actions から Google Play の**内部テスト**へ AAB を配信し、�
 ## 安全上の約束
 
 - 書き込むトラックは `internal` だけ（`tool/play/publish.mjs` の `ALLOWED_TRACK`）。製品版・オープン/クローズドテストには触れない。広げるのはコード変更とレビューを経た場合だけ。
-- 掲載情報の変更は `changesNotSentForReview=true` で保存する。審査への送信と一般公開は Play Console で人が行う。変更が自動で審査に送られる設定のアプリ（管理公開がオフ）では API がこの指定を拒否するので、掲載情報の更新は失敗のまま止める。
+- 掲載情報の変更は `changesNotSentForReview=true` で保存する。審査への送信と一般公開は Play Console で人が行う。変更が自動で審査に送られる設定のアプリ（管理公開がオフ）では API がこの指定を拒否するので、掲載情報の更新は失敗のまま止める。オーナーが審査送信を承認した場合に限り、`send_for_review: true` で指定なしの保存（= 審査送信）を行う。
 - 内部テストのリリースは、同じ理由で拒否されたときだけ指定なしでコミットする。その編集に含まれるのは内部テストのリリースだけで、Play Console の「内部テストとして公開」と同じ操作になる。
 - 認証は短命のアクセストークン（30 分）だけ。JSON 鍵は発行しない。組織ポリシーで鍵作成を禁止してもよい。
 - 配信用サービスアカウントは Test Lab 用と別にし、Play Console では対象アプリだけに最小限の権限を与える。
@@ -42,7 +42,7 @@ Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信�
 1. `mode: pull` で現在の掲載文を取得し、成果物 `play-listing` を `docs/store/play/listings/<言語>/` に置いてコミットする（`title.txt`、`short_description.txt`、`full_description.txt`）。
 2. 文面を編集して PR でレビューする。
 3. `mode: listing` を `update_text: true` で実行する。`screenshots_run_id` に `flutter` のストア画像実行（`store_screenshots: true`）の run id を入れると、スマホ・7 インチ・10 インチの画像も差し替える。
-4. まず `commit: false` で検証だけ行い、ログを確認してから `commit: true` で保存する。保存しても審査には送られない。
+4. まず `commit: false` で検証だけ行い、ログを確認してから `commit: true` で保存する。保存しても審査には送られない（自動送信のアプリでは `send_for_review` を付けない限り保存されない）。
 
 ## 初期設定（新しいアプリで使うとき）
 
@@ -80,5 +80,5 @@ Test Lab 用の `github-test-lab@` は Play Console に登録しない。配信�
 | API が 403 `The caller does not have permission` | Play Console の招待が未承認・権限不足、または別アプリに付けた。反映に最大 24 時間かかることがある。 |
 | API が 403 `has not been used in project` | 手順 1 の API 有効化がない。 |
 | 400 `APK specifies a version code that has already been used` | versionCode を上げて再ビルドする。 |
-| `changesNotSentForReview` に関する 400（掲載情報） | このアプリは変更が自動で審査に送られる設定。自動送信を避けるため、掲載情報の更新は失敗のまま止める。Play Console で扱うか、管理公開をオンにする。 |
+| `changesNotSentForReview` に関する 400（掲載情報） | このアプリは変更が自動で審査に送られる設定。自動送信を避けるため、掲載情報の更新は失敗のまま止める。審査送信をオーナーが承認していれば `send_for_review: true` で再実行する。 |
 | `auth` が `getAccessToken denied` で subject は合っているように見える | リポジトリが immutable subject を使っている。上記のコマンドで実際の prefix を確認し、プリンシパルを作り直す。 |
