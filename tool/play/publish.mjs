@@ -7,13 +7,15 @@
 // (google-github-actions/auth). No key files.
 //
 // Safety: this tool releases to the internal track only, and commits listing
-// changes with changesNotSentForReview=true. It never touches production,
-// open or closed testing, and never sends anything for review. See
+// changes with changesNotSentForReview=true. It never touches production or
+// open or closed testing. In an app whose changes are sent for review
+// automatically, a listing is saved (and so submitted) only with
+// --send-for-review. See
 // docs/PLAY_PUBLISHING.md.
 //
 // Usage:
 //   publish.mjs internal --config <json> --aab <file> [--notes <dir>] [--validate-only]
-//   publish.mjs listing  --config <json> [--text <dir>] [--images <dir>] [--commit]
+//   publish.mjs listing  --config <json> [--text <dir>] [--images <dir>] [--commit] [--send-for-review]
 //   publish.mjs pull     --config <json> --out <dir>
 //
 // --config is a JSON file: { "packageName": "...", "screenshotOrder": [...] }.
@@ -213,7 +215,19 @@ async function updateListing(cfg, opts) {
       await edit.discard();
       return;
     }
-    await edit.commit({ notForReview: true });
+    try {
+      await edit.commit({ notForReview: true });
+    } catch (e) {
+      if (!AUTO_REVIEW.test(e.message)) throw e;
+      // In an app that sends every change for review, saving the listing
+      // submits it. Only do that when the operator asked for it.
+      if (!opts['send-for-review']) {
+        console.log('this app sends changes for review automatically; pass --send-for-review to save and submit the listing');
+        throw e;
+      }
+      console.log('this app sends changes for review automatically; committing the listing for review');
+      await edit.commit({ notForReview: false });
+    }
   } catch (e) {
     await edit.discard();
     throw e;
