@@ -722,15 +722,7 @@ class WorkspacePageState extends State<WorkspacePage>
 
   void _edgeSwipeUp(PointerUpEvent event) {
     final swipe = _edgeSwipe;
-    if (kDebugMode) {
-      debugPrint(
-        'EDGEDBG up swipe=$swipe moving=$_edgeSwipeMoving pos=${event.position}',
-      );
-    }
-    if (swipe != null &&
-        swipe.pointer == event.pointer &&
-        !_fullScreen &&
-        !MediaQuery.accessibleNavigationOf(context)) {
+    if (swipe != null && swipe.pointer == event.pointer && !_fullScreen) {
       final delta = event.position - swipe.start;
       final inward = swipe.fromLeft ? delta.dx : -delta.dx;
       if (_edgeSwipeMoving && inward >= 48 && inward >= delta.dy.abs() * 2) {
@@ -1146,26 +1138,14 @@ class WorkspacePageState extends State<WorkspacePage>
   // scale recognizer. Floating panes do not start menu swipes.
   void _startEdgeSwipe(PointerDownEvent event, TabGroup group) {
     _edgeSwipe = null;
-    if (kDebugMode) {
-      final c = _readers[group.active?.id]?.controller;
-      final ok = c?.isReady == true;
-      debugPrint(
-        'EDGEDBG down kind=${event.kind} ptrs=$_readerPointers '
-        'full=$_fullScreen a11y=${MediaQuery.accessibleNavigationOf(context)} '
-        'floats=${_w.floats.length} pos=${event.position} '
-        'insets=${MediaQuery.of(context).systemGestureInsets} '
-        'size=${MediaQuery.of(context).size} box=${(_readerArea.currentContext?.findRenderObject() as RenderBox?)?.size} '
-        'ready=${c?.isReady} vis=${ok ? c!.visibleRect : null} '
-        'doc=${ok ? c!.documentSize : null} zoom=${ok ? c!.currentZoom : null}',
-      );
-    }
     // Fingers (and injected events, whose kind is unknown) start menu swipes;
-    // a mouse or trackpad drags the document.
+    // a mouse or trackpad drags the document. Accessibility services are not
+    // excluded: they turn on accessibleNavigation without changing how touches
+    // arrive, and a screen reader takes one-finger drags itself anyway.
     if (event.kind == PointerDeviceKind.mouse ||
         event.kind == PointerDeviceKind.trackpad ||
         _readerPointers.isNotEmpty ||
         _fullScreen ||
-        MediaQuery.accessibleNavigationOf(context) ||
         _w.floats.any((f) => f.group.id == group.id)) {
       return;
     }
@@ -1200,7 +1180,6 @@ class WorkspacePageState extends State<WorkspacePage>
             ))) {
       return;
     }
-    if (kDebugMode) debugPrint('EDGEDBG armed fromLeft=$fromLeft');
     _edgeSwipeMoving = false;
     _edgeSwipe = (
       pointer: event.pointer,
