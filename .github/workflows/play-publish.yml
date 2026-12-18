@@ -2,7 +2,8 @@ name: play-publish
 # Google Play Developer API: internal-track releases and store listings.
 # Authentication is Workload Identity Federation into a publishing-only service
 # account (no key files). This workflow never touches production, open or
-# closed testing, and never sends changes for review. See docs/PLAY_PUBLISHING.md.
+# closed testing, and sends a listing for review only when send_for_review is set
+# (apps whose changes go to review automatically). See docs/PLAY_PUBLISHING.md.
 on:
   workflow_dispatch:
     inputs:
@@ -24,7 +25,11 @@ on:
         type: boolean
         default: false
       commit:
-        description: 'listing: save the changes (otherwise validate only). Never sent for review.'
+        description: 'listing: save the changes (otherwise validate only)'
+        type: boolean
+        default: false
+      send_for_review:
+        description: 'listing: if the app sends changes for review automatically, save anyway (this submits the listing for review; owner approval required)'
         type: boolean
         default: false
   workflow_call:
@@ -119,6 +124,7 @@ jobs:
           PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           TEXT: ${{ inputs.update_text && 'docs/store/play/listings' || '' }}
           COMMIT: ${{ inputs.commit }}
+          SEND_FOR_REVIEW: ${{ inputs.send_for_review }}
         shell: bash
         run: |
           set -euo pipefail
@@ -126,6 +132,7 @@ jobs:
           [[ -n "$TEXT" ]] && args+=(--text "$TEXT")
           [[ -d images ]] && args+=(--images images)
           [[ "$COMMIT" == true ]] && args+=(--commit)
+          [[ "$SEND_FOR_REVIEW" == true ]] && args+=(--send-for-review)
           node tool/play/publish.mjs "${args[@]}"
       - name: Read the current listing
         if: env.MODE == 'pull'
