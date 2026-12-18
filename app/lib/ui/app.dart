@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show debugPrintGestureArenaDiagnostics;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -180,6 +181,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (kDebugMode) debugPrintGestureArenaDiagnostics = true;
     _layout = widget.services.settings.loadHomeLayout();
     _recent = _history.recentDocuments(limit: 8);
     widget.services.incomingDocuments.setIncomingHandler(_receiveIncoming);
@@ -1205,7 +1207,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           'act=${(p as dynamic).activity?.runtimeType} '
                           'phys=${p.physics} accept=${p.physics.shouldAcceptUserOffset(p)} '
                           'tick=${TickerMode.valuesOf(context).enabled} '
-                          'npos=${_pages.positions.length} pos=${identityHashCode(p)}',
+                          'npos=${_pages.positions.length} pos=${identityHashCode(p)} '
+                          'slop=${MediaQuery.gestureSettingsOf(context).touchSlop}',
                         );
                       },
                       onPointerUp: (e) {
