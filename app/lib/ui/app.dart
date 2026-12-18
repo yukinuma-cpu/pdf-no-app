@@ -907,22 +907,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _item(HomeItemType item) => switch (item) {
-    HomeItemType.openFiles => FilledButton(
-      key: const Key('open-files'),
-      style: FilledButton.styleFrom(
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      ),
+    HomeItemType.openFiles => HomeActionBox(
+      buttonKey: const Key('open-files'),
+      filled: true,
+      icon: Icons.folder_open,
+      label: l10n.openPdf,
       onPressed: _opening || _restoring ? null : _pick,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.folder_open),
-          Text(l10n.openPdf, textAlign: TextAlign.center),
-        ],
-      ),
     ),
     HomeItemType.recentFiles => _recentFiles(),
     HomeItemType.folders => HomeLibraryButton(
@@ -1096,7 +1086,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   for (final item in items)
                                     if (item != HomeItemType.recentFiles)
                                       SizedBox(
-                                        width: (bounds.maxWidth - 12) / 3,
+                                        width: ((bounds.maxWidth - 12) / 3)
+                                            .floorToDouble(),
                                         child: _item(item),
                                       ),
                                 ],
@@ -1186,42 +1177,68 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
                 body: NotificationListener<ScrollEndNotification>(
                   onNotification: _onScrollEnd,
-                  child: Listener(
-                    onPointerDown: (e) {
-                      if (!kDebugMode || !_pages.hasClients) return;
-                      final p = _pages.position;
-                      debugPrint(
-                        'HOMEDBG kind=${e.kind} dims=${p.hasContentDimensions} '
-                        'min=${p.hasContentDimensions ? p.minScrollExtent : null} '
-                        'max=${p.hasContentDimensions ? p.maxScrollExtent : null} '
-                        'vp=${p.hasViewportDimension ? p.viewportDimension : null} '
-                        'px=${p.hasPixels ? p.pixels : null} '
-                        'act=${(p as dynamic).activity?.runtimeType} '
-                        'phys=${p.physics} accept=${p.physics.shouldAcceptUserOffset(p)} '
-                        'tick=${TickerMode.valuesOf(context).enabled}',
-                      );
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (kDebugMode &&
+                          n.depth == 0 &&
+                          n is! ScrollUpdateNotification) {
+                        debugPrint(
+                          'HOMEDBG note ${n.runtimeType} px=${n.metrics.pixels} drag=${n is ScrollStartNotification
+                              ? n.dragDetails
+                              : n is ScrollEndNotification
+                              ? n.dragDetails
+                              : null}',
+                        );
+                      }
+                      return false;
                     },
-                    child: PageView(
-                      controller: _pages,
-                      onPageChanged: (index) =>
-                          setState(() => _selected = index),
-                      children: [
-                        Scaffold(appBar: _homeAppBar(), body: _homeContent()),
-                        for (var i = 1; i < destinations.length; i++)
-                          HistoryPage(
-                            services: widget.services,
-                            onOpen: _reopen,
-                            revision: _revision,
-                            onHistoryChanged: _refreshRecent,
-                            initialFavoritesOnly: i == 1,
-                            initialTab: i == 3 ? 1 : 0,
-                            onContentChanged: (value) {
-                              if (mounted && _content[i] != value) {
-                                setState(() => _content[i] = value);
-                              }
-                            },
-                          ),
-                      ],
+                    child: Listener(
+                      onPointerDown: (e) {
+                        if (!kDebugMode || !_pages.hasClients) return;
+                        final p = _pages.position;
+                        debugPrint(
+                          'HOMEDBG kind=${e.kind} dims=${p.hasContentDimensions} '
+                          'min=${p.hasContentDimensions ? p.minScrollExtent : null} '
+                          'max=${p.hasContentDimensions ? p.maxScrollExtent : null} '
+                          'vp=${p.hasViewportDimension ? p.viewportDimension : null} '
+                          'px=${p.hasPixels ? p.pixels : null} '
+                          'act=${(p as dynamic).activity?.runtimeType} '
+                          'phys=${p.physics} accept=${p.physics.shouldAcceptUserOffset(p)} '
+                          'tick=${TickerMode.valuesOf(context).enabled} '
+                          'npos=${_pages.positions.length} pos=${identityHashCode(p)}',
+                        );
+                      },
+                      onPointerUp: (e) {
+                        if (!kDebugMode || !_pages.hasClients) return;
+                        final p = _pages.position;
+                        debugPrint(
+                          'HOMEDBG up px=${p.hasPixels ? p.pixels : null} '
+                          'act=${(p as dynamic).activity?.runtimeType} '
+                          'npos=${_pages.positions.length} pos=${identityHashCode(p)}',
+                        );
+                      },
+                      child: PageView(
+                        controller: _pages,
+                        onPageChanged: (index) =>
+                            setState(() => _selected = index),
+                        children: [
+                          Scaffold(appBar: _homeAppBar(), body: _homeContent()),
+                          for (var i = 1; i < destinations.length; i++)
+                            HistoryPage(
+                              services: widget.services,
+                              onOpen: _reopen,
+                              revision: _revision,
+                              onHistoryChanged: _refreshRecent,
+                              initialFavoritesOnly: i == 1,
+                              initialTab: i == 3 ? 1 : 0,
+                              onContentChanged: (value) {
+                                if (mounted && _content[i] != value) {
+                                  setState(() => _content[i] = value);
+                                }
+                              },
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
