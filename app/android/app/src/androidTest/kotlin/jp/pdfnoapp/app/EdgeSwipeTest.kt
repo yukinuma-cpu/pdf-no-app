@@ -19,14 +19,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Edge swipes open the reader's side menus with gesture navigation on (#270).
+ * Swipes from the outer thirds open the side menus under gesture navigation (#280).
  *
  * The swipes are injected as system input under gesture navigation, so this
- * also checks that the app stays in front. It does not show that the system
- * back gesture would have taken the swipe: on the CI emulator a back swipe
- * injected through UiAutomation never reaches the system gesture, with or
- * without the excluded strips. That half, and that the rest of the edge keeps
- * Back, are checked by hand on a phone.
+ * also checks that the app stays in front. On the CI emulator a back swipe
+ * injected through UiAutomation never reaches the system gesture. System Back
+ * at the physical edges is checked by hand on a phone.
  */
 class EdgeSwipeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -43,7 +41,7 @@ class EdgeSwipeTest {
 
     @Test
     fun edgeSwipesOpenSideMenusUnderGestureNavigation() {
-        assumeTrue(Build.VERSION.SDK_INT >= 31) // executeShellCommandRw; exclusion needs 29+
+        assumeTrue(Build.VERSION.SDK_INT >= 31) // executeShellCommandRw
         if (!shell("cmd overlay list").contains(GESTURAL)) fail("No gesture navigation overlay", "overlay")
         shell("cmd overlay enable-exclusive --category $GESTURAL")
         // navigation_mode 2 is gesture navigation; the swipes prove nothing without it.
@@ -64,10 +62,10 @@ class EdgeSwipeTest {
         val uri = scan(sharedPath) ?: fail("Not in MediaStore after the scan", "mediastore")
         shell("am start -W -a android.intent.action.VIEW -d $uri -t application/pdf --grant-read-uri-permission -p $app")
         val tabs = waitFor("Open tabs.*|開いているタブ.*", 60) ?: fail("Reader did not open", "reader")
-        Thread.sleep(2_000) // let the exclusion rects reach the window
+        Thread.sleep(2_000) // let the document finish loading
 
         val width = device.displayWidth
-        // The strips sit in the middle of the reader area, below the top bar.
+        // Use the reader area below the top bar.
         val y = (tabs.visibleBounds.bottom + device.displayHeight) / 2
 
         swipe(fromLeft = true, y = y)
@@ -82,15 +80,13 @@ class EdgeSwipeTest {
         device.pressBack()
         waitGone("Thumbnails|サムネイル") ?: fail("Thumbnails did not close", "right-close")
 
-        // Not checked here: that the rest of the edge still acts as Back. On the CI
-        // emulator a back swipe injected through UiAutomation never reaches the
-        // system back gesture, with or without the strips, so that half is checked
-        // by hand on a phone.        Log.i(TAG, "edge swipes ok at y=$y, width=$width")
+        // System Back at the physical edge requires a phone check.
+        Log.i(TAG, "edge swipes ok at y=$y, width=$width")
     }
 
     private fun swipe(fromLeft: Boolean, y: Int) {
         val width = device.displayWidth
-        val startX = if (fromLeft) 2 else width - 3
+        val startX = if (fromLeft) width / 4 else width * 3 / 4
         val endX = if (fromLeft) width * 6 / 10 else width * 4 / 10
         device.swipe(startX, y, endX, y, 25)
     }
