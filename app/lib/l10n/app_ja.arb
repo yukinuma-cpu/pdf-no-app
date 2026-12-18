@@ -108,6 +108,7 @@
   "favoritesOnly": "お気に入りのみ",
   "reloadHistory": "履歴を再読み込み",
   "noHistory": "履歴がありません",
+  "noFavorites": "お気に入りはありません",
   "previousMonth": "前の月",
   "nextMonth": "次の月",
   "reloadCalendar": "カレンダーを再読み込み",

@@ -907,22 +907,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _item(HomeItemType item) => switch (item) {
-    HomeItemType.openFiles => FilledButton(
-      key: const Key('open-files'),
-      style: FilledButton.styleFrom(
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      ),
+    HomeItemType.openFiles => HomeActionBox(
+      buttonKey: const Key('open-files'),
+      filled: true,
+      icon: Icons.folder_open,
+      label: l10n.openPdf,
       onPressed: _opening || _restoring ? null : _pick,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.folder_open),
-          Text(l10n.openPdf, textAlign: TextAlign.center),
-        ],
-      ),
     ),
     HomeItemType.recentFiles => _recentFiles(),
     HomeItemType.folders => HomeLibraryButton(
@@ -1096,7 +1086,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                   for (final item in items)
                                     if (item != HomeItemType.recentFiles)
                                       SizedBox(
-                                        width: (bounds.maxWidth - 12) / 3,
+                                        width: ((bounds.maxWidth - 12) / 3)
+                                            .floorToDouble(),
                                         child: _item(item),
                                       ),
                                 ],

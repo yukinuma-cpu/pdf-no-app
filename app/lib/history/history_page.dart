@@ -68,6 +68,9 @@ class _HistoryPageState extends State<HistoryPage>
   HistoryRepository get _history => widget.services.history;
   bool get _filtered => _favorites || _query.isNotEmpty;
 
+  String get _emptyText =>
+      _favorites && _query.isEmpty ? l10n.noFavorites : l10n.noHistory;
+
   @override
   void initState() {
     super.initState();
@@ -503,7 +506,7 @@ class _HistoryPageState extends State<HistoryPage>
           }
           if (_loading) return const Center(child: CircularProgressIndicator());
           return rows.isEmpty
-              ? Center(child: Text(l10n.noHistory))
+              ? Center(child: Text(_emptyText))
               : const SizedBox.shrink();
         }
         return switch (rows[index]) {
@@ -620,10 +623,7 @@ class _HistoryPageState extends State<HistoryPage>
           ),
           for (final entry in _dayEntries) _row(entry),
           if (_dayEntries.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(l10n.noHistory),
-            ),
+            Padding(padding: const EdgeInsets.all(8), child: Text(_emptyText)),
         ],
       ],
     );
