@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Split;
 import 'package:pdfrx/pdfrx.dart';
@@ -116,9 +117,11 @@ class WorkspacePageState extends State<WorkspacePage>
   bool _chromeHidden = false;
   ({int pointer, Offset start, bool moved})? _gesture;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
-  final _leftEdge = GlobalKey(debugLabel: 'left-edge-swipe');
-  final _rightEdge = GlobalKey(debugLabel: 'right-edge-swipe');
-  String? _exclusionSignature;
+  final _readerArea = GlobalKey();
+  final _readerPointers = <int>{};
+  ({int pointer, Offset start, Duration time, bool fromLeft})? _edgeSwipe;
+  bool _edgeSwipeMoving = false;
+  bool _exclusionCleared = false;
   bool _fileAction = false;
   final _toolbarLayout = ValueNotifier(ReaderToolbarLayout.defaults);
   bool _toolbarLayoutChanged = false;
@@ -193,15 +196,6 @@ class WorkspacePageState extends State<WorkspacePage>
     WidgetsBinding.instance.removeObserver(this);
     _toolbarLayout.dispose();
     if (_fullScreen) _setSystemUi(false);
-    if (_exclusionSignature?.isNotEmpty ?? false) {
-      unawaited(
-        const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
-            .invokeMethod<void>('setGestureExclusion', const <List<double>>[])
-            .catchError(
-              (Object error) => debugPrint('gesture exclusion: $error'),
-            ),
-      );
-    }
     if (widget.passwords == null) {
       for (final password in _passwords.values) {
         password.close();
@@ -626,8 +620,7 @@ class WorkspacePageState extends State<WorkspacePage>
         endDrawer: _fullScreen || reader == null || reader.pageCount == 0
             ? null
             : _thumbnailsDrawer(reader),
-        // The edge strips (_edgeSwipes) open the menus; the full-height
-        // edge areas stay with the document and the system gestures.
+        // Reader pointer handling opens the menus inside the system edges.
         drawerEnableOpenDragGesture: false,
         endDrawerEnableOpenDragGesture: false,
         body: AbsorbPointer(
@@ -641,31 +634,38 @@ class WorkspacePageState extends State<WorkspacePage>
                 if (!_fullScreen) _topBar(focused, reader),
                 Expanded(
                   child: LayoutBuilder(
-                    builder: (context, box) => Stack(
-                      children: [
-                        Positioned.fill(child: _pane(_w.root, visible)),
-                        for (final f in _w.floats)
-                          if (!f.minimized) _floating(f, box.biggest, visible),
-                        if (!_fullScreen)
-                          ..._edgeSwipes(
-                            box.biggest,
-                            thumbnails: reader != null && reader.pageCount > 0,
-                          ),
-                        if (_fullScreen)
-                          PositionedDirectional(
-                            end: 12,
-                            bottom: 12,
-                            child: SafeArea(
-                              child: IconButton.filledTonal(
-                                tooltip: l10n.exitFullScreen,
-                                icon: const Icon(Icons.fullscreen_exit),
-                                onPressed: _fileAction
-                                    ? null
-                                    : _toggleFullScreen,
+                    builder: (context, box) => Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (event) {
+                        _readerPointers.add(event.pointer);
+                        if (_readerPointers.length > 1) _edgeSwipe = null;
+                      },
+                      onPointerUp: (event) => _endReaderPointer(event.pointer),
+                      onPointerCancel: (event) =>
+                          _endReaderPointer(event.pointer),
+                      child: Stack(
+                        key: _readerArea,
+                        children: [
+                          Positioned.fill(child: _pane(_w.root, visible)),
+                          for (final f in _w.floats)
+                            if (!f.minimized)
+                              _floating(f, box.biggest, visible),
+                          if (_fullScreen)
+                            PositionedDirectional(
+                              end: 12,
+                              bottom: 12,
+                              child: SafeArea(
+                                child: IconButton.filledTonal(
+                                  tooltip: l10n.exitFullScreen,
+                                  icon: const Icon(Icons.fullscreen_exit),
+                                  onPressed: _fileAction
+                                      ? null
+                                      : _toggleFullScreen,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -701,6 +701,43 @@ class WorkspacePageState extends State<WorkspacePage>
     if (!gesture.moved && _chromeHidden) {
       setState(() => _chromeHidden = false);
     }
+  }
+
+  void _edgeSwipeMove(PointerMoveEvent event) {
+    final swipe = _edgeSwipe;
+    if (swipe != null && swipe.pointer == event.pointer) {
+      final delta = event.position - swipe.start;
+      if (!_edgeSwipeMoving &&
+          event.timeStamp - swipe.time >= kLongPressTimeout) {
+        _edgeSwipe = null;
+      } else if (delta.distance >= kTouchSlop) {
+        _edgeSwipeMoving = true;
+        final inward = swipe.fromLeft ? delta.dx : -delta.dx;
+        if (inward < delta.dy.abs() * 2 || inward <= 0) {
+          _edgeSwipe = null;
+        }
+      }
+    }
+  }
+
+  void _edgeSwipeUp(PointerUpEvent event) {
+    final swipe = _edgeSwipe;
+    if (swipe != null && swipe.pointer == event.pointer && !_fullScreen) {
+      final delta = event.position - swipe.start;
+      final inward = swipe.fromLeft ? delta.dx : -delta.dx;
+      if (_edgeSwipeMoving && inward >= 48 && inward >= delta.dy.abs() * 2) {
+        if (swipe.fromLeft) {
+          _scaffoldKey.currentState?.openDrawer();
+        } else {
+          _scaffoldKey.currentState?.openEndDrawer();
+        }
+      }
+    }
+  }
+
+  void _endReaderPointer(int pointer) {
+    _readerPointers.remove(pointer);
+    if (_edgeSwipe?.pointer == pointer) _edgeSwipe = null;
   }
 
   /// One row: back, the reader toolbar (overflowing into its menu), the open
@@ -1097,70 +1134,73 @@ class WorkspacePageState extends State<WorkspacePage>
     );
   }
 
-  /// Edge strips that open the side menus with a swipe: from the left edge
-  /// (swipe right) the tabs, from the right edge (swipe left) the thumbnails.
-  ///
-  /// They cover only a 24dp strip in the middle of each edge, so drags that
-  /// start elsewhere keep panning, zooming and turning pages. On Android the
-  /// strips are excluded from the system back gesture (the rest of the edge
-  /// keeps it); on iOS the left strip starts after the back-swipe area.
-  List<Widget> _edgeSwipes(Size area, {required bool thumbnails}) {
-    final band = math.min(160.0, area.height * 0.4);
-    final top = (area.height - band) / 2;
-    final iosBackInset = defaultTargetPlatform == TargetPlatform.iOS
-        ? 20.0
-        : 0.0;
-    Widget strip(Key key, {required bool fromLeft}) => _EdgeSwipe(
-      key: key,
-      fromLeft: fromLeft,
-      onOpen: () => fromLeft
-          ? _scaffoldKey.currentState?.openDrawer()
-          : _scaffoldKey.currentState?.openEndDrawer(),
+  // Observe the document's pointer stream without competing with pdfrx's
+  // scale recognizer. Floating panes do not start menu swipes.
+  void _startEdgeSwipe(PointerDownEvent event, TabGroup group) {
+    _edgeSwipe = null;
+    // Fingers (and injected events, whose kind is unknown) start menu swipes;
+    // a mouse or trackpad drags the document. Accessibility services are not
+    // excluded: they turn on accessibleNavigation without changing how touches
+    // arrive, and a screen reader takes one-finger drags itself anyway.
+    if (event.kind == PointerDeviceKind.mouse ||
+        event.kind == PointerDeviceKind.trackpad ||
+        _readerPointers.isNotEmpty ||
+        _fullScreen ||
+        _w.floats.any((f) => f.group.id == group.id)) {
+      return;
+    }
+    final box = _readerArea.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final local = box.globalToLocal(event.position);
+    final media = MediaQuery.of(context);
+    final insets = media.systemGestureInsets;
+    final leftInset = math.max(
+      insets.left,
+      defaultTargetPlatform == TargetPlatform.iOS ? 20.0 : 0.0,
     );
-    return [
-      Positioned(
-        left: iosBackInset,
-        top: top,
-        width: 24,
-        height: band,
-        child: strip(_leftEdge, fromLeft: true),
-      ),
-      if (thumbnails)
-        Positioned(
-          right: 0,
-          top: top,
-          width: 24,
-          height: band,
-          child: strip(_rightEdge, fromLeft: false),
-        ),
-    ];
+    if (event.position.dx < leftInset ||
+        event.position.dx >= media.size.width - insets.right ||
+        event.position.dy < insets.top ||
+        event.position.dy >= media.size.height - insets.bottom) {
+      return;
+    }
+    final fromLeft = local.dx < box.size.width / 3;
+    if (!fromLeft && local.dx < box.size.width * 2 / 3) return;
+    final reader = _readers[group.active?.id];
+    if (!fromLeft && (reader == null || reader.pageCount == 0)) return;
+    final controller = reader?.controller;
+    if (controller != null &&
+        controller.isReady &&
+        (controller.textSelectionDelegate.hasSelectedText ||
+            readerCanPanInward(
+              controller.visibleRect,
+              controller.documentSize,
+              controller.currentZoom,
+              fromLeft: fromLeft,
+            ))) {
+      return;
+    }
+    _edgeSwipeMoving = false;
+    _edgeSwipe = (
+      pointer: event.pointer,
+      start: event.position,
+      time: event.timeStamp,
+      fromLeft: fromLeft,
+    );
   }
 
   void _syncGestureExclusion() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (_exclusionCleared ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _exclusionCleared = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final ratio = MediaQuery.devicePixelRatioOf(context);
-      final rects = <List<double>>[];
-      for (final key in [_leftEdge, _rightEdge]) {
-        final box = key.currentContext?.findRenderObject() as RenderBox?;
-        if (box == null || !box.attached || !box.hasSize) continue;
-        final rect = box.localToGlobal(Offset.zero) & box.size;
-        rects.add([
-          rect.left * ratio,
-          rect.top * ratio,
-          rect.right * ratio,
-          rect.bottom * ratio,
-        ]);
-      }
-      final signature = rects
-          .map((r) => r.map((v) => v.round()).join(','))
-          .join(';');
-      if (signature == _exclusionSignature) return;
-      _exclusionSignature = signature;
       unawaited(
         const OptionalMethodChannel('jp.pdfnoapp.app/reader_system_ui')
-            .invokeMethod<void>('setGestureExclusion', rects)
+            .invokeMethod<void>('setGestureExclusion', const <List<double>>[])
             .catchError(
               (Object error) => debugPrint('gesture exclusion: $error'),
             ),
@@ -1412,7 +1452,7 @@ class WorkspacePageState extends State<WorkspacePage>
         ? _documentBinding(active, revision)
         : null;
     final scheme = Theme.of(context).colorScheme;
-    return DecoratedBox(
+    final pane = DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(
           color: focused ? scheme.primary : Colors.transparent,
@@ -1489,6 +1529,13 @@ class WorkspacePageState extends State<WorkspacePage>
           ),
         ],
       ),
+    );
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) => _startEdgeSwipe(event, g),
+      onPointerMove: _edgeSwipeMove,
+      onPointerUp: _edgeSwipeUp,
+      child: pane,
     );
   }
 
@@ -2198,59 +2245,23 @@ class _PdfReader extends ChangeNotifier implements ReaderActions {
   }
 }
 
-/// A strip at a screen edge that opens a side menu when swiped inward.
-///
-/// It takes only horizontal drags (taps and vertical drags reach the page
-/// below) and has no semantics: the toolbar buttons open the same menus.
-class _EdgeSwipe extends StatefulWidget {
-  const _EdgeSwipe({super.key, required this.fromLeft, required this.onOpen});
-
-  final bool fromLeft;
-  final VoidCallback onOpen;
-
-  @override
-  State<_EdgeSwipe> createState() => _EdgeSwipeState();
-}
-
-class _EdgeSwipeState extends State<_EdgeSwipe> {
-  double _dx = 0;
-  bool _opened = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.outline.withValues(alpha: 0.5);
-    return ExcludeSemantics(
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: (_) {
-          _dx = 0;
-          _opened = false;
-        },
-        onHorizontalDragUpdate: (details) {
-          _dx += details.delta.dx;
-          final inward = widget.fromLeft ? _dx : -_dx;
-          if (!_opened && inward > 24) {
-            _opened = true;
-            widget.onOpen();
-          }
-        },
-        child: Align(
-          alignment: widget.fromLeft
-              ? Alignment.centerLeft
-              : Alignment.centerRight,
-          child: Container(
-            width: 4,
-            height: 40,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+/// Whether the document can still follow an inward finger movement.
+@visibleForTesting
+bool readerCanPanInward(
+  Rect visible,
+  Size document,
+  double zoom, {
+  required bool fromLeft,
+  double margin = 8, // the reader layout's page margin (_gap)
+}) {
+  // The layout margin around the pages is part of the document size but is
+  // not content worth panning to (at fit width the page fills the view while
+  // the margins stay outside it). Allow it and one pixel of rounding error.
+  final tolerance = margin + 1 / zoom;
+  if (visible.width >= document.width - margin - tolerance) return false;
+  return fromLeft
+      ? visible.left > tolerance
+      : visible.right < document.width - tolerance;
 }
 
 /// Scrolls the tab list so the shown tab is in view when the drawer opens

@@ -153,6 +153,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   WorkspaceAutosave? _autosave;
   bool _restoring = false;
   bool _canResume = false;
+  final _pages = PageController();
+  final _content = <bool?>[true, null, null, null];
+  int _selected = 0;
+  int _settled = 0;
+  int _revision = 0;
   late Future<HomeLayout> _layout;
   late Future<List<RecentDocument>> _recent;
   bool _opening = false;
@@ -272,6 +277,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _pages.dispose();
     widget.services.incomingDocuments.clearIncomingHandler();
     WidgetsBinding.instance.removeObserver(this);
     for (final password in _passwords.values) {
@@ -293,6 +299,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _refreshRecent() {
     if (!mounted) return;
     setState(() {
+      _revision++;
+      _content.fillRange(1, _content.length, null);
       _recent = _history.recentDocuments(limit: 8);
     });
   }
@@ -748,18 +756,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _showHistory({int tab = 0, bool favorites = false}) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => HistoryPage(
-          services: widget.services,
-          initialTab: tab,
-          initialFavoritesOnly: favorites,
-          onOpen: _reopen,
-        ),
-      ),
-    );
-    _refreshRecent();
+  void _select(int index) {
+    _pages.jumpToPage(index);
+    setState(() => _settled = _selected = index);
   }
 
   Future<void> _openPurchases() => Navigator.of(context).push(
@@ -908,11 +907,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _item(HomeItemType item) => switch (item) {
-    HomeItemType.openFiles => FilledButton.icon(
-      key: const Key('open-files'),
+    HomeItemType.openFiles => HomeActionBox(
+      buttonKey: const Key('open-files'),
+      filled: true,
+      icon: Icons.folder_open,
+      label: l10n.openPdf,
       onPressed: _opening || _restoring ? null : _pick,
-      icon: const Icon(Icons.folder_open),
-      label: Text(l10n.openPdfs),
     ),
     HomeItemType.recentFiles => _recentFiles(),
     HomeItemType.folders => HomeLibraryButton(
@@ -923,211 +923,286 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       onBrowsingChanged: _libraryBrowsingChanged,
       onOpen: (document) => _open(() async => [document], restore: false),
     ),
-    HomeItemType.favorites => OutlinedButton.icon(
-      onPressed: _restoring ? null : () => _showHistory(favorites: true),
-      icon: const Icon(Icons.star_border),
-      label: Text(l10n.favorites),
+    HomeItemType.workspaces => HomeActionBox(
+      icon: Icons.tab,
+      label: _workspace.allViews.isEmpty
+          ? l10n.workspace
+          : _canResume
+          ? l10n.resumeTabs(_workspace.allViews.length)
+          : l10n.returnToWorkspaceTabs(_workspace.allViews.length),
+      onPressed: _workspace.allViews.isEmpty || _opening || _restoring
+          ? null
+          : _showWorkspace,
     ),
-    HomeItemType.historyTimeline => OutlinedButton(
-      onPressed: _restoring ? null : _showHistory,
-      child: Text(l10n.historyTimeline),
+    HomeItemType.createBlankPdf => HomeActionBox(
+      icon: Icons.note_add_outlined,
+      label: l10n.createBlankPdf,
+      onPressed: _opening || _restoring ? null : _createBlankPdf,
     ),
-    HomeItemType.historyCalendar => OutlinedButton(
-      onPressed: _restoring ? null : () => _showHistory(tab: 1),
-      child: Text(l10n.historyCalendar),
+    HomeItemType.mergePdfs => HomeActionBox(
+      icon: Icons.merge_type,
+      label: l10n.mergePdfs,
+      onPressed: _opening || _restoring ? null : _merge,
     ),
-    _ => const SizedBox.shrink(),
   };
 
-  @override
-  Widget build(BuildContext context) {
-    final count = _workspace.allViews.length;
+  AppBar _homeAppBar() {
     final compact = MediaQuery.sizeOf(context).width < 480;
     final fileActionsEnabled = !_opening && !_restoring;
     final fileAccess = widget.services.fileAccess;
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        children: [
-          HomeAdSlot(controller: widget.services.ads),
-          Expanded(
-            child: Scaffold(
-              appBar: AppBar(
-                toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
-                    ? 96
-                    : null,
-                titleTextStyle: Theme.of(context).textTheme.titleMedium,
-                title: Text(
-                  l10n.appName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                actions: [
-                  if (!compact) ...[
-                    IconButton(
-                      tooltip: l10n.mergePdfs,
-                      icon: const Icon(Icons.merge_type),
-                      onPressed: fileActionsEnabled ? _merge : null,
-                    ),
-                    if (fileAccess case final ImagePickerApi picker)
-                      IconButton(
-                        tooltip: l10n.createPdfFromImages,
-                        icon: const Icon(Icons.add_photo_alternate_outlined),
-                        onPressed: fileActionsEnabled
-                            ? () => _createImagePdf(picker)
-                            : null,
-                      ),
-                    IconButton(
-                      tooltip: l10n.createBlankPdf,
-                      icon: const Icon(Icons.note_add_outlined),
-                      onPressed: fileActionsEnabled ? _createBlankPdf : null,
-                    ),
-                  ],
-                  IconButton(
-                    tooltip: l10n.history,
-                    onPressed: _restoring ? null : _showHistory,
-                    icon: const Icon(Icons.history),
-                  ),
-                  IconButton(
-                    tooltip: l10n.customizeHome,
-                    onPressed: _restoring ? null : _customize,
-                    icon: const Icon(Icons.tune),
-                  ),
-                  PopupMenuButton<_HomeMenu>(
-                    tooltip: l10n.more,
-                    enabled: !_restoring,
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (item) => switch (item) {
-                      _HomeMenu.merge => unawaited(_merge()),
-                      _HomeMenu.images => unawaited(
-                        _createImagePdf(fileAccess as ImagePickerApi),
-                      ),
-                      _HomeMenu.blank => unawaited(_createBlankPdf()),
-                      _HomeMenu.purchases => unawaited(_openPurchases()),
-                      _HomeMenu.privacyPolicy => unawaited(
-                        _openPrivacyPolicy(),
-                      ),
-                      _HomeMenu.licenses => _showLicenses(),
-                    },
-                    itemBuilder: (_) => [
-                      if (compact) ...[
-                        PopupMenuItem(
-                          value: _HomeMenu.merge,
-                          enabled: fileActionsEnabled,
-                          child: Text(l10n.mergePdfs),
-                        ),
-                        if (fileAccess is ImagePickerApi)
-                          PopupMenuItem(
-                            value: _HomeMenu.images,
-                            enabled: fileActionsEnabled,
-                            child: Text(l10n.createPdfFromImages),
-                          ),
-                        PopupMenuItem(
-                          value: _HomeMenu.blank,
-                          enabled: fileActionsEnabled,
-                          child: Text(l10n.createBlankPdf),
-                        ),
-                      ],
-                      PopupMenuItem(
-                        value: _HomeMenu.purchases,
-                        child: ListTile(
-                          leading: const Icon(Icons.favorite_border),
-                          title: Text(l10n.removeAdsAndSupport),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _HomeMenu.privacyPolicy,
-                        child: ListTile(
-                          leading: const Icon(Icons.privacy_tip_outlined),
-                          title: Text(l10n.privacyPolicy),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _HomeMenu.licenses,
-                        child: ListTile(
-                          leading: const Icon(Icons.info_outline),
-                          title: Text(l10n.licenses),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              body: Column(
-                children: [
-                  Expanded(
-                    child: SafeArea(
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 720),
-                          child: FutureBuilder<HomeLayout>(
-                            future: _layout,
-                            builder: (context, snapshot) => ListView(
-                              padding: const EdgeInsets.all(16),
-                              children: [
-                                if (widget.services.editDrafts
-                                    case final drafts?)
-                                  EditRecoveryPanel(
-                                    recovery: drafts,
-                                    initialDrafts: _editDrafts!,
-                                    access: widget.services.fileAccess,
-                                    onRestore: _restoreEditing,
-                                  ),
-                                if (count > 0)
-                                  OutlinedButton.icon(
-                                    onPressed: _opening ? null : _showWorkspace,
-                                    icon: const Icon(Icons.tab),
-                                    label: Text(
-                                      _canResume
-                                          ? l10n.resumeTabs(count)
-                                          : l10n.returnToWorkspaceTabs(count),
-                                    ),
-                                  ),
-                                for (final item
-                                    in (snapshot.data ?? HomeLayout.defaults)
-                                        .items
-                                        .where(
-                                          homeItemLabels(l10n).containsKey,
-                                        ))
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 12),
-                                    child: _item(item),
-                                  ),
-                                if (widget.services.ads case final ads?)
-                                  ValueListenableBuilder<bool>(
-                                    valueListenable: ads.privacyOptionsRequired,
-                                    builder: (context, required, _) =>
-                                        ValueListenableBuilder<bool>(
-                                          valueListenable:
-                                              ads.purchases.adsRemoved,
-                                          builder: (context, removed, _) =>
-                                              required && !removed
-                                              ? TextButton.icon(
-                                                  onPressed: () => unawaited(
-                                                    _showAdPrivacyOptions(ads),
-                                                  ),
-                                                  icon: const Icon(
-                                                    Icons.privacy_tip_outlined,
-                                                  ),
-                                                  label: Text(
-                                                    l10n.adPrivacySettings,
-                                                  ),
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+    return AppBar(
+      toolbarHeight: MediaQuery.textScalerOf(context).scale(20) >= 30
+          ? 96
+          : null,
+      titleTextStyle: Theme.of(context).textTheme.titleMedium,
+      title: Text(l10n.appName, maxLines: 1, overflow: TextOverflow.ellipsis),
+      actions: [
+        if (!compact) ...[
+          IconButton(
+            tooltip: l10n.mergePdfs,
+            icon: const Icon(Icons.merge_type),
+            onPressed: fileActionsEnabled ? _merge : null,
+          ),
+          if (fileAccess case final ImagePickerApi picker)
+            IconButton(
+              tooltip: l10n.createPdfFromImages,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              onPressed: fileActionsEnabled
+                  ? () => _createImagePdf(picker)
+                  : null,
             ),
+          IconButton(
+            tooltip: l10n.createBlankPdf,
+            icon: const Icon(Icons.note_add_outlined),
+            onPressed: fileActionsEnabled ? _createBlankPdf : null,
           ),
         ],
+        IconButton(
+          tooltip: l10n.history,
+          onPressed: _restoring ? null : () => _select(2),
+          icon: const Icon(Icons.history),
+        ),
+        IconButton(
+          tooltip: l10n.customizeHome,
+          onPressed: _restoring ? null : _customize,
+          icon: const Icon(Icons.tune),
+        ),
+        PopupMenuButton<_HomeMenu>(
+          tooltip: l10n.more,
+          enabled: !_restoring,
+          icon: const Icon(Icons.more_vert),
+          onSelected: (item) => switch (item) {
+            _HomeMenu.merge => unawaited(_merge()),
+            _HomeMenu.images => unawaited(
+              _createImagePdf(fileAccess as ImagePickerApi),
+            ),
+            _HomeMenu.blank => unawaited(_createBlankPdf()),
+            _HomeMenu.purchases => unawaited(_openPurchases()),
+            _HomeMenu.privacyPolicy => unawaited(_openPrivacyPolicy()),
+            _HomeMenu.licenses => _showLicenses(),
+          },
+          itemBuilder: (_) => [
+            if (compact) ...[
+              PopupMenuItem(
+                value: _HomeMenu.merge,
+                enabled: fileActionsEnabled,
+                child: Text(l10n.mergePdfs),
+              ),
+              if (fileAccess is ImagePickerApi)
+                PopupMenuItem(
+                  value: _HomeMenu.images,
+                  enabled: fileActionsEnabled,
+                  child: Text(l10n.createPdfFromImages),
+                ),
+              PopupMenuItem(
+                value: _HomeMenu.blank,
+                enabled: fileActionsEnabled,
+                child: Text(l10n.createBlankPdf),
+              ),
+            ],
+            PopupMenuItem(
+              value: _HomeMenu.purchases,
+              child: ListTile(
+                leading: const Icon(Icons.favorite_border),
+                title: Text(l10n.removeAdsAndSupport),
+              ),
+            ),
+            PopupMenuItem(
+              value: _HomeMenu.privacyPolicy,
+              child: ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: Text(l10n.privacyPolicy),
+              ),
+            ),
+            PopupMenuItem(
+              value: _HomeMenu.licenses,
+              child: ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: Text(l10n.licenses),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _homeContent() {
+    return SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: FutureBuilder<HomeLayout>(
+            future: _layout,
+            builder: (context, snapshot) {
+              final items = (snapshot.data ?? HomeLayout.defaults).items;
+              final showRecent = items.contains(HomeItemType.recentFiles);
+              return LayoutBuilder(
+                builder: (context, constraints) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Column(
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight:
+                              constraints.maxHeight * (showRecent ? 0.55 : 1),
+                        ),
+                        child: ListView(
+                          shrinkWrap: true,
+                          primary: false,
+                          children: [
+                            if (widget.services.editDrafts case final drafts?)
+                              EditRecoveryPanel(
+                                recovery: drafts,
+                                initialDrafts: _editDrafts!,
+                                access: widget.services.fileAccess,
+                                onRestore: _restoreEditing,
+                              ),
+                            LayoutBuilder(
+                              builder: (context, bounds) => Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final item in items)
+                                    if (item != HomeItemType.recentFiles)
+                                      SizedBox(
+                                        width: ((bounds.maxWidth - 12) / 3)
+                                            .floorToDouble(),
+                                        child: _item(item),
+                                      ),
+                                ],
+                              ),
+                            ),
+                            if (widget.services.ads case final ads?)
+                              ValueListenableBuilder<bool>(
+                                valueListenable: ads.privacyOptionsRequired,
+                                builder: (context, required, _) =>
+                                    ValueListenableBuilder<bool>(
+                                      valueListenable: ads.purchases.adsRemoved,
+                                      builder: (context, removed, _) =>
+                                          required && !removed
+                                          ? TextButton.icon(
+                                              onPressed: () => unawaited(
+                                                _showAdPrivacyOptions(ads),
+                                              ),
+                                              icon: const Icon(
+                                                Icons.privacy_tip_outlined,
+                                              ),
+                                              label: Text(
+                                                l10n.adPrivacySettings,
+                                              ),
+                                            )
+                                          : const SizedBox.shrink(),
+                                    ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (showRecent)
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.only(top: 12),
+                            children: [_recentFiles()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _onScrollEnd(ScrollEndNotification notification) {
+    if (notification.depth == 0 && notification.metrics is PageMetrics) {
+      final page = _pages.page?.round() ?? _selected;
+      if (_settled != page) setState(() => _settled = page);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final destinations = [
+      (Icons.home_outlined, l10n.homeTab),
+      (Icons.star_border, l10n.favorites),
+      (Icons.history, l10n.timeline),
+      (Icons.calendar_month, l10n.calendar),
+    ];
+    return PopScope(
+      canPop: _selected == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selected != 0) _select(0);
+      },
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            HomeAdSlot(
+              controller: widget.services.ads,
+              content: _content[_settled],
+            ),
+            Expanded(
+              child: Scaffold(
+                bottomNavigationBar: NavigationBar(
+                  selectedIndex: _selected,
+                  onDestinationSelected: _select,
+                  destinations: [
+                    for (final (icon, label) in destinations)
+                      NavigationDestination(icon: Icon(icon), label: label),
+                  ],
+                ),
+                body: NotificationListener<ScrollEndNotification>(
+                  onNotification: _onScrollEnd,
+                  child: PageView(
+                    controller: _pages,
+                    onPageChanged: (index) => setState(() => _selected = index),
+                    children: [
+                      Scaffold(appBar: _homeAppBar(), body: _homeContent()),
+                      for (var i = 1; i < destinations.length; i++)
+                        HistoryPage(
+                          services: widget.services,
+                          onOpen: _reopen,
+                          revision: _revision,
+                          onHistoryChanged: _refreshRecent,
+                          initialFavoritesOnly: i == 1,
+                          initialTab: i == 3 ? 1 : 0,
+                          onContentChanged: (value) {
+                            if (mounted && _content[i] != value) {
+                              setState(() => _content[i] = value);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1135,7 +1210,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
 /// ホーム専用。カスタマイズ対象のホーム項目とは独立して配置する。
 class HomeAdSlot extends StatelessWidget {
-  const HomeAdSlot({super.key, required this.controller});
+  const HomeAdSlot({super.key, required this.controller, this.content = true});
+  final bool? content;
 
   final AdsController? controller;
 
@@ -1147,14 +1223,15 @@ class HomeAdSlot extends StatelessWidget {
       valueListenable: ads.purchases.adsRemoved,
       builder: (context, removed, _) {
         if (removed) return const SizedBox.shrink();
-        return _HomeAdSlotGate(controller: ads);
+        return _HomeAdSlotGate(controller: ads, content: content);
       },
     );
   }
 }
 
 class _HomeAdSlotGate extends StatefulWidget {
-  const _HomeAdSlotGate({required this.controller});
+  const _HomeAdSlotGate({required this.controller, required this.content});
+  final bool? content;
 
   final AdsController controller;
 
@@ -1192,6 +1269,7 @@ class _HomeAdSlotGateState extends State<_HomeAdSlotGate> {
             key: ValueKey('$width:$orientation'),
             controller: widget.controller,
             width: width,
+            content: widget.content,
             initialReservedHeight: _reservedHeight,
             onReservedHeightChanged: (height) {
               _reservedHeight = height;
@@ -1208,12 +1286,14 @@ class _HomeAdBanner extends StatefulWidget {
     super.key,
     required this.controller,
     required this.width,
+    required this.content,
     required this.initialReservedHeight,
     required this.onReservedHeightChanged,
   });
 
   final AdsController controller;
   final int width;
+  final bool? content;
   final int initialReservedHeight;
   final ValueChanged<int> onReservedHeightChanged;
 
@@ -1301,6 +1381,14 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     banner.dispose();
   }
 
+  @override
+  void didUpdateWidget(_HomeAdBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.content == oldWidget.content) return;
+    if (widget.content == false) _clearBanner();
+    if (widget.content == true && _banner == null) unawaited(_loadBanner());
+  }
+
   void _refreshBanner() {
     _clearBanner();
     if (_loading) {
@@ -1312,6 +1400,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
 
   Future<void> _loadBanner() async {
     if (_loading ||
+        widget.content != true ||
         !_isVisible ||
         _reservedHeight <= 0 ||
         !widget.controller.adsReady.value ||
@@ -1322,6 +1411,7 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
     try {
       final banner = await widget.controller.loadAdaptiveBanner(widget.width);
       if (!mounted ||
+          widget.content == false ||
           !_isVisible ||
           widget.controller.purchases.adsRemoved.value ||
           !widget.controller.adsReady.value ||
@@ -1371,7 +1461,9 @@ class _HomeAdBannerState extends State<_HomeAdBanner> {
           SizedBox(
             height: _reservedHeight.toDouble(),
             width: double.infinity,
-            child: banner == null
+            // While a page is still loading (content == null) the banner
+            // already loaded stays; only an empty page clears it.
+            child: banner == null || widget.content == false
                 ? null
                 : Center(
                     child: SizedBox(

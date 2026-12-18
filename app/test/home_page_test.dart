@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show Locale;
+import 'package:material_ui/material_ui.dart'
+    show BackButton, Locale, NavigationBar, Offset, PageView;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/document_opener.dart';
@@ -43,8 +44,8 @@ class _SharedCopyFileAccess extends FakeFileAccess {
 
 void main() {
   for (final (locale, label) in const [
-    (Locale('en', 'US'), 'Open PDFs (multiple selection)'),
-    (Locale('ja', 'JP'), 'PDFを開く（複数選択可）'),
+    (Locale('en', 'US'), 'Open PDFs'),
+    (Locale('ja', 'JP'), 'PDFを開く'),
   ]) {
     testWidgets('home uses the OS locale $locale', (tester) async {
       tester.binding.platformDispatcher.localesTestValue = [locale];
@@ -60,9 +61,44 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(label), findsOneWidget);
+      await tester.drag(find.byType(PageView), const Offset(-620, 0));
+      await tester.pumpAndSettle();
+      expect(find.text(label).hitTestable(), findsNothing);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
+      expect(find.byType(BackButton).hitTestable(), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text(label).hitTestable(), findsOneWidget);
     });
   }
 
+  testWidgets('a short quick swipe right after launch switches pages', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      PdfNoApp(
+        locale: const Locale('ja'),
+        services: AppServices(
+          history: InMemoryHistoryRepository(),
+          fileAccess: FakeFileAccess(),
+          settings: InMemorySettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    NavigationBar bar() =>
+        tester.widget<NavigationBar>(find.byType(NavigationBar));
+    // Less than half the width, but fast: a fling moves one page.
+    await tester.fling(find.byType(PageView), const Offset(-150, 0), 1500);
+    await tester.pumpAndSettle();
+    expect(bar().selectedIndex, 1);
+    await tester.fling(find.byType(PageView), const Offset(150, 0), 1500);
+    await tester.pumpAndSettle();
+    expect(bar().selectedIndex, 0);
+  });
   testWidgets('home menu offers privacy policy without ads', (tester) async {
     const policyUrl = 'https://example.com/privacy';
     const channel = MethodChannel('plugins.flutter.io/url_launcher');

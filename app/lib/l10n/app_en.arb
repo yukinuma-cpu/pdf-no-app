@@ -1,5 +1,6 @@
 {
   "@@locale": "en",
+  "homeTab": "Home",
   "appName": "PDF App",
   "openPdfs": "Open PDFs (multiple selection)",
   "recentFiles": "Recent files",
@@ -67,6 +68,7 @@
   "favoritesOnly": "Favorites only",
   "reloadHistory": "Reload history",
   "noHistory": "No history",
+  "noFavorites": "No favorites",
   "previousMonth": "Previous month",
   "nextMonth": "Next month",
   "reloadCalendar": "Reload calendar",

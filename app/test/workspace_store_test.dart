@@ -8,6 +8,7 @@ import 'package:pdf_no_app/app_services.dart';
 import 'package:pdf_no_app/documents/document_opener.dart';
 import 'package:pdf_no_app/documents/workspace_documents.dart';
 import 'package:pdf_no_app/history/in_memory_history_repository.dart';
+import 'package:pdf_no_app/home/library_button.dart';
 import 'package:pdf_no_app/home/settings_store.dart';
 import 'package:pdf_no_app/platform/fake_file_access.dart';
 import 'package:pdf_no_app/platform/file_access.dart';
@@ -76,7 +77,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    await tester.tap(find.text('PDFを開く'));
     await tester.pumpAndSettle();
     expect(find.text(reviewTitle), findsOneWidget);
     expect(find.text('バックアップを書き出す'), findsOneWidget);
@@ -322,8 +323,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(access.requests, isEmpty);
-    expect(find.text('PDFを開く（複数選択可）').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('PDFを開く（複数選択可）'));
+    expect(find.text('PDFを開く').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('PDFを開く'));
     await tester.pumpAndSettle();
     expect(access.picks, 1);
     final resume = find.text('続きから（1 タブ）');
@@ -337,4 +338,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(access.openHandles, isEmpty);
   });
+
+  for (final scale in const [1.0, 1.5]) {
+    testWidgets('home action boxes share one size (text x$scale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final access = _DelayedFileAccess();
+      final uri = Uri.file('/tmp/available.pdf', windows: false);
+      final key = uri.toString();
+      access.files[uri.toFilePath()] = Uint8List(0);
+      var workspace = Workspace.empty(counterIdGen());
+      for (var i = 0; i < 36; i++) {
+        workspace = workspace.addFloating(key, counterIdGen('float$i'));
+      }
+      final store = _MemoryStore()
+        ..saved = WorkspaceSnapshot(workspace, {key: 'Available.pdf'});
+      await tester.pumpWidget(
+        PdfNoApp(
+          locale: const Locale('ja'),
+          services: AppServices(
+            history: InMemoryHistoryRepository(),
+            fileAccess: access,
+            settings: InMemorySettingsStore(),
+            workspaceStore: store,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final boxes = find.byType(HomeActionBox);
+      expect(boxes, findsNWidgets(3));
+      final sizes = [for (var i = 0; i < 3; i++) tester.getSize(boxes.at(i))];
+      expect(sizes.toSet(), hasLength(1), reason: '$sizes');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+  }
 }

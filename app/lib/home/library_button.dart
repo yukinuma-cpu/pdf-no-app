@@ -44,9 +44,77 @@ class HomeLibraryButton extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
+  Widget build(BuildContext context) => HomeActionBox(
+    icon: Icons.folder_outlined,
+    label: AppLocalizations.of(context).library,
     onPressed: enabled ? () => _browse(context) : null,
-    icon: const Icon(Icons.folder_outlined),
-    label: Text(AppLocalizations.of(context).library),
   );
+}
+
+/// One of the boxes in the row at the top of the home screen.
+///
+/// Every box has the same height whatever its label: the label takes at most
+/// two lines (ellipsized beyond), so a long label such as a tab count does not
+/// make its box taller than the others. The width comes from the parent.
+class HomeActionBox extends StatelessWidget {
+  const HomeActionBox({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.onPressed,
+    this.filled = false,
+    this.buttonKey,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  /// The primary action is drawn filled.
+  final bool filled;
+
+  /// Key for the button itself (tests and screenshots find it by key).
+  final Key? buttonKey;
+
+  /// The height every box shares at the current text size.
+  static double heightOf(BuildContext context) =>
+      24 + 4 + MediaQuery.textScalerOf(context).scale(14) * 1.45 * 2 + 20;
+
+  @override
+  Widget build(BuildContext context) {
+    const shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(12)),
+    );
+    const padding = EdgeInsets.symmetric(horizontal: 4, vertical: 8);
+    final child = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(icon),
+        const SizedBox(height: 4),
+        Flexible(
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+    return SizedBox(
+      height: heightOf(context),
+      child: filled
+          ? FilledButton(
+              key: buttonKey,
+              style: FilledButton.styleFrom(shape: shape, padding: padding),
+              onPressed: onPressed,
+              child: child,
+            )
+          : OutlinedButton(
+              key: buttonKey,
+              style: OutlinedButton.styleFrom(shape: shape, padding: padding),
+              onPressed: onPressed,
+              child: child,
+            ),
+    );
+  }
 }

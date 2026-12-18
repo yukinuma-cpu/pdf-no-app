@@ -1,15 +1,12 @@
 // ホーム画面の構成（設定から項目の追加・削除・並べ替え）。
 //
-// 初期状態は「開く」「ライブラリ」「最近のファイル」。
+// 初期状態はワークスペース、開く、ライブラリ、最近のファイル。
 // 広告バナーはここの項目ではなく、ホーム画面の固定位置に置く（P13 で位置を決める）。
 // 項目として扱わないことで、利用者の並べ替えによってボタンと広告が近接する事態を防ぐ。
 
 enum HomeItemType {
   openFiles,
   recentFiles,
-  favorites,
-  historyTimeline,
-  historyCalendar,
   workspaces,
   createBlankPdf,
   mergePdfs,
@@ -21,6 +18,7 @@ class HomeLayout {
 
   /// 初期構成。
   static const HomeLayout defaults = HomeLayout([
+    HomeItemType.workspaces,
     HomeItemType.openFiles,
     HomeItemType.folders,
     HomeItemType.recentFiles,
@@ -64,7 +62,10 @@ class HomeLayout {
   List<String> toJson() => [for (final t in items) t.name];
 
   /// 未知の項目名（将来版で削除された項目など）は無視する。
-  static HomeLayout fromJson(List<Object?> j) {
+  static HomeLayout fromJson(List<Object?> j, {bool legacy = false}) {
+    if (j case ['openFiles', 'folders', 'recentFiles'] when legacy) {
+      return defaults;
+    }
     final byName = {for (final t in HomeItemType.values) t.name: t};
     final l = <HomeItemType>[];
     for (final n in j) {

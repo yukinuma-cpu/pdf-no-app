@@ -54,6 +54,14 @@ void main() {
       await settle(tester);
     }
 
+    final removeWorkspace = find.byTooltip('ワークスペースを削除').hitTestable();
+    await waitFor(tester, removeWorkspace);
+    await tap(tester, removeWorkspace);
+    await saved([
+      HomeItemType.openFiles,
+      HomeItemType.folders,
+      HomeItemType.recentFiles,
+    ]);
     final remove = find.byTooltip('最近のファイルを削除').hitTestable();
     await waitFor(tester, remove);
     await tap(tester, remove);
@@ -62,27 +70,35 @@ void main() {
     await waitFor(tester, removeLibrary);
     await tap(tester, removeLibrary);
     await saved([HomeItemType.openFiles]);
-    final add = find.text('履歴のカレンダー').hitTestable();
+    await tester.ensureVisible(find.text('ワークスペース'));
+    final add = find.text('ワークスペース').hitTestable();
     await waitFor(tester, add);
     await tap(tester, add);
-    await saved([HomeItemType.openFiles, HomeItemType.historyCalendar]);
+    await saved([HomeItemType.openFiles, HomeItemType.workspaces]);
     tester
         .widget<ReorderableListView>(find.byType(ReorderableListView))
         .onReorderItem!(1, 0);
-    await saved([HomeItemType.historyCalendar, HomeItemType.openFiles]);
+    await saved([HomeItemType.workspaces, HomeItemType.openFiles]);
 
     await bounded(tester.pumpWidget(const SizedBox.shrink()), 'unmount home');
     await bounded(
       tester.pumpWidget(_app(store())),
       'rebuild with saved settings',
     );
-    final calendar = find.widgetWithText(OutlinedButton, '履歴のカレンダー');
+    final workspace = find.widgetWithText(OutlinedButton, 'ワークスペース');
     final open = find.byKey(const Key('open-files'));
-    await waitFor(tester, calendar);
-    expect(find.text('最近のファイル'), findsNothing);
+    await waitFor(tester, workspace);
     expect(
-      tester.getTopLeft(calendar).dy,
-      lessThan(tester.getTopLeft(open).dy),
+      await pumpUntil(
+        tester,
+        'load customized home',
+        () => find.text('最近のファイル').evaluate().isEmpty,
+      ),
+      isTrue,
+    );
+    expect(
+      tester.getTopLeft(workspace).dx,
+      lessThan(tester.getTopLeft(open).dx),
     );
     final screenshot = await screenshots(tester);
     await screenshot('home-customized');

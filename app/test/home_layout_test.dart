@@ -4,6 +4,7 @@ import 'package:pdf_no_app/home/home_layout.dart';
 void main() {
   test('defaults are simple', () {
     expect(HomeLayout.defaults.items, [
+      HomeItemType.workspaces,
       HomeItemType.openFiles,
       HomeItemType.folders,
       HomeItemType.recentFiles,
@@ -16,21 +17,40 @@ void main() {
 
   test('add, remove, move', () {
     var l = HomeLayout.defaults
-        .add(HomeItemType.historyCalendar)
-        .add(HomeItemType.favorites, at: 0);
+        .add(HomeItemType.mergePdfs)
+        .add(HomeItemType.createBlankPdf, at: 0);
     expect(l.items, [
-      HomeItemType.favorites,
+      HomeItemType.createBlankPdf,
+      HomeItemType.workspaces,
       HomeItemType.openFiles,
       HomeItemType.folders,
       HomeItemType.recentFiles,
-      HomeItemType.historyCalendar,
+      HomeItemType.mergePdfs,
     ]);
-    l = l.add(HomeItemType.favorites); // 重複追加しない
-    expect(l.items.length, 5);
+    l = l.add(HomeItemType.createBlankPdf); // 重複追加しない
+    expect(l.items.length, 6);
     l = l.move(0, l.items.length); // 先頭を末尾へ（ReorderableListView 規約）
-    expect(l.items.last, HomeItemType.favorites);
+    expect(l.items.last, HomeItemType.createBlankPdf);
     l = l.remove(HomeItemType.recentFiles);
     expect(l.items, isNot(contains(HomeItemType.recentFiles)));
+  });
+
+  test('only the unchanged legacy default gains the workspace box', () {
+    final old = ['openFiles', 'folders', 'recentFiles'];
+    expect(
+      HomeLayout.fromJson(old, legacy: true).items,
+      HomeLayout.defaults.items,
+    );
+    expect(HomeLayout.fromJson(old).toJson(), old);
+    expect(
+      HomeLayout.fromJson([
+        ...old,
+        'favorites',
+        'historyCalendar',
+        'historyTimeline',
+      ], legacy: true).toJson(),
+      old,
+    );
   });
 
   test('open item cannot be removed', () {
