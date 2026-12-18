@@ -722,6 +722,11 @@ class WorkspacePageState extends State<WorkspacePage>
 
   void _edgeSwipeUp(PointerUpEvent event) {
     final swipe = _edgeSwipe;
+    if (kDebugMode) {
+      debugPrint(
+        'EDGEDBG up swipe=$swipe moving=$_edgeSwipeMoving pos=${event.position}',
+      );
+    }
     if (swipe != null &&
         swipe.pointer == event.pointer &&
         !_fullScreen &&
@@ -1141,6 +1146,12 @@ class WorkspacePageState extends State<WorkspacePage>
   // scale recognizer. Floating panes do not start menu swipes.
   void _startEdgeSwipe(PointerDownEvent event, TabGroup group) {
     _edgeSwipe = null;
+    if (kDebugMode) {
+      final c = _readers[group.active?.id]?.controller;
+      debugPrint(
+        'EDGEDBG down kind=${event.kind} ptrs=$_readerPointers full=$_fullScreen a11y=${MediaQuery.accessibleNavigationOf(context)} pos=${event.position} insets=${MediaQuery.of(context).systemGestureInsets} size=${MediaQuery.of(context).size} ready=${c?.isReady} vis=${c?.isReady == true ? c!.visibleRect : null} doc=${c?.isReady == true ? c!.documentSize : null} zoom=${c?.isReady == true ? c!.currentZoom : null}',
+      );
+    }
     if (event.kind != PointerDeviceKind.touch ||
         _readerPointers.isNotEmpty ||
         _fullScreen ||
@@ -1179,6 +1190,7 @@ class WorkspacePageState extends State<WorkspacePage>
             ))) {
       return;
     }
+    if (kDebugMode) debugPrint('EDGEDBG armed fromLeft=$fromLeft');
     _edgeSwipeMoving = false;
     _edgeSwipe = (
       pointer: event.pointer,
